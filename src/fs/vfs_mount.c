@@ -99,10 +99,18 @@ static struct vfs_mount *new_mount(const char *path, const char *root,
 }
 
 static struct vfs_mount *at_locked(struct mnt_namespace *ns, const char *path) {
+  struct vfs_mount *top = 0;
   for (struct vfs_mount *mount = ns->mounts; mount; mount = mount->next)
     if (equal(mount->path, path))
-      return mount;
-  return 0;
+      top = mount;
+  return top;
+}
+
+static bool shadowed_locked(const struct vfs_mount *mount) {
+  for (const struct vfs_mount *later = mount->next; later; later = later->next)
+    if (equal(later->path, mount->path))
+      return true;
+  return false;
 }
 
 static void unlink_locked(struct mnt_namespace *ns, struct vfs_mount *mount) {
@@ -118,8 +126,9 @@ static void unlink_locked(struct mnt_namespace *ns, struct vfs_mount *mount) {
   }
 }
 
-static void link_locked(struct mnt_namespace *ns, struct vfs_mount *mount) {
-  struct vfs_mount *existing = at_locked(ns, mount->path);
+static void link_locked(struct mnt_namespace *ns, struct vfs_mount *mount,
+                        bool replace) {
+  struct vfs_mount *existing = replace ? at_locked(ns, mount->path) : 0;
   if (existing)
     unlink_locked(ns, existing);
   struct vfs_mount **tail = &ns->mounts;
@@ -131,7 +140,7 @@ static void link_locked(struct mnt_namespace *ns, struct vfs_mount *mount) {
 
 static int32_t add_locked(struct mnt_namespace *ns, const char *path,
                           struct vfs_super *super, const char *root,
-                          uint32_t flags) {
+                          uint32_t flags, bool replace) {
   char normalized[VFS_PATH_MAX];
   if (!path || !super ||
       vfs_path_normalize(path, normalized, sizeof(normalized)) < 0)
@@ -139,7 +148,7 @@ static int32_t add_locked(struct mnt_namespace *ns, const char *path,
   struct vfs_mount *mount = new_mount(normalized, root, super, flags);
   if (!mount)
     return FS_ERROR_NO_SPACE;
-  link_locked(ns, mount);
+  link_locked(ns, mount, replace);
   return 0;
 }
 
@@ -147,7 +156,7 @@ int32_t vfs_mount_add_super(struct mnt_namespace *ns, const char *path,
                             struct vfs_super *super, const char *root,
                             uint32_t flags) {
   MUTEX_SCOPE(&mnt_lock);
-  return add_locked(ns, path, super, root, flags);
+  return add_locked(ns, path, super, root, flags, false);
 }
 
 int32_t vfs_mount_replace(const char *path, const struct vfs_fs_ops *ops,
@@ -157,7 +166,11 @@ int32_t vfs_mount_replace(const char *path, const struct vfs_fs_ops *ops,
   struct vfs_super *super = vfs_super_create(ops, context, source, 0);
   if (!super)
     return FS_ERROR_NO_SPACE;
-  int32_t status = vfs_mount_add_super(&init_mnt_ns, path, super, 0, flags);
+  int32_t status;
+  {
+    MUTEX_SCOPE(&mnt_lock);
+    status = add_locked(&init_mnt_ns, path, super, 0, flags, true);
+  }
   vfs_super_put(super);
   return status;
 }
@@ -180,14 +193,18 @@ int32_t vfs_mount_detach(struct mnt_namespace *ns, const char *path,
   if (!lazy) {
     if (__atomic_load_n(&target->refcount, __ATOMIC_ACQUIRE) > 1)
       return FS_ERROR_BUSY;
-    for (struct vfs_mount *mount = ns->mounts; mount; mount = mount->next)
-      if (mount != target && under(mount->path, normalized))
+    for (struct vfs_mount *mount = target->next; mount; mount = mount->next)
+      if (under(mount->path, normalized))
         return FS_ERROR_BUSY;
   }
+  bool past = false;
   struct vfs_mount **link = &ns->mounts;
   while (*link) {
     struct vfs_mount *mount = *link;
-    if (mount == target || (lazy && under(mount->path, normalized))) {
+    if (mount == target)
+      past = true;
+    if (mount == target ||
+        (lazy && past && under(mount->path, normalized))) {
       *link = mount->next;
       mount->next = 0;
       mount->detached = true;
@@ -247,7 +264,8 @@ int32_t vfs_mount_bind(struct mnt_namespace *ns, struct vfs_mount *source,
     }
   }
   int32_t status =
-      add_locked(ns, target_path, source->super, source_root, source->flags);
+      add_locked(ns, target_path, source->super, source_root, source->flags,
+                 false);
   while (chain) {
     struct vfs_mount *copy = chain;
     chain = copy->next;
@@ -255,7 +273,7 @@ int32_t vfs_mount_bind(struct mnt_namespace *ns, struct vfs_mount *source,
     if (status < 0)
       vfs_mount_unref(copy);
     else
-      link_locked(ns, copy);
+      link_locked(ns, copy, false);
   }
   return status;
 }
@@ -280,7 +298,7 @@ struct vfs_mount *vfs_mount_find(const char *path, const char **relative,
     if (!vfs_path_has_prefix(path, mount->path))
       continue;
     uint32_t length = (uint32_t)strlen(mount->path);
-    if (!best || length > best_length) {
+    if (!best || length >= best_length) {
       best = mount;
       best_length = length;
     }
@@ -324,7 +342,7 @@ uint32_t vfs_mount_child_count(const char *directory) {
   char parent[VFS_PATH_MAX];
   for (struct vfs_mount *mount = mnt_ns_current()->mounts; mount;
        mount = mount->next) {
-    if (equal(mount->path, "/") ||
+    if (equal(mount->path, "/") || shadowed_locked(mount) ||
         vfs_path_parent(mount->path, parent, sizeof(parent)) < 0)
       continue;
     if (equal(parent, directory))
@@ -338,7 +356,7 @@ const char *vfs_mount_child_name(const char *directory, uint32_t index) {
   char parent[VFS_PATH_MAX];
   for (struct vfs_mount *mount = mnt_ns_current()->mounts; mount;
        mount = mount->next) {
-    if (equal(mount->path, "/") ||
+    if (equal(mount->path, "/") || shadowed_locked(mount) ||
         vfs_path_parent(mount->path, parent, sizeof(parent)) < 0)
       continue;
     if (!equal(parent, directory))
