@@ -1,7 +1,7 @@
 #include <arch/arch.h>
 #include "signal.h"
 #include "../../lib/string.h"
-#include "../../mm/oom/oom_slab.h"
+#include "../../mm/kmalloc.h"
 #include "../../mm/vmm.h"
 #include "../diagnostics/klog.h"
 #include "../syscall/syscall.h"
@@ -36,7 +36,7 @@ static struct process_signals *signals_ensure(struct process *process) {
   if (process->signals)
     return process->signals;
   struct process_signals *created =
-      (struct process_signals *)oom_slab_alloc(sizeof(struct process_signals));
+      (struct process_signals *)kzalloc(sizeof(struct process_signals));
   if (!created)
     return 0;
   memset(created, 0, sizeof(*created));
@@ -46,7 +46,7 @@ static struct process_signals *signals_ensure(struct process *process) {
 
 void signal_free(struct process *process) {
   if (process && process->signals) {
-    oom_slab_free(process->signals, sizeof(struct process_signals));
+    kfree(process->signals);
     process->signals = 0;
   }
 }

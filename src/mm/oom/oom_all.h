@@ -5,5 +5,4 @@
 #include "oom_info.h"
 #include "oom_pressure.h"
 #include "oom_reclaim.h"
-#include "oom_slab.h"
 #include "oom_victim.h"

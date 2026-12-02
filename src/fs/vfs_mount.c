@@ -2,13 +2,13 @@
 #include "../kernel/ns/mnt.h"
 #include "../kernel/sync/mutex.h"
 #include "../lib/string.h"
-#include "../mm/oom/oom_slab.h"
+#include "../mm/kmalloc.h"
 
 static mutex_t mnt_lock;
 
 static char *dup_text(const char *text) {
   uint32_t length = (uint32_t)strlen(text) + 1;
-  char *copy = oom_slab_alloc(length);
+  char *copy = kzalloc(length);
   if (copy)
     memcpy(copy, text, length);
   return copy;
@@ -16,7 +16,7 @@ static char *dup_text(const char *text) {
 
 static void free_text(char *text) {
   if (text)
-    oom_slab_free(text, (uint64_t)strlen(text) + 1);
+    kfree(text);
 }
 
 static bool equal(const char *left, const char *right) {
@@ -26,13 +26,13 @@ static bool equal(const char *left, const char *right) {
 struct vfs_super *vfs_super_create(const struct vfs_fs_ops *ops, void *context,
                                    const char *source,
                                    void (*destroy)(void *context)) {
-  struct vfs_super *super = oom_slab_alloc(sizeof(*super));
+  struct vfs_super *super = kzalloc(sizeof(*super));
   if (!super)
     return 0;
   memset(super, 0, sizeof(*super));
   super->source = dup_text(source ? source : ops->name);
   if (!super->source) {
-    oom_slab_free(super, sizeof(*super));
+    kfree(super);
     return 0;
   }
   super->refcount = 1;
@@ -56,7 +56,7 @@ void vfs_super_put(struct vfs_super *super) {
   if (super->destroy)
     super->destroy(super->context);
   free_text(super->source);
-  oom_slab_free(super, sizeof(*super));
+  kfree(super);
 }
 
 struct vfs_mount *vfs_mount_ref(struct vfs_mount *mount) {
@@ -73,12 +73,12 @@ void vfs_mount_unref(struct vfs_mount *mount) {
   vfs_super_put(mount->super);
   free_text(mount->path);
   free_text(mount->root);
-  oom_slab_free(mount, sizeof(*mount));
+  kfree(mount);
 }
 
 static struct vfs_mount *new_mount(const char *path, const char *root,
                                    struct vfs_super *super, uint32_t flags) {
-  struct vfs_mount *mount = oom_slab_alloc(sizeof(*mount));
+  struct vfs_mount *mount = kzalloc(sizeof(*mount));
   if (!mount)
     return 0;
   memset(mount, 0, sizeof(*mount));
@@ -87,7 +87,7 @@ static struct vfs_mount *new_mount(const char *path, const char *root,
   if (!mount->path || !mount->root) {
     free_text(mount->path);
     free_text(mount->root);
-    oom_slab_free(mount, sizeof(*mount));
+    kfree(mount);
     return 0;
   }
   mount->super = vfs_super_get(super);
@@ -243,13 +243,13 @@ int32_t vfs_mount_bind(struct mnt_namespace *ns, struct vfs_mount *source,
       const char *suffix =
           from_length == 1 ? mount->path : mount->path + from_length;
       uint32_t length = base + (uint32_t)strlen(suffix) + 1;
-      char *joined = oom_slab_alloc(length);
+      char *joined = kzalloc(length);
       struct vfs_mount *copy = 0;
       if (joined) {
         memcpy(joined, target_path, base);
         strcpy(joined + base, suffix);
         copy = new_mount(joined, mount->root, mount->super, mount->flags);
-        oom_slab_free(joined, length);
+        kfree(joined);
       }
       if (!copy) {
         while (chain) {

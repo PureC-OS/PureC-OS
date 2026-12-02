@@ -1,7 +1,7 @@
 #include "ipc.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
-#include "../../mm/oom/oom_slab.h"
+#include "../../mm/kmalloc.h"
 #include "../process/process.h"
 #include "../process/scheduler.h"
 #include "../smp/smp.h"
@@ -16,7 +16,7 @@ static struct ipc_mbox *mbox_get(struct process *process, bool create)
   if (!process->ipc_mailbox && create)
   {
     struct ipc_mbox *box =
-        (struct ipc_mbox *)oom_slab_alloc(sizeof(struct ipc_mbox));
+        (struct ipc_mbox *)kzalloc(sizeof(struct ipc_mbox));
     if (!box)
       return NULL;
     memset(box, 0, sizeof(struct ipc_mbox));
@@ -42,7 +42,7 @@ static int32_t recv_locked(struct process *self, uint32_t *from,
   if (!box->head)
     box->tail = NULL;
   box->count--;
-  oom_slab_free(msg, sizeof(struct ipc_msg) + msg->size);
+  kfree(msg);
   return got;
 }
 
@@ -76,7 +76,7 @@ int32_t ipc_send(uint32_t dest_pid, const void *data, uint32_t size)
     return IPC_ERR_FULL;
   }
   struct ipc_msg *msg =
-      (struct ipc_msg *)oom_slab_alloc(sizeof(struct ipc_msg) + size);
+      (struct ipc_msg *)kzalloc(sizeof(struct ipc_msg) + size);
   if (!msg)
   {
     spin_unlock_irqrestore(&ipc_lock, flags);
@@ -152,8 +152,8 @@ void ipc_cleanup(struct process *process)
   while (msg)
   {
     struct ipc_msg *next = msg->next;
-    oom_slab_free(msg, sizeof(struct ipc_msg) + msg->size);
+    kfree(msg);
     msg = next;
   }
-  oom_slab_free(box, sizeof(struct ipc_mbox));
+  kfree(box);
 }

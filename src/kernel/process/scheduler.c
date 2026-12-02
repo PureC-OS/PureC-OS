@@ -6,7 +6,7 @@
 #include <arch/x86_64/idt/include/idt.h>
 #include <drivers/interrupts/timer.h>
 #include <lib/string.h>
-#include <mm/oom/oom_slab.h>
+#include <mm/kmalloc.h>
 #include <mm/pmm.h>
 #include <mm/vmm.h>
 #include <kernel/diagnostics/klog.h>
@@ -515,7 +515,7 @@ void scheduler_init(void)
 
 static struct thread *thread_node_alloc(void)
 {
-  struct thread *t = (struct thread *)oom_slab_alloc(sizeof(struct thread));
+  struct thread *t = (struct thread *)kzalloc(sizeof(struct thread));
   uint64_t node_phys = 0;
   if (!t)
   {
@@ -530,7 +530,7 @@ static struct thread *thread_node_alloc(void)
     if (node_phys)
       pmm_free_page(node_phys);
     else
-      oom_slab_free(t, sizeof(struct thread));
+      kfree(t);
     return NULL;
   }
   memset(t, 0, sizeof(*t));
@@ -552,7 +552,7 @@ static void thread_node_free(struct thread *t)
   if (node_phys)
     pmm_free_page(node_phys);
   else
-    oom_slab_free(t, sizeof(struct thread));
+    kfree(t);
 }
 
 #ifdef PUREC_HOST_TEST

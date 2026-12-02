@@ -15,6 +15,7 @@
 #include <lib/format.h>
 #include <lib/string.h>
 #include <mm/pmm.h>
+#include <mm/slab.h>
 
 #define PROCFS_MAX_OPEN 16
 #define PROCFS_BUFFER 4096
@@ -89,8 +90,26 @@ static void generate_meminfo(struct pbuf *out, uint32_t pid) {
   emit(out, "SwapTotal:   %8llu kB\n", swap_total);
   emit(out, "SwapFree:    %8llu kB\n",
        swap_total > swap_used ? swap_total - swap_used : 0);
+  emit(out, "Slab:        %8llu kB\n", (unsigned long long)kmem_pages_used() * 4);
   emit(out, "SwapIn:      %8llu pages\n", (unsigned long long)swap.pages_in);
   emit(out, "SwapOut:     %8llu pages\n", (unsigned long long)swap.pages_out);
+}
+static void slabinfo_row(const struct kmem_cache_stat *stat, void *context) {
+  emit((struct pbuf *)context, "%-16s %8llu %8llu %8llu %6llu %6llu %4llu\n",
+       stat->name, (unsigned long long)stat->objects_active,
+       (unsigned long long)stat->objects_total,
+       (unsigned long long)stat->object_size,
+       (unsigned long long)stat->slabs,
+       (unsigned long long)stat->slabs_empty,
+       (unsigned long long)stat->pages_per_slab);
+}
+static void generate_slabinfo(struct pbuf *out, uint32_t pid) {
+  (void)pid;
+  emit(out, "slabinfo - version: 1.0\n");
+  emit(out, "%-16s %8s %8s %8s %6s %6s %4s\n", "# name", "active", "objs",
+       "objsize", "slabs", "empty", "pgs");
+  kmem_cache_foreach(slabinfo_row, out);
+  emit(out, "# pages in use: %llu\n", (unsigned long long)kmem_pages_used());
 }
 static void generate_cpuinfo(struct pbuf *out, uint32_t pid) {
   (void)pid;
@@ -303,7 +322,7 @@ static void generate_pid_cwd(struct pbuf *out, uint32_t pid) {
 static const struct proc_entry root_entries[] = {
     {"version", generate_version},       {"uptime", generate_uptime},
     {"cmdline", generate_cmdline},
-    {"meminfo", generate_meminfo},       {"cpuinfo", generate_cpuinfo},
+    {"meminfo", generate_meminfo},       {"slabinfo", generate_slabinfo},       {"cpuinfo", generate_cpuinfo},
     {"stat", generate_stat},
     {"mounts", generate_mounts},         {"interrupts", generate_interrupts},
     {"filesystems", generate_filesystems},

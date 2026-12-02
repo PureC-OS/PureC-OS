@@ -2,7 +2,7 @@
 #include <kernel/ns/uts.h>
 #include <lib/format.h>
 #include <lib/string.h>
-#include <mm/oom/oom_slab.h>
+#include <mm/kmalloc.h>
 
 extern const char kernel_version[];
 
@@ -33,7 +33,7 @@ static void store(char *field, const char *name, uint32_t length)
 struct uts_namespace *uts_ns_copy(struct uts_namespace *old)
 {
   struct uts_namespace *uts =
-      (struct uts_namespace *)oom_slab_alloc(sizeof(*uts));
+      (struct uts_namespace *)kzalloc(sizeof(*uts));
   if (!uts)
     return NULL;
   memset(uts, 0, sizeof(*uts));
@@ -46,7 +46,7 @@ struct uts_namespace *uts_ns_copy(struct uts_namespace *old)
 
 void uts_ns_free(struct uts_namespace *uts)
 {
-  oom_slab_free(uts, sizeof(*uts));
+  kfree(uts);
 }
 
 void uts_get_name(struct uts_namespace *uts, struct kutsname *out)

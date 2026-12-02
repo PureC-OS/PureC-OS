@@ -12,6 +12,7 @@
 #include "../../drivers/serial/serial.h"
 #include "../../fs/vfs.h"
 #include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 #include "../../mm/oom/oom_gate.h"
 #include "../../mm/pmm.h"
 #include "../../mm/vmm.h"
@@ -63,6 +64,8 @@ void kernel_main(struct limine_framebuffer *fb)
   pmm_init(memmap_response_ptr, hhdm_offset_global);
   if (!pmm_is_ready())
     kernel_panic("physical memory manager initialization failed");
+  if (!kmalloc_init())
+    kernel_panic("kernel heap initialization failed");
   oom_gate_init();
   vmm_init();
   boot_diag_checkpoint(BOOT_STAGE_SYSCALLS, "initializing syscall layer");

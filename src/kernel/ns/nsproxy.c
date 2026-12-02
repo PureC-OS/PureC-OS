@@ -3,7 +3,7 @@
 #include <kernel/ns/uts.h>
 #include <kernel/syscall/syscall.h>
 #include <lib/string.h>
-#include <mm/oom/oom_slab.h>
+#include <mm/kmalloc.h>
 
 #define NS_DYNAMIC_ID_BASE 0xF0000000ULL
 
@@ -95,12 +95,12 @@ void nsproxy_put(struct nsproxy *proxy)
     return;
   ns_put(&proxy->uts->ns);
   ns_put(&proxy->mnt->ns);
-  oom_slab_free(proxy, sizeof(*proxy));
+  kfree(proxy);
 }
 
 static struct nsproxy *nsproxy_alloc(void)
 {
-  struct nsproxy *proxy = (struct nsproxy *)oom_slab_alloc(sizeof(*proxy));
+  struct nsproxy *proxy = (struct nsproxy *)kzalloc(sizeof(*proxy));
   if (!proxy)
     return NULL;
   memset(proxy, 0, sizeof(*proxy));
@@ -121,7 +121,7 @@ int32_t nsproxy_unshare(struct nsproxy *old, uint32_t flags,
     proxy->uts = uts_ns_copy(old->uts);
     if (!proxy->uts)
     {
-      oom_slab_free(proxy, sizeof(*proxy));
+      kfree(proxy);
       return -KERR_NOMEM;
     }
   }
@@ -136,7 +136,7 @@ int32_t nsproxy_unshare(struct nsproxy *old, uint32_t flags,
     if (!proxy->mnt)
     {
       ns_put(&proxy->uts->ns);
-      oom_slab_free(proxy, sizeof(*proxy));
+      kfree(proxy);
       return -KERR_NOMEM;
     }
   }
@@ -166,7 +166,7 @@ int32_t nsproxy_install(struct nsproxy *old, struct ns_common *ns,
     proxy->mnt = (struct mnt_namespace *)ns;
     break;
   default:
-    oom_slab_free(proxy, sizeof(*proxy));
+    kfree(proxy);
     return -KERR_INVAL;
   }
   ns_get(&proxy->uts->ns);

@@ -12,7 +12,6 @@ static mutex_t process_mutex;
 #include "../../lib/string.h"
 #include "../../mm/oom/oom_account.h"
 #include "../../mm/oom/oom_gate.h"
-#include "../../mm/oom/oom_slab.h"
 #include "../../mm/oom/oom_victim.h"
 #include "../../mm/pmm.h"
 #include "../../mm/shm.h"

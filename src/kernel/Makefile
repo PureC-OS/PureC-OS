@@ -1,6 +1,7 @@
 ROOT_DIR ?= $(abspath ../..)
 include $(ROOT_DIR)/mk/toolchain.mk
 include $(ROOT_DIR)/src/kernel/kconfig
+KMEM_DEBUG ?= 0
 ifneq ($(KERNEL_ARCH),$(ARCH))
 $(error KERNEL_ARCH=$(KERNEL_ARCH) does not match ARCH=$(ARCH))
 endif
@@ -39,6 +40,7 @@ ATH9K_DIR := $(ROOT_DIR)/src/drivers/net/ath9k
 CPPFLAGS += -I$(ATH9K_DIR)/include
 DOT11_DIR := $(ROOT_DIR)/src/net/802.11
 CPPFLAGS += -I$(DOT11_DIR)/include -I$(ROOT_DIR)/src
+CPPFLAGS += -DKMEM_DEBUG=$(KMEM_DEBUG)
 
 C_SOURCES := $(ARCH_C_SOURCES) \
 	boot/boot.c \
@@ -71,6 +73,8 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/tty/tty.c \
 	kernel/tty/vtcon.c \
 	mm/pmm.c \
+	mm/slab.c \
+	mm/kmalloc.c \
 	mm/shm.c \
 	mm/vmm.c \
 	mm/oom/oom.c \
@@ -78,7 +82,6 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	mm/oom/oom_victim.c \
 	mm/oom/oom_pressure.c \
 	mm/oom/oom_reclaim.c \
-	mm/oom/oom_slab.c \
 	mm/oom/oom_gate.c \
 	mm/oom/oom_info.c \
 	kernel/syscall/syscall.c \
