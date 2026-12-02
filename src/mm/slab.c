@@ -248,6 +248,7 @@ bool kmem_init(void) {
     return false;
   }
   frame_head = pmm_physical_to_virtual(physical);
+  memset(frame_head, 0, table_pages * PMM_PAGE_SIZE);
   cache_setup(&cache_cache, "kmem_cache", sizeof(struct kmem_cache), 64, 0);
   cache_register(&cache_cache);
   kmem_ready = true;
