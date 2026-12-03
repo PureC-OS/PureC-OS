@@ -27,3 +27,4 @@ cxx-libs/llvm-project
 *netsurf-libs/*
 /git/
 /nasm/
+/binutils/
