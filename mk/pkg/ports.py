@@ -51,6 +51,13 @@ def make_version():
     return grab("gnumake/configure.ac", r"AC_INIT\(\[GNU Make\],\[([0-9.]+)\]", "4.4")
 
 
+def nasm_version():
+    try:
+        return read("nasm/version").strip()
+    except OSError:
+        return "0"
+
+
 def tcc_version():
     try:
         return read("tcc/VERSION").strip().replace("rc", "rc")
@@ -101,6 +108,9 @@ PORTS = [
                ("usr/libexec/git-core/git-remote-https", "bin/programs/git-remote-http"),
                ("usr/share/git-core/templates/description", "bin/git-templates/description"),
                ("usr/share/git-core/templates/info/exclude", "bin/git-templates/info/exclude")]},
+    {"name": "nasm", "version": nasm_version, "rel": 1, "desc": "Netwide Assembler and disassembler",
+     "files": [("usr/bin/nasm", "bin/programs/nasm"), ("usr/bin/ndisasm", "bin/programs/ndisasm"),
+               ("usr/share/man/nasm.1", "nasm/nasm.1"), ("usr/share/man/ndisasm.1", "nasm/ndisasm.1")]},
     {"name": "tcc", "version": tcc_version, "rel": 1, "desc": "Tiny C compiler",
      "files": [("usr/bin/tcc", "bin/programs/tcc"), ("lib/tcc/libtcc1.a", "bin/lib/tcc/libtcc1.a")]
      + header_files("tcc/include", "lib/tcc/include", r".*\.h$")},

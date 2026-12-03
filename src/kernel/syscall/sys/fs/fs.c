@@ -291,9 +291,14 @@ long sys_chmod(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   (void)a6;
   if (!readable_string((const char *)(uintptr_t)a1))
     return -1;
+  char absolute[512];
+  int32_t resolved = process_resolve_path((const char *)(uintptr_t)a1,
+                                          absolute, sizeof(absolute));
+  if (resolved < 0)
+    return resolved;
   if (!filesystem_syscall_acquire())
     return -1;
-  int32_t result = vfs_chmod((const char *)(uintptr_t)a1, (uint16_t)a2);
+  int32_t result = vfs_chmod(absolute, (uint16_t)a2);
   filesystem_syscall_unlock();
   return result;
 }
@@ -306,10 +311,14 @@ long sys_chown(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   (void)a6;
   if (!readable_string((const char *)(uintptr_t)a1))
     return -1;
+  char absolute[512];
+  int32_t resolved = process_resolve_path((const char *)(uintptr_t)a1,
+                                          absolute, sizeof(absolute));
+  if (resolved < 0)
+    return resolved;
   if (!filesystem_syscall_acquire())
     return -1;
-  int32_t result =
-      vfs_chown((const char *)(uintptr_t)a1, (uint32_t)a2, (uint32_t)a3);
+  int32_t result = vfs_chown(absolute, (uint32_t)a2, (uint32_t)a3);
   filesystem_syscall_unlock();
   return result;
 }
