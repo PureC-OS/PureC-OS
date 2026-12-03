@@ -2,6 +2,35 @@
 
 ## V2.1.0
 
+### GCC 16.2.0 работает внутри PureC OS
+
+`gcc hello.c -o hello && ./hello` внутри системы компилирует, линкует и запускает программу: «Hello from GCC 16.2.0 inside PureC OS!». Цепочка для самосборки ядра теперь полная: NASM, binutils и GCC работают в ОС.
+
+#### Сборка (canadian cross)
+
+- `mk/gcc/fetch.sh` скачивает GCC 16.2.0, GMP 6.3.0, MPFR 4.2.2 и MPC 1.4.1 с ftp.gnu.org, сверяет SHA-256 и раскладывает зависимости внутрь дерева GCC (`gcc/gmp`, `gcc/mpfr`, `gcc/mpc`), чтобы они собрались под PureC OS вместе с ним. Рабочий каталог распаковки лежит в `bin/`, потому что в tmpfs исходники не помещались. `gcc/` в `.gitignore`.
+- `mk/gcc/Makefile`: build — хост Linux, host и target — `x86_64-elf`. Собирается только `all-gcc`: драйвер, `cc1`, `cpp` и `collect2`. Только язык C, без LTO, плагинов, isl, zstd, NLS и PIE-хоста. Целевые библиотеки GCC не собираются, `libgcc.a` берётся из кросс-тулчейна `x86_64-elf-gcc`.
+- `cc1` написан на C++, поэтому для него сделана обёртка `mk/cross/x86_64-purec-g++`: clang++ с заголовками libc++ из `bin/cxx-stage`, линковка `x86_64-elf-ld` по `linker-userspace-cxx.ld` с libc++, libc++abi и libunwind. Stage собирается через `mk/cxx/build.sh` со всеми опциями, как для Qt.
+- В исходниках GCC ничего не меняли. Неразрешённых и слабых нулевых символов в `cc1`, `gcc`, `cpp` и `collect2` нет.
+
+#### specs и раскладка пакета
+
+- Пакет `gcc` (зависит от `binutils`): `/usr/bin/gcc`, `/usr/bin/cc`, `/usr/bin/cpp`, `cc1` и `collect2` в `/usr/libexec/gcc/x86_64-elf/16.2.0/`, заголовки GCC, `libgcc.a` и `specs` в `/usr/lib/gcc/x86_64-elf/16.2.0/`, линкер-скрипт в `/usr/lib/purec/userspace.ld`.
+- `mk/gcc/specs` объясняет драйверу, как линковать под PureC OS: стартовый файл наш `crt0.o`, без `crtbegin`/`crtend`, линкер-скрипт `/usr/lib/purec/userspace.ld` (libc опирается на символы TLS из него), статическая линковка, `--start-group -lpurefs -lpurec --end-group` и `-lgcc`, пути `/lib` и `/usr/lib`.
+- Драйвер вызывает `/usr/bin/as` и `/usr/bin/ld` из пакета binutils.
+
+#### Что добавлено в libc по ходу
+
+- `struct stat.st_size` теперь `off_t`, а не `unsigned long long`, как требует POSIX. Размер поля прежний, ABI не меняется. На этом спотыкался libcpp.
+- `stdio.h` ставит `__DEFINED_FILE` (как musl), чтобы библиотеки вроде GMP видели, что `FILE` уже объявлен.
+- Новый `complex.h`: `complex`, `I`, `_Complex_I`, `CMPLX`/`CMPLXF`/`CMPLXL`, а в `libc/complex.c` — `creal`, `cimag`, `conj` и `cproj` во всех трёх точностях. Нужен MPC. Комплексной тригонометрии и экспонент пока нет.
+- `sys/param.h` подключает `endian.h`, как в glibc и musl, иначе configure не мог определить порядок байт.
+
+#### Проверка в ВМ
+
+- `pkg -U` пакета gcc поверх binutils 2.47, `gcc --version` → `gcc (GCC) 16.2.0`.
+- `gcc hello.c -o hello && ./hello`: программа с `malloc`, `strcpy`, `printf` и макросами `__GNUC__` собрана и запущена в ОС, вывод верный.
+
 ### Порт GNU binutils 2.47: as, ld и objdump внутри PureC OS
 
 Второй шаг к самосборке ядра после NASM. В PureC OS теперь есть GNU-ассемблер, линкер и полный набор утилит для работы с бинарниками, и они уже собирают и линкуют программы прямо в системе.

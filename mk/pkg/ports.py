@@ -66,6 +66,29 @@ BINUTILS_TOOLS = ["as", "ld", "ar", "ranlib", "nm", "objdump", "objcopy", "strip
                   "size", "strings", "addr2line", "c++filt"]
 
 
+def gcc_version():
+    try:
+        return read("gcc/gcc/BASE-VER").strip()
+    except OSError:
+        return "0"
+
+
+def gcc_files():
+    ver = gcc_version()
+    lib = "usr/lib/gcc/x86_64-elf/" + ver
+    libexec = "usr/libexec/gcc/x86_64-elf/" + ver
+    try:
+        libgcc = subprocess.check_output(["x86_64-elf-gcc", "-print-libgcc-file-name"], text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        libgcc = "bin/lib/libgcc.a"
+    return [("usr/bin/gcc", "bin/programs/gcc/gcc"), ("usr/bin/cc", "bin/programs/gcc/gcc"),
+            ("usr/bin/cpp", "bin/programs/gcc/cpp"),
+            (libexec + "/cc1", "bin/programs/gcc/cc1"), (libexec + "/collect2", "bin/programs/gcc/collect2"),
+            (lib + "/specs", "mk/gcc/specs"), (lib + "/libgcc.a", libgcc),
+            ("usr/lib/purec/userspace.ld", "linker-userspace.ld")] \
+        + header_tree("bin/gcc-build/gcc/include", lib + "/include")
+
+
 def tcc_version():
     try:
         return read("tcc/VERSION").strip().replace("rc", "rc")
@@ -122,6 +145,9 @@ PORTS = [
     {"name": "binutils", "version": binutils_version, "rel": 1,
      "desc": "GNU assembler, linker and binary tools (target x86_64-elf)",
      "files": [("usr/bin/" + t, "bin/programs/binutils/" + t) for t in BINUTILS_TOOLS]},
+    {"name": "gcc", "version": gcc_version, "rel": 1,
+     "desc": "GNU C compiler (C only, target x86_64-elf)", "depend": ["binutils"],
+     "files": gcc_files()},
     {"name": "tcc", "version": tcc_version, "rel": 1, "desc": "Tiny C compiler",
      "files": [("usr/bin/tcc", "bin/programs/tcc"), ("lib/tcc/libtcc1.a", "bin/lib/tcc/libtcc1.a")]
      + header_files("tcc/include", "lib/tcc/include", r".*\.h$")},

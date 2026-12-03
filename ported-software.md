@@ -34,6 +34,7 @@ the build system.
 | GNU Make | 4.4.1 | GPL-3.0-or-later | `gnumake/`, `src/make/` | Userspace | pkg `make` (Trusted registry) | Working in VirtualBox: real Makefiles with `tcc`, rebuild by mtime; `-j1` only |
 | NASM | 3.02 | BSD-2-Clause | `nasm/` (fetched tarball, see `mk/nasm/fetch.sh`), `mk/nasm/` | Userspace | pkg `nasm` (Trusted registry) | Working in VirtualBox: kernel `smp.asm` assembled in the OS is byte-identical to the host build; first step of the self-hosting toolchain |
 | GNU binutils | 2.47 | GPL-3.0-or-later | `binutils/` (fetched tarball, see `mk/binutils/fetch.sh`), `mk/binutils/`, `mk/cross/x86_64-purec-gcc` | Userspace | pkg `binutils` | Working in VirtualBox: `as` + `ld` build and run programs, `ld` links C objects against `libpurec.a`, `objdump -d` works |
+| GCC | 16.2.0 (with GMP 6.3.0, MPFR 4.2.2, MPC 1.4.1) | GPL-3.0-or-later (runtime exception for libgcc) | `gcc/` (fetched tarballs, see `mk/gcc/fetch.sh`), `mk/gcc/`, `mk/cross/x86_64-purec-g++` | Userspace | pkg `gcc` | Working in VirtualBox: `gcc hello.c -o hello && ./hello` compiles, links and runs inside the OS; C only |
 | Freedoom | 0.13.0 | BSD-3-Clause (assets) | `freedoom/`, `assets/doom/` | Data only | inside pkg `doom` | Working (Phase 1) |
 | doomgeneric | unspecified | GPL-2.0 | `src/doom/` (+ external clone) | Userspace | Not shipped | Fallback driver; build skipped without sources |
 | wolfSSL | 5.9.4 | GPLv2/3 or commercial | `wolfssl/` | Kernel module + lib | `/lib/modules/wolf.*` | Userspace TLS in use by `httpsget`, curl and NetSurf (verified in the VM); kernel module buildable, no kernel consumer |
@@ -487,6 +488,36 @@ the build system.
   `crt0.o` and `libpurec.a` runs correctly; `objdump -d` output is correct.
 - **Purpose**: second tool of the self-hosting chain (NASM, binutils, GCC).
 
+## GCC
+
+- **Location**: release tarballs unpacked into `gcc/` (git-ignored) by
+  `mk/gcc/fetch.sh` (SHA-256 checked); GMP, MPFR and MPC go inside the GCC tree
+  (`gcc/gmp`, `gcc/mpfr`, `gcc/mpc`) so they are built for PureC OS together
+  with it. Port build hooks in `mk/gcc/Makefile` and `mk/gcc/specs`.
+- **Upstream**: GCC **16.2.0**, GMP **6.3.0**, MPFR **4.2.2**, MPC **1.4.1**
+  from ftp.gnu.org.
+- **Scope**: C only. The driver (`gcc`, also `cc`), `cpp`, `cc1` and `collect2`
+  (`all-gcc`). No LTO, plugins, isl, zstd or NLS; no target libraries are
+  built, `libgcc.a` comes from the `x86_64-elf-gcc` cross toolchain.
+- **Build**: canadian cross, build = host Linux, host = target =
+  `x86_64-elf`. C parts are compiled by `mk/cross/x86_64-purec-gcc`; the C++
+  parts of the compiler (`cc1` is C++) by `mk/cross/x86_64-purec-g++` (clang++
+  with libc++ from `bin/cxx-stage`, built by `mk/cxx/build.sh`). `make -C
+  mk/gcc` (also part of `make ports`) → `bin/programs/gcc/`.
+- **Code changes**: none in the upstream sources. libc additions made for the
+  port: `st_size` is `off_t`, `__DEFINED_FILE` in `stdio.h`, `complex.h` with
+  `creal`/`cimag`/`conj`/`cproj`, `sys/param.h` includes `endian.h`.
+- **Target integration**: `mk/gcc/specs` makes the driver link with the PureC
+  `crt0.o`, `/usr/lib/purec/userspace.ld`, `-static`, `-lpurefs -lpurec` and
+  `-lgcc`; `as` and `ld` come from the `binutils` package.
+- **Ships as**: package `gcc` (depends on `binutils`).
+- **Verification**: tested on VirtualBox: `gcc --version` reports 16.2.0, and
+  `gcc hello.c -o hello && ./hello` (malloc, strcpy, printf, `__GNUC__`)
+  compiles, links and runs inside the OS.
+- **Limits**: C only; no `g++`; the base image ships a subset of the libc
+  headers in `/usr/include`; self-hosting GCC itself needs a native C++
+  compiler and is not attempted yet.
+
 ## Build and Fetch Map
 
 The top-level `Makefile` includes `mk/main.mk`. Relevant targets:
@@ -496,6 +527,7 @@ The top-level `Makefile` includes `mk/main.mk`. Relevant targets:
 | Lua, MicroPython, TCC, Chocolate Doom, GNU Make | `make programs` | Sources missing |
 | NASM | `./mk/nasm/fetch.sh`, then `make -C mk/nasm` (or `make ports`) | `nasm/configure` absent |
 | GNU binutils | `./mk/binutils/fetch.sh`, then `make -C mk/binutils` (or `make ports`) | `binutils/configure` absent |
+| GCC | `./mk/gcc/fetch.sh`, then `make -C mk/gcc` (or `make ports`; needs `bin/cxx-stage`) | `gcc/configure` absent |
 | SDL2 | `make sdl2` | `SDL/src/SDL.c` absent |
 | doomgeneric | `make doomgeneric` | `doomgeneric/` (external clone) absent |
 | wolfSSL | `make wolf` / `kernel` | `wolfssl/` absent |
