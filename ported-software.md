@@ -32,6 +32,7 @@ the build system.
 | SDL2_mixer | n/a — in-house shim | n/a | `src/libsdl2_mixer/` | Userspace (lib) | via consumers | Working (channels + OPL hook) |
 | Chocolate Doom | 3.1.1 | GPL-2.0 | `chocolate-doom/`, `src/chocolate/` | Userspace | pkg `doom` (Trusted registry) | Working in VirtualBox and on real hardware; Doom only, no netplay |
 | GNU Make | 4.4.1 | GPL-3.0-or-later | `gnumake/`, `src/make/` | Userspace | pkg `make` (Trusted registry) | Working in VirtualBox: real Makefiles with `tcc`, rebuild by mtime; `-j1` only |
+| NASM | 3.02 | BSD-2-Clause | `nasm/` (fetched tarball, see `mk/nasm/fetch.sh`), `mk/nasm/` | Userspace | pkg `nasm` (Trusted registry) | Working in VirtualBox: kernel `smp.asm` assembled in the OS is byte-identical to the host build; first step of the self-hosting toolchain |
 | Freedoom | 0.13.0 | BSD-3-Clause (assets) | `freedoom/`, `assets/doom/` | Data only | inside pkg `doom` | Working (Phase 1) |
 | doomgeneric | unspecified | GPL-2.0 | `src/doom/` (+ external clone) | Userspace | Not shipped | Fallback driver; build skipped without sources |
 | wolfSSL | 5.9.4 | GPLv2/3 or commercial | `wolfssl/` | Kernel module + lib | `/lib/modules/wolf.*` | Userspace TLS in use by `httpsget`, curl and NetSurf (verified in the VM); kernel module buildable, no kernel consumer |
@@ -429,6 +430,35 @@ the build system.
   (`rm -f`, `mkdir -p`, `cp`, `mv`, `touch`, `sed`, `grep`) depend on what the
   PureC system programs support.
 
+## NASM
+
+- **Location**: official release tarball unpacked into `nasm/` (git-ignored)
+  by `mk/nasm/fetch.sh`, which checks its SHA-256; port build hooks in
+  `mk/nasm/Makefile`.
+- **Upstream**: NASM **3.02** from nasm.us, BSD-2-Clause. The release tarball
+  is used instead of a git checkout because it ships the generated instruction
+  tables, so no `autogen.sh` or Perl is needed.
+- **Scope**: `nasm` and `ndisasm`. All output formats are built; `elf64` and
+  `bin` are the ones verified.
+- **Code changes**: none in the upstream sources. The stock `configure` runs
+  as a cross build (`--host=x86_64-elf`) with `x86_64-elf-gcc`, linking
+  statically against `libpurec.a` and `libpurefs.a`. The only port flag is
+  `-D__unix__`: the cross compiler does not define it, and NASM uses it to
+  pick Unix path rules. `configure` finds neither `canonicalize_file_name` nor
+  `mmap`; NASM works without them. No libc additions were needed.
+- **Build**: `./mk/nasm/fetch.sh`, then `make -C mk/nasm` (also part of
+  `make ports` when `nasm/configure` exists) → `bin/programs/nasm`,
+  `bin/programs/ndisasm`. Out-of-tree build directory: `bin/nasm-build`.
+- **Ships as**: package `nasm` from the Trusted registry (built by
+  `mk/pkg/ports.py --only nasm`), with the `nasm.1` and `ndisasm.1` manual
+  pages.
+- **Verification**: tested on VirtualBox. `src/arch/x86_64/smp.asm` assembled
+  in the OS with `nasm -f elf64` is byte-identical to the host NASM 3.02 output;
+  a self-contained hello world ELF built with `nasm -f bin` (no linker, raw
+  `fd_write` and `exit` system calls) runs.
+- **Purpose**: first tool of the self-hosting chain (NASM, binutils, GCC),
+  since all assembly in the kernel is NASM.
+
 ## Build and Fetch Map
 
 The top-level `Makefile` includes `mk/main.mk`. Relevant targets:
@@ -436,6 +466,7 @@ The top-level `Makefile` includes `mk/main.mk`. Relevant targets:
 | Package | Target | Skipped when |
 |---|---|---|
 | Lua, MicroPython, TCC, Chocolate Doom, GNU Make | `make programs` | Sources missing |
+| NASM | `./mk/nasm/fetch.sh`, then `make -C mk/nasm` (or `make ports`) | `nasm/configure` absent |
 | SDL2 | `make sdl2` | `SDL/src/SDL.c` absent |
 | doomgeneric | `make doomgeneric` | `doomgeneric/` (external clone) absent |
 | wolfSSL | `make wolf` / `kernel` | `wolfssl/` absent |
