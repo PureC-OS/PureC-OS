@@ -335,13 +335,14 @@ static const struct proc_entry pid_entries[] = {
 #define ROOT_COUNT (sizeof(root_entries) / sizeof(root_entries[0]))
 #define PID_COUNT (sizeof(pid_entries) / sizeof(pid_entries[0]))
 
-enum node_kind { NODE_NONE, NODE_ROOT, NODE_FILE, NODE_PID_DIR, NODE_NS_DIR, NODE_NS_FILE };
+enum node_kind { NODE_NONE, NODE_ROOT, NODE_KERNEL_DIR, NODE_FILE, NODE_PID_DIR, NODE_NS_DIR, NODE_NS_FILE };
 
 struct node {
   enum node_kind kind;
   generator_fn generate;
   uint32_t pid;
   uint32_t ns_type;
+  bool kernel;
 };
 
 static bool parse_pid(const char *text, uint32_t *pid, uint32_t *length) {
@@ -358,8 +359,34 @@ static bool parse_pid(const char *text, uint32_t *pid, uint32_t *length) {
   return true;
 }
 
+static struct node lookup_kthread(const char *name) {
+  struct node node = {NODE_NONE, 0, 0, 0, true};
+  if (!name[0]) {
+    node.kind = NODE_KERNEL_DIR;
+    return node;
+  }
+  uint32_t pid, digits;
+  if (!parse_pid(name, &pid, &digits) || !find_kthread(pid))
+    return node;
+  node.pid = pid;
+  if (!name[digits]) {
+    node.kind = NODE_PID_DIR;
+    return node;
+  }
+  if (name[digits] != '/')
+    return node;
+  const char *rest = name + digits + 1;
+  for (uint32_t i = 0; i < PID_COUNT; i++)
+    if (strcmp(rest, pid_entries[i].name) == 0) {
+      node.kind = NODE_FILE;
+      node.generate = pid_entries[i].generate;
+      return node;
+    }
+  return node;
+}
+
 static struct node lookup(const char *path) {
-  struct node node = {NODE_NONE, 0, 0, 0};
+  struct node node = {NODE_NONE, 0, 0, 0, false};
   if (!path || path[0] != '/')
     return node;
   if (!path[1]) {
@@ -367,6 +394,8 @@ static struct node lookup(const char *path) {
     return node;
   }
   const char *name = path + 1;
+  if (strncmp(name, "kernel", 6) == 0 && (!name[6] || name[6] == '/'))
+    return lookup_kthread(name[6] ? name + 7 : name + 6);
   uint32_t pid, digits;
   bool is_self = strncmp(name, "self", 4) == 0 && (!name[4] || name[4] == '/');
   if (is_self) {
@@ -374,7 +403,7 @@ static struct node lookup(const char *path) {
     digits = 4;
   }
   if (is_self || parse_pid(name, &pid, &digits)) {
-    if (!find_process(pid) && !find_kthread(pid))
+    if (!find_process(pid))
       return node;
     if (!name[digits]) {
       node.kind = NODE_PID_DIR;
@@ -554,6 +583,8 @@ static int32_t list_node(const char *path, void *entries, uint32_t capacity,
       kformat(name, sizeof(name), "%u", process_list[i].pid);
       ADD(name, FS_ATTRIBUTE_DIRECTORY);
     }
+    ADD("kernel", FS_ATTRIBUTE_DIRECTORY);
+  } else if (node.kind == NODE_KERNEL_DIR) {
     uint32_t kthreads = scheduler_kthread_list(kthread_list, PROCFS_MAX_KTHREADS);
     for (uint32_t i = 0; i < kthreads; i++) {
       kformat(name, sizeof(name), "%u", PROCESS_KTHREAD_PID_BASE + kthread_list[i].tid);
@@ -565,7 +596,8 @@ static int32_t list_node(const char *path, void *entries, uint32_t capacity,
   } else {
     for (uint32_t i = 0; i < PID_COUNT; i++)
       ADD(pid_entries[i].name, 0);
-    ADD("ns", FS_ATTRIBUTE_DIRECTORY);
+    if (!node.kernel)
+      ADD("ns", FS_ATTRIBUTE_DIRECTORY);
   }
 #undef ADD
   return (int32_t)count;
