@@ -17,7 +17,14 @@ else
 	printf 'SigLevel = Never\n' >> "$conf"
 fi
 
-"$pkg" --root "$stage" --config "$conf" --noconfirm --nodeps -U "$repo"/*.pkg.tar.gz
+base="base libc libpurecrypt init sh coreutils net-tools disk-utils accounts system pkg installer core-tests"
+files=
+for name in $base; do
+	found=$(ls "$repo/$name"-[0-9]*.pkg.tar.gz 2>/dev/null | head -n 1)
+	[ -n "$found" ] || { echo "stage: package $name not found in $repo" >&2; exit 1; }
+	files="$files $found"
+done
+"$pkg" --root "$stage" --config "$conf" --noconfirm --nodeps -U $files
 "$pkg" --root "$stage" --config "$conf" --noconfirm -D --asdeps init sh coreutils net-tools disk-utils accounts system pkg >/dev/null
 rm -rf "$stage/etc" "$conf"
 find "$stage" -type f | wc -l

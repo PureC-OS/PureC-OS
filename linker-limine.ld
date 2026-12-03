@@ -16,10 +16,6 @@ SECTIONS
     .data : AT(ADDR(.data) - 0xffffffff80000000 + 0x100000) {
         *(.data .data.*)
     }
-    .bss : AT(ADDR(.bss) - 0xffffffff80000000 + 0x100000) {
-        *(COMMON)
-        *(.bss .bss.*)
-    }
     .ksyms : AT(ADDR(.ksyms) - 0xffffffff80000000 + 0x100000) {
         __ksyms_start = .;
         KEEP(*(.ksyms .ksyms.*))
@@ -28,6 +24,10 @@ SECTIONS
         __ksyms_area = .;
         . = . + 8192 * 64 + 64;
         __ksyms_end = .;
+    }
+    .bss : AT(ADDR(.bss) - 0xffffffff80000000 + 0x100000) {
+        *(COMMON)
+        *(.bss .bss.*)
     }
     _kernel_end = .;
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
