@@ -2,6 +2,35 @@
 
 ## V2.1.0
 
+### Порт GNU binutils 2.47: as, ld и objdump внутри PureC OS
+
+Второй шаг к самосборке ядра после NASM. В PureC OS теперь есть GNU-ассемблер, линкер и полный набор утилит для работы с бинарниками, и они уже собирают и линкуют программы прямо в системе.
+
+#### Состав и сборка
+
+- 13 утилит: `as`, `ld`, `ar`, `ranlib`, `nm`, `objdump`, `objcopy`, `strip`, `readelf`, `size`, `strings`, `addr2line`, `c++filt`. Target `x86_64-elf`, такой же, как у кросс-тулчейна, которым собирается ядро.
+- `mk/binutils/fetch.sh` скачивает релиз 2.47 с ftp.gnu.org, сверяет SHA-256 и распаковывает в `binutils/` (каталог в `.gitignore`).
+- `mk/binutils/Makefile` собирает их родным configure вне дерева исходников, в `bin/binutils-build`, статически. Отключены NLS, плагины, LTO, gdb, gprof, gprofng, sim, gold, libctf, zstd и debuginfod. Результат лежит в `bin/programs/binutils/`.
+- binutils добавлен в `make ports`, если исходники скачаны, и в `mk/pkg/ports.py` как пакет `binutils`.
+- В исходниках binutils ничего не меняли. При сборке нет ни одного неявного объявления функции.
+
+#### Обёртка кросс-компилятора x86_64-purec-gcc
+
+- Configure верхнего уровня у binutils не передаёт `LIBS` в проверку компилятора, поэтому пробная программа линковалась без libc.
+- Добавлен `mk/cross/x86_64-purec-gcc` — кросс-компилятор под PureC OS поверх `x86_64-elf-gcc`. Он всегда подключает заголовки libc и флаги пользовательского кода, а при линковке сам добавляет `crt0.o`, `linker-userspace.ld`, `libpurefs.a`, `libpurec.a` и libgcc. Для configure это обычный рабочий компилятор. Он же пригодится для порта GCC.
+
+#### libc: getopt и fnmatch в отдельных файлах
+
+- `getopt`, `getopt_long`, `getopt_long_only` с переменными `optarg`/`optind`/`opterr`/`optopt`, а также `fnmatch` лежали в общем `libc/compat.c`. libiberty приносит свои версии этих функций, и когда линкер подтягивал из `compat.o` что-то другое, возникали двойные определения.
+- Они вынесены в `libc/getopt.c` и `libc/fnmatch.c`. Теперь линкер берёт их из libc, только если они действительно нужны. Экспорт в `libpurec.so` не изменился.
+
+#### Проверка в ВМ
+
+- Пакет поставлен через `pkg -U`, `as --version` сообщает target `x86_64-elf`.
+- Hello world на синтаксисе GAS собран `as`, слинкован `ld` и запущен. `ld` сам ставит права на выполнение.
+- C-программа (`malloc`, `strcpy`, `printf`, аргументы), скомпилированная на хосте в `.o`, слинкована в ОС `ld` из `crt0.o`, `libpurec.a`, `libpurefs.a` и libgcc по `linker-userspace.ld` и запущена, вывод верный.
+- `objdump -d` правильно дизассемблирует собранный в ОС бинарник.
+
 ### ISO ядра похудел с 327 до 156 МБ
 
 #### Ядро весило 25 МБ из-за нулей .bss в файле

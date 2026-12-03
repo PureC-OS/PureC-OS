@@ -33,6 +33,7 @@ the build system.
 | Chocolate Doom | 3.1.1 | GPL-2.0 | `chocolate-doom/`, `src/chocolate/` | Userspace | pkg `doom` (Trusted registry) | Working in VirtualBox and on real hardware; Doom only, no netplay |
 | GNU Make | 4.4.1 | GPL-3.0-or-later | `gnumake/`, `src/make/` | Userspace | pkg `make` (Trusted registry) | Working in VirtualBox: real Makefiles with `tcc`, rebuild by mtime; `-j1` only |
 | NASM | 3.02 | BSD-2-Clause | `nasm/` (fetched tarball, see `mk/nasm/fetch.sh`), `mk/nasm/` | Userspace | pkg `nasm` (Trusted registry) | Working in VirtualBox: kernel `smp.asm` assembled in the OS is byte-identical to the host build; first step of the self-hosting toolchain |
+| GNU binutils | 2.47 | GPL-3.0-or-later | `binutils/` (fetched tarball, see `mk/binutils/fetch.sh`), `mk/binutils/`, `mk/cross/x86_64-purec-gcc` | Userspace | pkg `binutils` | Working in VirtualBox: `as` + `ld` build and run programs, `ld` links C objects against `libpurec.a`, `objdump -d` works |
 | Freedoom | 0.13.0 | BSD-3-Clause (assets) | `freedoom/`, `assets/doom/` | Data only | inside pkg `doom` | Working (Phase 1) |
 | doomgeneric | unspecified | GPL-2.0 | `src/doom/` (+ external clone) | Userspace | Not shipped | Fallback driver; build skipped without sources |
 | wolfSSL | 5.9.4 | GPLv2/3 or commercial | `wolfssl/` | Kernel module + lib | `/lib/modules/wolf.*` | Userspace TLS in use by `httpsget`, curl and NetSurf (verified in the VM); kernel module buildable, no kernel consumer |
@@ -459,6 +460,33 @@ the build system.
 - **Purpose**: first tool of the self-hosting chain (NASM, binutils, GCC),
   since all assembly in the kernel is NASM.
 
+## GNU binutils
+
+- **Location**: official release tarball unpacked into `binutils/`
+  (git-ignored) by `mk/binutils/fetch.sh` (SHA-256 checked); port build hooks
+  in `mk/binutils/Makefile`.
+- **Upstream**: GNU binutils **2.47** from ftp.gnu.org, GPL-3.0-or-later.
+- **Scope**: `as`, `ld`, `ar`, `ranlib`, `nm`, `objdump`, `objcopy`, `strip`,
+  `readelf`, `size`, `strings`, `addr2line`, `c++filt`; target `x86_64-elf`,
+  the same as the cross toolchain that builds the kernel. Disabled: NLS,
+  plugins, LTO, gdb, gprof, gprofng, sim, gold, libctf, zstd, debuginfod.
+- **Code changes**: none in the upstream sources. The stock `configure` runs
+  as a cross build (`--host=x86_64-elf --target=x86_64-elf`) through
+  `mk/cross/x86_64-purec-gcc`, a wrapper around `x86_64-elf-gcc` that adds the
+  libc headers and, when linking, `crt0.o`, `linker-userspace.ld`,
+  `libpurefs.a`, `libpurec.a` and libgcc (the top-level binutils configure
+  does not pass `LIBS` to its compiler check). libc change: `getopt` and
+  `fnmatch` moved out of `compat.c` into their own objects so they do not clash
+  with the libiberty copies.
+- **Build**: `./mk/binutils/fetch.sh`, then `make -C mk/binutils` (also part of
+  `make ports`) → `bin/programs/binutils/`. Build directory:
+  `bin/binutils-build`.
+- **Ships as**: package `binutils` (built by `mk/pkg/ports.py --only binutils`).
+- **Verification**: tested on VirtualBox: a GAS hello world assembled with `as`,
+  linked with `ld` and run; a C object linked in the OS by `ld` against
+  `crt0.o` and `libpurec.a` runs correctly; `objdump -d` output is correct.
+- **Purpose**: second tool of the self-hosting chain (NASM, binutils, GCC).
+
 ## Build and Fetch Map
 
 The top-level `Makefile` includes `mk/main.mk`. Relevant targets:
@@ -467,6 +495,7 @@ The top-level `Makefile` includes `mk/main.mk`. Relevant targets:
 |---|---|---|
 | Lua, MicroPython, TCC, Chocolate Doom, GNU Make | `make programs` | Sources missing |
 | NASM | `./mk/nasm/fetch.sh`, then `make -C mk/nasm` (or `make ports`) | `nasm/configure` absent |
+| GNU binutils | `./mk/binutils/fetch.sh`, then `make -C mk/binutils` (or `make ports`) | `binutils/configure` absent |
 | SDL2 | `make sdl2` | `SDL/src/SDL.c` absent |
 | doomgeneric | `make doomgeneric` | `doomgeneric/` (external clone) absent |
 | wolfSSL | `make wolf` / `kernel` | `wolfssl/` absent |
