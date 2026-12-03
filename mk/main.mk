@@ -391,6 +391,7 @@ ports: libraries
 	$(MAKE) -C programs/PureC-OS-Core-Programs/micropython
 	@if test -f git/Makefile; then $(MAKE) -C mk/git; else echo "git/ not found, skipping git port"; fi
 	@if test -f nasm/configure; then $(MAKE) -C mk/nasm; else echo "nasm/ not found, run mk/nasm/fetch.sh"; fi
+	@if test -f binutils/configure; then $(MAKE) -C mk/binutils; else echo "binutils/ not found, run mk/binutils/fetch.sh"; fi
 	$(MAKE) -C src/make
 
 sdl2: libraries

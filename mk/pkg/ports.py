@@ -58,6 +58,14 @@ def nasm_version():
         return "0"
 
 
+def binutils_version():
+    return grab("binutils/bfd/version.m4", r"m4_define\(\[BFD_VERSION\], \[([0-9.]+)\]\)", "0")
+
+
+BINUTILS_TOOLS = ["as", "ld", "ar", "ranlib", "nm", "objdump", "objcopy", "strip", "readelf",
+                  "size", "strings", "addr2line", "c++filt"]
+
+
 def tcc_version():
     try:
         return read("tcc/VERSION").strip().replace("rc", "rc")
@@ -111,6 +119,9 @@ PORTS = [
     {"name": "nasm", "version": nasm_version, "rel": 1, "desc": "Netwide Assembler and disassembler",
      "files": [("usr/bin/nasm", "bin/programs/nasm"), ("usr/bin/ndisasm", "bin/programs/ndisasm"),
                ("usr/share/man/nasm.1", "nasm/nasm.1"), ("usr/share/man/ndisasm.1", "nasm/ndisasm.1")]},
+    {"name": "binutils", "version": binutils_version, "rel": 1,
+     "desc": "GNU assembler, linker and binary tools (target x86_64-elf)",
+     "files": [("usr/bin/" + t, "bin/programs/binutils/" + t) for t in BINUTILS_TOOLS]},
     {"name": "tcc", "version": tcc_version, "rel": 1, "desc": "Tiny C compiler",
      "files": [("usr/bin/tcc", "bin/programs/tcc"), ("lib/tcc/libtcc1.a", "bin/lib/tcc/libtcc1.a")]
      + header_files("tcc/include", "lib/tcc/include", r".*\.h$")},
