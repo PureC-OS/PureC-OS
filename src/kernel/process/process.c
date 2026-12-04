@@ -2467,14 +2467,14 @@ int32_t process_monitor_list(struct process_monitor_info *entries,
   return process_monitor_list_page(entries, capacity, 0);
 }
 
-int32_t process_monitor_try_list(struct process_monitor_info *entries,
-                                 uint32_t capacity)
+bool process_lock_try(void)
 {
-  if (!mutex_trylock(&process_mutex))
-    return -KERR_AGAIN;
-  int32_t count = process_monitor_list_page(entries, capacity, 0);
+  return mutex_trylock(&process_mutex);
+}
+
+void process_unlock(void)
+{
   mutex_unlock(&process_mutex);
-  return count;
 }
 
 int32_t process_fd_install(int32_t kernel_descriptor)

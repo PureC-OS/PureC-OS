@@ -47,11 +47,30 @@ static struct process_monitor_info process_list[PROCFS_MAX_PROCESSES];
 static int32_t process_list_count;
 
 static int32_t snapshot_processes(void) {
-  int32_t count = process_monitor_try_list(process_list, PROCFS_MAX_PROCESSES);
+  if (!process_lock_try())
+    return process_list_count;
+  int32_t count = process_monitor_list(process_list, PROCFS_MAX_PROCESSES);
+  process_unlock();
   if (count >= 0)
     process_list_count =
         count > PROCFS_MAX_PROCESSES ? PROCFS_MAX_PROCESSES : count;
   return process_list_count;
+}
+
+static bool proc_info(uint32_t pid, struct process_proc_info *out) {
+  if (!process_lock_try())
+    return false;
+  bool ok = process_proc_info_get(pid, out);
+  process_unlock();
+  return ok;
+}
+
+static struct ns_common *proc_ns(uint32_t pid, uint32_t type) {
+  if (!process_lock_try())
+    return 0;
+  struct ns_common *ns = process_ns_get(pid, type);
+  process_unlock();
+  return ns;
 }
 
 static void emit(struct pbuf *out, const char *format, ...) {
@@ -284,7 +303,7 @@ static void generate_pid_status(struct pbuf *out, uint32_t pid) {
   emit(out, "CpuTime:\t%llu ms\n", process->runtime_ms);
   emit(out, "Cpu:\t%u%%\n", process->cpu_percent);
   struct process_proc_info extra;
-  if (process_proc_info_get(pid, &extra)) {
+  if (proc_info(pid, &extra)) {
     emit(out, "Uid:\t%u\n", extra.uid);
     emit(out, "Gid:\t%u\n", extra.gid);
     emit(out, "Threads:\t%u\n", extra.threads);
@@ -317,7 +336,7 @@ static void generate_pid_cmdline(struct pbuf *out, uint32_t pid) {
   if (!process)
     return;
   struct process_proc_info extra;
-  if (process_proc_info_get(pid, &extra) && extra.command_line[0])
+  if (proc_info(pid, &extra) && extra.command_line[0])
     emit(out, "%s %s\n", process->name, extra.command_line);
   else
     emit(out, "%s\n", process->name);
@@ -329,7 +348,7 @@ static void generate_pid_cwd(struct pbuf *out, uint32_t pid) {
     return;
   }
   struct process_proc_info extra;
-  if (process_proc_info_get(pid, &extra))
+  if (proc_info(pid, &extra))
     emit(out, "%s\n", extra.cwd[0] ? extra.cwd : "/");
 }
 
@@ -469,7 +488,7 @@ static int32_t procfs_open(void *context, const char *path) {
     return FS_ERROR_NOT_FILE;
   struct ns_common *ns = 0;
   if (node.kind == NODE_NS_FILE) {
-    ns = process_ns_get(node.pid, node.ns_type);
+    ns = proc_ns(node.pid, node.ns_type);
     if (!ns)
       return FS_ERROR_NOT_FOUND;
   }
@@ -637,7 +656,7 @@ static int32_t procfs_readlink(void *context, const char *path, char *out,
   struct node node = lookup(path);
   if (node.kind != NODE_NS_FILE)
     return node.kind == NODE_NONE ? FS_ERROR_NOT_FOUND : FS_ERROR_INVALID;
-  struct ns_common *ns = process_ns_get(node.pid, node.ns_type);
+  struct ns_common *ns = proc_ns(node.pid, node.ns_type);
   if (!ns)
     return FS_ERROR_NOT_FOUND;
   int32_t length = kformat(out, capacity, "%s:[%llu]", ns_type_name(node.ns_type),
