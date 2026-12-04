@@ -1,3 +1,4 @@
+#include <arch/arch.h>
 #include <arch/x86_64/idt/include/idt.h>
 #include <drivers/serial/serial.h>
 #include <drivers/display/fb.h>
@@ -177,6 +178,24 @@ void idt_check_interrupt_rates(void){
     last_ms=now;
 }
 
+static uint32_t irq_nesting[CPU_MAX_COUNT];
+
+static void irq_nesting_enter(void){
+    uint32_t id=gdt_current_cpu_id();
+    if(id<CPU_MAX_COUNT) __atomic_add_fetch(&irq_nesting[id],1,__ATOMIC_RELAXED);
+}
+
+static void irq_nesting_leave(void){
+    uint32_t id=gdt_current_cpu_id();
+    if(id<CPU_MAX_COUNT && __atomic_load_n(&irq_nesting[id],__ATOMIC_RELAXED))
+        __atomic_sub_fetch(&irq_nesting[id],1,__ATOMIC_RELAXED);
+}
+
+bool arch_in_irq(void){
+    uint32_t id=gdt_current_cpu_id();
+    return id<CPU_MAX_COUNT && __atomic_load_n(&irq_nesting[id],__ATOMIC_RELAXED)!=0;
+}
+
 int syscall_entry_c(struct syscall_regs *regs) {
     scheduler_enter_kernel();
     int64_t ret = syscall_handler(regs);
@@ -201,7 +220,9 @@ void isr_handler(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint6
         return;
     }
     if (vector == 44) {
+        irq_nesting_enter();
         ps2_mouse_handler();
+        irq_nesting_leave();
         pic_eoi(12);
         return;
     }
@@ -216,13 +237,17 @@ void isr_handler(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint6
         uint8_t irq = (uint8_t)(vector-32);
         if (irq < 16 && irq_handler_fn[irq]) {
             int (*fn)(void*) = (int(*)(void*))irq_handler_fn[irq];
+            irq_nesting_enter();
             fn(irq_handler_ctx[irq]);
+            irq_nesting_leave();
         }
         pic_eoi(irq);
         return;
     }
     if (vector >= 48 && vector < 256 && vector_handler_fn[vector]) {
+        irq_nesting_enter();
         vector_handler_fn[vector](vector_handler_ctx[vector]);
+        irq_nesting_leave();
         lapic_eoi();
         return;
     }

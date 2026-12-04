@@ -7,6 +7,7 @@ typedef struct {
   unsigned depth;
 } mutex_t;
 void mutex_lock(mutex_t *mutex);
+bool mutex_trylock(mutex_t *mutex);
 void mutex_unlock(mutex_t *mutex);
 struct mutex_guard {
   mutex_t *mutex;

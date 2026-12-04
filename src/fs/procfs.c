@@ -80,9 +80,14 @@ static void generate_meminfo(struct pbuf *out, uint32_t pid) {
   (void)pid;
   uint64_t total = pmm_total_bytes() / 1024;
   uint64_t free = pmm_free_bytes() / 1024;
+  uint64_t available = pmm_available_bytes() / 1024;
+  uint64_t cached = pmm_cache_bytes() / 1024;
+  uint64_t idle = free + cached;
   emit(out, "MemTotal:    %8llu kB\n", total);
   emit(out, "MemFree:     %8llu kB\n", free);
-  emit(out, "MemUsed:     %8llu kB\n", total - free);
+  emit(out, "MemAvailable:%8llu kB\n", available);
+  emit(out, "Cached:      %8llu kB\n", cached);
+  emit(out, "MemUsed:     %8llu kB\n", total > idle ? total - idle : 0);
   struct swap_info swap;
   swap_info_get(&swap);
   uint64_t swap_total = swap.enabled ? (uint64_t)swap.total_pages * 4 : 0;

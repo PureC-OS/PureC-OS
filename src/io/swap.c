@@ -269,7 +269,7 @@ static void swap_daemon(void *argument)
     for (;;)
     {
         scheduler_sleep(SWAP_DAEMON_PERIOD_MS);
-        uint64_t free_pages = pmm_free_bytes() / PMM_PAGE_SIZE;
+        uint64_t free_pages = pmm_available_bytes() / PMM_PAGE_SIZE;
         if (free_pages >= low)
             continue;
         while (free_pages < high)
@@ -278,7 +278,7 @@ static void swap_daemon(void *argument)
             if (!done)
                 break;
             scheduler_sleep(1);
-            free_pages = pmm_free_bytes() / PMM_PAGE_SIZE;
+            free_pages = pmm_available_bytes() / PMM_PAGE_SIZE;
         }
     }
 }

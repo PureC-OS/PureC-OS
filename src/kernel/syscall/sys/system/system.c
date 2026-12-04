@@ -205,7 +205,7 @@ long sys_memory_info(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   if (!writable(info, sizeof(*info)))
     return -1;
   info->total_bytes = system_info_total_ram_bytes();
-  info->available_bytes = pmm_free_bytes();
+  info->available_bytes = pmm_available_bytes();
   info->used_bytes = info->total_bytes > info->available_bytes
                          ? info->total_bytes - info->available_bytes
                          : 0;

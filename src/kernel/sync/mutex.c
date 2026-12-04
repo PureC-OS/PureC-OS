@@ -25,6 +25,17 @@ void mutex_lock(mutex_t *mutex) {
       arch_cpu_relax();
   }
 }
+bool mutex_trylock(mutex_t *mutex) {
+  uint64_t owner = caller();
+  uint64_t flags = spin_lock_irqsave(&mutex->lock);
+  bool taken = !mutex->owner;
+  if (taken) {
+    mutex->owner = owner;
+    mutex->depth = 1;
+  }
+  spin_unlock_irqrestore(&mutex->lock, flags);
+  return taken;
+}
 void mutex_unlock(mutex_t *mutex) {
   uint64_t flags = spin_lock_irqsave(&mutex->lock);
   if (mutex->owner != caller() || !mutex->depth)
