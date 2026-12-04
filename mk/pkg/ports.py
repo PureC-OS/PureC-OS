@@ -142,6 +142,17 @@ def header_files(srcdir, destdir, pattern):
     return out
 
 
+def libc_version():
+    m = re.search(r"LIBPUREC_SOVER\s*:=\s*([0-9.]+)", read("mk/toolchain.mk"))
+    return m.group(1) if m else "0"
+
+
+def libc_dev_files():
+    return [("lib/libpurec.a", "bin/lib/libpurec.a"), ("lib/libpurefs.a", "bin/lib/libpurefs.a"),
+            ("lib/crt0.o", "bin/lib/crt0.o"), ("usr/include/purefs.h", "src/libfs/include/purefs.h")] \
+        + full_tree("programs/PureC-OS-Core-Programs/libc/include/hosted", "usr/include")
+
+
 PORTS = [
     {"name": "vim", "version": vim_version, "rel": 1, "desc": "Vi IMproved text editor",
      "files": [("usr/bin/vim", "bin/programs/vim"), ("etc/vimrc", "rootfs/etc/vimrc")], "backup": ["etc/vimrc"]},
@@ -163,8 +174,11 @@ PORTS = [
     {"name": "binutils", "version": binutils_version, "rel": 1,
      "desc": "GNU assembler, linker and binary tools (target x86_64-elf)",
      "files": [("usr/bin/" + t, "bin/programs/binutils/" + t) for t in BINUTILS_TOOLS]},
+    {"name": "libc-dev", "version": libc_version, "rel": 1,
+     "desc": "PureC libc headers and static libraries for compilers",
+     "files": libc_dev_files()},
     {"name": "gcc", "version": gcc_version, "rel": 2,
-     "desc": "GNU C and C++ compiler (target x86_64-elf, C++ on libc++)", "depend": ["binutils"],
+     "desc": "GNU C and C++ compiler (target x86_64-elf, C++ on libc++)", "depend": ["binutils", "libc-dev"],
      "files": gcc_files()},
     {"name": "tcc", "version": tcc_version, "rel": 1, "desc": "Tiny C compiler",
      "files": [("usr/bin/tcc", "bin/programs/tcc"), ("lib/tcc/libtcc1.a", "bin/lib/tcc/libtcc1.a")]
