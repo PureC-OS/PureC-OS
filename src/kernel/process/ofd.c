@@ -472,6 +472,39 @@ int32_t ofd_poll(int32_t index)
   }
 }
 
+void ofd_poll_register(int32_t index, struct wait_set *set)
+{
+  struct ofd o;
+  if (!snapshot(index, &o))
+    return;
+  switch (o.kind)
+  {
+  case OFD_CONSOLE_IN:
+    tty_poll_register(set);
+    break;
+  case OFD_PTY:
+    pty_poll_register(o.object, set);
+    break;
+  case OFD_INPUT:
+    inputdev_poll_register(set);
+    break;
+  case OFD_PIPE:
+    pipe_poll_register(o.object, set);
+    break;
+  case OFD_SOCKET:
+    sock_poll_register(o.object, set);
+    break;
+  case OFD_EVENT:
+    evfd_poll_register(o.object, set);
+    break;
+  case OFD_UNIX:
+    unix_poll_register(o.object, set);
+    break;
+  default:
+    break;
+  }
+}
+
 uint64_t ofd_poll_generation(int32_t index)
 {
   struct ofd o;

@@ -5,6 +5,7 @@
 #include "../../kernel/process/scheduler.h"
 #include "../../kernel/process/signal.h"
 #include "../../kernel/sync/spinlock.h"
+#include "../../kernel/sync/waitqueue.h"
 #include "../../kernel/syscall/syscall.h"
 #include "../../lib/string.h"
 #include "../../mm/pmm.h"
@@ -45,6 +46,7 @@ struct udpe {
 
 static spinlock_t udpe_lock = SPINLOCK_INIT;
 static struct udpe table[UDPE_MAX];
+static struct wait_queue udpe_waits[UDPE_MAX];
 static uint16_t next_ephemeral = UDPE_EPHEMERAL_FIRST;
 
 static struct udpe *get(int32_t id)
@@ -85,6 +87,7 @@ void udpe_release(int32_t id)
   {
     phys = e->ring_phys;
     memset(e, 0, sizeof(*e));
+    wait_queue_wake_all(&udpe_waits[id]);
   }
   spin_unlock_irqrestore(&udpe_lock, flags);
   if (phys)
@@ -317,8 +320,10 @@ bool udpe_deliver(const struct udp_datagram *datagram)
   {
     if (!accepts(&table[i], datagram))
       continue;
-    enqueue_locked(&table[i], datagram->source_address, datagram->source_port,
-                   datagram->payload, datagram->payload_length);
+    if (enqueue_locked(&table[i], datagram->source_address,
+                       datagram->source_port, datagram->payload,
+                       datagram->payload_length))
+      wait_queue_wake_all(&udpe_waits[i]);
     delivered = true;
     if (!multicast && !table[i].reuse)
       break;
@@ -451,6 +456,8 @@ int32_t udpe_recvfrom(int32_t id, void *buffer, uint32_t length, bool nonblock,
   uint64_t deadline = timeout_ms ? timer_ticks() + timeout_ms : 0;
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     uint64_t flags = spin_lock_irqsave(&udpe_lock);
     struct udpe *e = get(id);
     if (!e)
@@ -475,15 +482,26 @@ int32_t udpe_recvfrom(int32_t id, void *buffer, uint32_t length, bool nonblock,
         *port = source_port;
       return (int32_t)copy;
     }
-    spin_unlock_irqrestore(&udpe_lock, flags);
-    if (nonblock)
+    if (nonblock || (deadline && timer_ticks() >= deadline))
+    {
+      spin_unlock_irqrestore(&udpe_lock, flags);
       return -KERR_AGAIN;
-    if (deadline && timer_ticks() >= deadline)
-      return -KERR_AGAIN;
+    }
     if (signal_pending_current())
+    {
+      spin_unlock_irqrestore(&udpe_lock, flags);
       return -KERR_INTR;
-    scheduler_sleep(1);
+    }
+    wait_queue_add(&udpe_waits[id], &entry);
+    spin_unlock_irqrestore(&udpe_lock, flags);
+    (void)wait_entry_block(&entry, deadline ? deadline : WAIT_FOREVER);
+    wait_queue_remove(&udpe_waits[id], &entry);
   }
+}
+
+struct wait_queue *udpe_wait_queue(int32_t id)
+{
+  return id >= 0 && id < UDPE_MAX ? &udpe_waits[id] : 0;
 }
 
 int32_t udpe_poll(int32_t id)

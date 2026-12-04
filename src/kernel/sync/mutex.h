@@ -1,8 +1,8 @@
 #pragma once
-#include "spinlock.h"
+#include "waitqueue.h"
 
 typedef struct {
-  spinlock_t lock;
+  struct wait_queue waiters;
   uint64_t owner;
   unsigned depth;
 } mutex_t;

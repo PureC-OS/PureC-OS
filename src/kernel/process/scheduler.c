@@ -16,6 +16,7 @@
 #include <kernel/smp/percpu.h>
 #include <kernel/smp/smp.h>
 #include <kernel/sync/spinlock.h>
+#include <kernel/sync/waitqueue.h>
 
 _Static_assert(sizeof(struct thread) <= 4096,
                "thread node must fit in a single PMM page");
@@ -48,6 +49,7 @@ static spinlock_t runqueue_lock = SPINLOCK_INIT;
 static uint32_t next_id = 1;
 static uint32_t active_mask;
 static struct thread *sleep_head;
+static struct wait_queue thread_exit_waiters = WAIT_QUEUE_INIT;
 #define SCHEDULER_NICE_0_WEIGHT 1024ULL
 #define THASH_BITS 8
 #define THASH_SIZE (1u << THASH_BITS)
@@ -428,11 +430,13 @@ static void finish_switch(void)
     write_fs_base(incoming->fs_base);
   struct thread *previous = cpu->previous;
   struct thread *victim = NULL;
+  bool exited = false;
   if (previous)
   {
     previous->running_cpu = -1;
     if (previous->state == THREAD_TERMINATED && !previous->idle)
     {
+      exited = true;
       struct thread **link = &thread_list;
       while (*link && *link != previous)
         link = &(*link)->next;
@@ -449,6 +453,13 @@ static void finish_switch(void)
   unlock_and_kick(cpu);
   if (victim)
     thread_node_free(victim);
+  if (exited)
+    wait_queue_wake_all(&thread_exit_waiters);
+}
+
+struct wait_queue *scheduler_exit_queue(void)
+{
+  return &thread_exit_waiters;
 }
 
 static void thread_trampoline(void)
@@ -1394,10 +1405,16 @@ void scheduler_sleep(uint32_t milliseconds)
   uint64_t wake_tick = now + milliseconds;
   if (wake_tick < now)
     wake_tick = UINT64_MAX;
+  t->sleeping = true;
   thread_block_locked(t, local_scheduler(), wake_tick);
-  t->wake_pending = false;
   schedule_locked();
   irq_restore(flags);
+}
+void scheduler_prepare_wait(void)
+{
+  struct thread *t = scheduler_current_thread();
+  if (t)
+    __atomic_store_n(&t->wake_pending, false, __ATOMIC_RELEASE);
 }
 void scheduler_block(void)
 {
@@ -1414,8 +1431,10 @@ void scheduler_block(void)
     return;
   }
   account_current(local_scheduler(), timer_ticks());
+  t->sleeping = false;
   thread_block_locked(t, local_scheduler(), 0);
   schedule_locked();
+  __atomic_store_n(&t->wake_pending, false, __ATOMIC_RELEASE);
   irq_restore(flags);
 }
 void scheduler_block_timeout(uint32_t milliseconds)
@@ -1442,8 +1461,10 @@ void scheduler_block_timeout(uint32_t milliseconds)
   uint64_t wake_tick = now + milliseconds;
   if (wake_tick < now)
     wake_tick = UINT64_MAX;
+  t->sleeping = false;
   thread_block_locked(t, local_scheduler(), wake_tick);
   schedule_locked();
+  __atomic_store_n(&t->wake_pending, false, __ATOMIC_RELEASE);
   irq_restore(flags);
 }
 
@@ -1460,6 +1481,8 @@ void scheduler_wake_process_threads(const struct process *process,
     {
       if (t->wake_tick)
         sleep_remove(t);
+      if (t->sleeping)
+        t->wake_pending = true;
       make_runnable(t, gdt_current_cpu_id(), local);
     }
     else if (t->state == THREAD_RUNNING || t->state == THREAD_READY)
@@ -1482,6 +1505,8 @@ void scheduler_unblock(int tid)
     {
       if (t->wake_tick)
         sleep_remove(t);
+      if (t->sleeping)
+        t->wake_pending = true;
       make_runnable(t, gdt_current_cpu_id(), local);
     }
     else if (t->state == THREAD_RUNNING || t->state == THREAD_READY)

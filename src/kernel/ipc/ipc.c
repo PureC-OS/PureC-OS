@@ -3,11 +3,11 @@
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
 #include "../process/process.h"
-#include "../process/scheduler.h"
-#include "../smp/smp.h"
 #include "../sync/spinlock.h"
+#include "../sync/waitqueue.h"
 
 static spinlock_t ipc_lock = SPINLOCK_INIT;
+static struct wait_queue ipc_waits = WAIT_QUEUE_INIT;
 
 static struct ipc_mbox *mbox_get(struct process *process, bool create)
 {
@@ -95,7 +95,7 @@ int32_t ipc_send(uint32_t dest_pid, const void *data, uint32_t size)
   box->count++;
   spin_unlock_irqrestore(&ipc_lock, flags);
   process_table_unlock();
-  smp_reschedule_all();
+  wait_queue_wake_all(&ipc_waits);
   return 0;
 }
 
@@ -114,15 +114,19 @@ static int32_t ipc_recv_any(uint32_t *from, void *buffer, uint32_t capacity,
   uint64_t deadline = timer_ticks() + wait_ms;
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    wait_queue_add(&ipc_waits, &entry);
     uint64_t flags = spin_lock_irqsave(&ipc_lock);
     int32_t rc = recv_locked(self, from, buffer, capacity);
     spin_unlock_irqrestore(&ipc_lock, flags);
+    if (rc == IPC_ERR_EMPTY && wait_ms != 0 && timer_ticks() < deadline)
+      (void)wait_entry_block(&entry, deadline);
+    wait_queue_remove(&ipc_waits, &entry);
     if (rc != IPC_ERR_EMPTY)
       return rc;
-    uint64_t now = timer_ticks();
-    if (wait_ms == 0 || now >= deadline)
+    if (wait_ms == 0 || timer_ticks() >= deadline)
       return IPC_ERR_EMPTY;
-    scheduler_sleep(1);
   }
 }
 

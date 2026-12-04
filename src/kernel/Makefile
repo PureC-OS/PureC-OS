@@ -50,6 +50,8 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/smp/cpu.c \
 	kernel/smp/percpu.c \
 	kernel/sync/mutex.c \
+	kernel/sync/waitqueue.c \
+	kernel/sync/sleeplock.c \
 	kernel/process/process.c \
 	kernel/process/program_alias.c \
 	kernel/process/elf.c \

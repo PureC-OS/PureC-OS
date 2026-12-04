@@ -1,15 +1,14 @@
 #include "pipe.h"
 #include "../../lib/string.h"
 #include "../../mm/pmm.h"
-#include "../process/scheduler.h"
 #include "../process/signal.h"
 #include "../sync/mutex.h"
+#include "../sync/waitqueue.h"
 #include "../syscall/syscall.h"
 
 #define PIPE_MAX 128
 #define PIPE_PAGES 4
 #define PIPE_CAPACITY (PIPE_PAGES * 4096U)
-#define PIPE_WAITERS 8
 
 struct pipe
 {
@@ -21,56 +20,15 @@ struct pipe
   uint32_t readers;
   uint32_t writers;
   uint64_t generation;
-  int32_t read_waiters[PIPE_WAITERS];
-  int32_t write_waiters[PIPE_WAITERS];
 };
 
 static mutex_t pipe_mutex;
 static struct pipe pipes[PIPE_MAX];
+static struct wait_queue pipe_waits[PIPE_MAX];
 
-static void waiters_clear(int32_t *list, int32_t tid)
+static void pipe_wake(int32_t id)
 {
-  for (uint32_t i = 0; i < PIPE_WAITERS; i++)
-    if (list[i] == tid)
-      list[i] = 0;
-}
-
-static bool waiters_add(int32_t *list, int32_t tid)
-{
-  for (uint32_t i = 0; i < PIPE_WAITERS; i++)
-  {
-    if (list[i] == tid)
-      return true;
-  }
-  for (uint32_t i = 0; i < PIPE_WAITERS; i++)
-  {
-    if (!list[i])
-    {
-      list[i] = tid;
-      return true;
-    }
-  }
-  return false;
-}
-
-static uint32_t waiters_take(int32_t *list, int32_t *out)
-{
-  uint32_t n = 0;
-  for (uint32_t i = 0; i < PIPE_WAITERS; i++)
-  {
-    if (list[i])
-    {
-      out[n++] = list[i];
-      list[i] = 0;
-    }
-  }
-  return n;
-}
-
-static void wake_all(const int32_t *tids, uint32_t count)
-{
-  for (uint32_t i = 0; i < count; i++)
-    scheduler_unblock(tids[i]);
+  wait_queue_wake_all(&pipe_waits[id]);
 }
 
 static struct pipe *pipe_get(int32_t id)
@@ -123,8 +81,6 @@ void pipe_ref(int32_t id, bool write_end)
 
 void pipe_release(int32_t id, bool write_end)
 {
-  int32_t wake[PIPE_WAITERS * 2];
-  uint32_t wake_count = 0;
   mutex_lock(&pipe_mutex);
   struct pipe *pipe = pipe_get(id);
   if (pipe)
@@ -138,25 +94,19 @@ void pipe_release(int32_t id, bool write_end)
       pmm_free_contiguous(pipe->phys, PIPE_PAGES);
       memset(pipe, 0, sizeof(*pipe));
     }
-    else
-    {
-      wake_count += waiters_take(pipe->read_waiters, wake + wake_count);
-      wake_count += waiters_take(pipe->write_waiters, wake + wake_count);
-    }
+    pipe_wake(id);
   }
   mutex_unlock(&pipe_mutex);
-  wake_all(wake, wake_count);
 }
 
 int32_t pipe_read(int32_t id, void *buffer, uint32_t count, bool nonblock)
 {
   if (!count)
     return 0;
-  int32_t self = scheduler_current_tid();
   for (;;)
   {
-    int32_t wake[PIPE_WAITERS];
-    uint32_t wake_count = 0;
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     mutex_lock(&pipe_mutex);
     struct pipe *pipe = pipe_get(id);
     if (!pipe)
@@ -164,7 +114,6 @@ int32_t pipe_read(int32_t id, void *buffer, uint32_t count, bool nonblock)
       mutex_unlock(&pipe_mutex);
       return -KERR_BADF;
     }
-    waiters_clear(pipe->read_waiters, self);
     if (pipe->count)
     {
       uint32_t amount = count < pipe->count ? count : pipe->count;
@@ -173,9 +122,8 @@ int32_t pipe_read(int32_t id, void *buffer, uint32_t count, bool nonblock)
         out[i] = pipe->buffer[(pipe->head + i) % PIPE_CAPACITY];
       pipe->head = (pipe->head + amount) % PIPE_CAPACITY;
       pipe->count -= amount;
-      wake_count = waiters_take(pipe->write_waiters, wake);
+      pipe_wake(id);
       mutex_unlock(&pipe_mutex);
-      wake_all(wake, wake_count);
       return (int32_t)amount;
     }
     if (!pipe->writers)
@@ -193,25 +141,22 @@ int32_t pipe_read(int32_t id, void *buffer, uint32_t count, bool nonblock)
       mutex_unlock(&pipe_mutex);
       return -KERR_INTR;
     }
-    bool registered = waiters_add(pipe->read_waiters, self);
+    wait_queue_add(&pipe_waits[id], &entry);
     mutex_unlock(&pipe_mutex);
-    if (registered)
-      scheduler_block();
-    else
-      scheduler_sleep(1);
+    (void)wait_entry_block(&entry, WAIT_FOREVER);
+    wait_queue_remove(&pipe_waits[id], &entry);
   }
 }
 
 int32_t pipe_write(int32_t id, const void *buffer, uint32_t count,
                    bool nonblock)
 {
-  int32_t self = scheduler_current_tid();
   const uint8_t *in = (const uint8_t *)buffer;
   uint32_t written = 0;
   while (written < count)
   {
-    int32_t wake[PIPE_WAITERS];
-    uint32_t wake_count = 0;
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     mutex_lock(&pipe_mutex);
     struct pipe *pipe = pipe_get(id);
     if (!pipe)
@@ -219,7 +164,6 @@ int32_t pipe_write(int32_t id, const void *buffer, uint32_t count,
       mutex_unlock(&pipe_mutex);
       return written ? (int32_t)written : -KERR_BADF;
     }
-    waiters_clear(pipe->write_waiters, self);
     if (!pipe->readers)
     {
       mutex_unlock(&pipe_mutex);
@@ -236,9 +180,8 @@ int32_t pipe_write(int32_t id, const void *buffer, uint32_t count,
       pipe->count += amount;
       pipe->generation++;
       written += amount;
-      wake_count = waiters_take(pipe->read_waiters, wake);
+      pipe_wake(id);
       mutex_unlock(&pipe_mutex);
-      wake_all(wake, wake_count);
       continue;
     }
     if (nonblock)
@@ -251,14 +194,18 @@ int32_t pipe_write(int32_t id, const void *buffer, uint32_t count,
       mutex_unlock(&pipe_mutex);
       return written ? (int32_t)written : -KERR_INTR;
     }
-    bool registered = waiters_add(pipe->write_waiters, self);
+    wait_queue_add(&pipe_waits[id], &entry);
     mutex_unlock(&pipe_mutex);
-    if (registered)
-      scheduler_block();
-    else
-      scheduler_sleep(1);
+    (void)wait_entry_block(&entry, WAIT_FOREVER);
+    wait_queue_remove(&pipe_waits[id], &entry);
   }
   return (int32_t)written;
+}
+
+void pipe_poll_register(int32_t id, struct wait_set *set)
+{
+  if (id >= 0 && id < PIPE_MAX)
+    wait_set_add(set, &pipe_waits[id]);
 }
 
 int32_t pipe_poll(int32_t id, bool write_end)

@@ -3,9 +3,9 @@
 #include "../../mm/pmm.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../process/process.h"
-#include "../process/scheduler.h"
 #include "../process/signal.h"
 #include "../sync/mutex.h"
+#include "../sync/waitqueue.h"
 #include "../syscall/syscall.h"
 #include "../tty/tty.h"
 #include "../process/ofd.h"
@@ -13,7 +13,6 @@
 #define PTY_MAX 32
 #define PTY_RING 8192u
 #define PTY_LINE 1024u
-#define PTY_WAITERS 8
 
 struct pty_ring {
     uint8_t *data;
@@ -38,41 +37,17 @@ struct pty {
     uint64_t generation;
     bool kernel_owned;
     void (*kernel_drain)(int32_t id);
-    int32_t slave_waiters[PTY_WAITERS];
-    int32_t master_waiters[PTY_WAITERS];
 };
 
 static mutex_t pty_mutex;
 static void signal_foreground(int32_t id, int32_t sig, uint32_t fallback_pid);
 static struct pty ptys[PTY_MAX];
 
-static void waiters_add(int32_t *list, int32_t tid)
-{
-    for (uint32_t i = 0; i < PTY_WAITERS; i++)
-        if (list[i] == tid)
-            return;
-    for (uint32_t i = 0; i < PTY_WAITERS; i++)
-        if (!list[i]) {
-            list[i] = tid;
-            return;
-        }
-}
+static struct wait_queue pty_waits[PTY_MAX];
 
-static uint32_t waiters_take(int32_t *list, int32_t *out)
+static void pty_wake(int32_t id)
 {
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < PTY_WAITERS; i++)
-        if (list[i]) {
-            out[n++] = list[i];
-            list[i] = 0;
-        }
-    return n;
-}
-
-static void wake_all(const int32_t *tids, uint32_t count)
-{
-    for (uint32_t i = 0; i < count; i++)
-        scheduler_unblock(tids[i]);
+    wait_queue_wake_all(&pty_waits[id]);
 }
 
 static struct pty *pty_get(int32_t id)
@@ -158,8 +133,6 @@ int32_t pty_create(int32_t *id)
 
 void pty_release(int32_t id, bool master)
 {
-    int32_t wake[PTY_WAITERS * 2];
-    uint32_t n = 0;
     uint32_t hup_pid = 0;
     mutex_lock(&pty_mutex);
     struct pty *p = pty_get(id);
@@ -175,15 +148,13 @@ void pty_release(int32_t id, bool master)
             p->slave_open = false;
         }
         p->generation++;
-        n = waiters_take(p->slave_waiters, wake);
-        n += waiters_take(p->master_waiters, wake + n);
         if (!p->master_open && !p->slave_open) {
             pmm_free_contiguous(p->phys, 4);
             p->used = false;
         }
+        pty_wake(id);
     }
     mutex_unlock(&pty_mutex);
-    wake_all(wake, n);
     if (master)
         signal_foreground(id, SIGHUP, hup_pid);
 }
@@ -312,12 +283,11 @@ int32_t pty_read(int32_t id, bool master, void *buffer, uint32_t count, bool non
 {
     if (!count)
         return 0;
-    int32_t self = scheduler_current_tid();
     uint8_t *out = (uint8_t *)buffer;
     uint64_t deadline = 0;
     for (;;) {
-        int32_t wake[PTY_WAITERS];
-        uint32_t n = 0;
+        struct wait_entry entry;
+        wait_entry_init(&entry);
         mutex_lock(&pty_mutex);
         struct pty *p = pty_get(id);
         if (!p) {
@@ -329,9 +299,8 @@ int32_t pty_read(int32_t id, bool master, void *buffer, uint32_t count, bool non
                 uint32_t amount = 0;
                 while (amount < count && p->out.count)
                     out[amount++] = ring_get(&p->out);
-                n = waiters_take(p->slave_waiters, wake);
+                pty_wake(id);
                 mutex_unlock(&pty_mutex);
-                wake_all(wake, n);
                 return (int32_t)amount;
             }
             if (!p->slave_open) {
@@ -400,13 +369,11 @@ int32_t pty_read(int32_t id, bool master, void *buffer, uint32_t count, bool non
             mutex_unlock(&pty_mutex);
             return -KERR_INTR;
         }
-        waiters_add(master ? p->master_waiters : p->slave_waiters, self);
-        bool timed = !master && deadline;
+        uint64_t limit = !master && deadline ? deadline : WAIT_FOREVER;
+        wait_queue_add(&pty_waits[id], &entry);
         mutex_unlock(&pty_mutex);
-        if (timed)
-            scheduler_sleep(10);
-        else
-            scheduler_block();
+        (void)wait_entry_block(&entry, limit);
+        wait_queue_remove(&pty_waits[id], &entry);
     }
 }
 
@@ -420,11 +387,10 @@ static bool out_room(const struct pty *p, uint8_t c)
 
 static int32_t pty_write_slave(int32_t id, const uint8_t *in, uint32_t count, bool nonblock)
 {
-    int32_t self = scheduler_current_tid();
     uint32_t done = 0;
     for (;;) {
-        int32_t wake[PTY_WAITERS * 2];
-        uint32_t n = 0;
+        struct wait_entry entry;
+        wait_entry_init(&entry);
         uint32_t before = done;
         mutex_lock(&pty_mutex);
         struct pty *p = pty_get(id);
@@ -440,15 +406,13 @@ static int32_t pty_write_slave(int32_t id, const uint8_t *in, uint32_t count, bo
             out_put(p, in[done++]);
         if (done != before)
             p->generation++;
-        n = waiters_take(p->master_waiters, wake);
-        n += waiters_take(p->slave_waiters, wake + n);
+        pty_wake(id);
         void (*drain)(int32_t) = p->out.count ? p->kernel_drain : 0;
         bool full = done < count;
         bool wait = full && !drain && !nonblock && !signal_pending_current();
         if (wait)
-            waiters_add(p->slave_waiters, self);
+            wait_queue_add(&pty_waits[id], &entry);
         mutex_unlock(&pty_mutex);
-        wake_all(wake, n);
         if (drain)
             drain(id);
         if (!full)
@@ -462,7 +426,8 @@ static int32_t pty_write_slave(int32_t id, const uint8_t *in, uint32_t count, bo
             return done ? (int32_t)done : -KERR_AGAIN;
         if (!wait)
             return done ? (int32_t)done : -KERR_INTR;
-        scheduler_block();
+        (void)wait_entry_block(&entry, WAIT_FOREVER);
+        wait_queue_remove(&pty_waits[id], &entry);
     }
 }
 
@@ -491,8 +456,6 @@ int32_t pty_write(int32_t id, bool master, const void *buffer, uint32_t count, b
     }
     if (!master)
         return pty_write_slave(id, in, count, nonblock);
-    int32_t wake[PTY_WAITERS * 2];
-    uint32_t n = 0;
     uint32_t sig = 0, sig_pid = 0;
     mutex_lock(&pty_mutex);
     struct pty *p = pty_get(id);
@@ -514,11 +477,9 @@ int32_t pty_write(int32_t id, bool master, const void *buffer, uint32_t count, b
         }
     }
     p->generation++;
-    n = waiters_take(p->slave_waiters, wake);
-    n += waiters_take(p->master_waiters, wake + n);
+    pty_wake(id);
     void (*drain)(int32_t) = p->out.count ? p->kernel_drain : 0;
     mutex_unlock(&pty_mutex);
-    wake_all(wake, n);
     if (drain)
         drain(id);
     if (sig)
@@ -657,6 +618,15 @@ int64_t pty_ioctl(int32_t id, bool master, uint32_t request, uint64_t argument)
         rc = -KERR_NOTTY;
         break;
     }
+    if (request == TTY_TCSETS || request == TTY_TCSETSW ||
+        request == TTY_TCSETSF || request == TTY_TCFLSH)
+        pty_wake(id);
     mutex_unlock(&pty_mutex);
     return rc;
+}
+
+void pty_poll_register(int32_t id, struct wait_set *set)
+{
+    if (id >= 0 && id < PTY_MAX)
+        wait_set_add(set, &pty_waits[id]);
 }

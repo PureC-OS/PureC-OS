@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct wait_set;
+
 #define EVFD_SEMAPHORE 1U
 #define EVFD_NONBLOCK 04000U
 #define EVFD_CLOEXEC 02000000U
@@ -53,3 +55,4 @@ int32_t evfd_epoll_ctl(int32_t id, int32_t op, int32_t fd,
                        const struct kernel_epoll_event *event);
 int32_t evfd_epoll_wait(int32_t id, struct kernel_epoll_event *events,
                         int32_t max_events, int64_t timeout_ms);
+void evfd_poll_register(int32_t id, struct wait_set *set);

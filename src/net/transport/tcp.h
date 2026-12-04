@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct wait_queue;
+
 #define TCP_HEADER_LENGTH 20
 #define TCP_SOCKET_LIMIT 16384
 #define TCP_BUFFER_SIZE 65536
@@ -84,6 +86,7 @@ int32_t tcp_receive(int32_t handle, void *data, uint32_t length,
 int32_t tcp_bind(int32_t handle, uint16_t port);
 int32_t tcp_shutdown_write(int32_t handle);
 uint32_t tcp_readiness(int32_t handle);
+struct wait_queue *tcp_wait_queue(int32_t handle);
 int32_t tcp_pending_error(int32_t handle);
 int32_t tcp_close(int32_t handle);
 int32_t tcp_abort(int32_t handle);

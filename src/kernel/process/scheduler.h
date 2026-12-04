@@ -16,6 +16,7 @@ enum sched_qos {
 };
 
 struct process;
+struct wait_queue;
 
 enum thread_state {
   THREAD_FREE = 0,
@@ -47,6 +48,7 @@ struct thread {
   bool idle;
   bool kernel_only;
   bool wake_pending;
+  bool sleeping;
   int16_t running_cpu;
   uint32_t cpu_mask;
   uint32_t preempt_saved;
@@ -96,12 +98,14 @@ void scheduler_yield(void);
 bool scheduler_preempt_disable(void);
 void scheduler_preempt_enable(void);
 void scheduler_sleep(uint32_t milliseconds);
+void scheduler_prepare_wait(void);
 void scheduler_block(void);
 void scheduler_block_timeout(uint32_t milliseconds);
 void scheduler_wake_process_threads(const struct process *process,
                                     int skip_tid);
 void scheduler_set_fs_base(uint64_t base);
 void scheduler_unblock(int tid);
+struct wait_queue *scheduler_exit_queue(void);
 void scheduler_exit(void);
 void scheduler_free_thread_by_id(int tid);
 void scheduler_start(void);

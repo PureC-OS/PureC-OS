@@ -1,6 +1,7 @@
 #include "../trace/trace.h"
 #include "../ipc/pty.h"
 #include "../sync/mutex.h"
+#include "../sync/waitqueue.h"
 static mutex_t process_mutex;
 #include "../../drivers/display/gop.h"
 #include "../../drivers/display/display_owner.h"
@@ -44,6 +45,7 @@ static mutex_t process_mutex;
 #define MMAP_MIN_FIXED 0x10000ULL
 #define MMAP_PROT_MASK 7ULL
 #define USER_PROCESS_PRIORITY 1
+#define PROCESS_STOP_KICK_MS 10
 #define USER_TOP_ADDRESS 0x0000800000000000ULL
 #define SPAWN_PATH_CAP 128
 #define SPAWN_FILE_LIMIT (64ULL * 1024ULL * 1024ULL)
@@ -1151,45 +1153,60 @@ int32_t process_spawn_service(void (*entry)(void *arg), void *arg,
   return (int32_t)process->pid;
 }
 
+static int32_t process_wait_step(uint32_t pid, int32_t *status, bool nohang,
+                                 bool *done, bool *exiting)
+{
+  MUTEX_SCOPE(&process_mutex);
+  struct process *target = process_find_by_pid(pid);
+  if (!target)
+    return -1;
+  int32_t caller = process_current_pid();
+  if (caller > 0 && target->parent_pid != (uint32_t)caller)
+    return -1;
+  if (target->state == PROCESS_EXITED && process_threads_stopped(target))
+  {
+    if (status)
+      *status = target->exit_code;
+    int exiting_tid = target->thread_id;
+    vmm_destroy_address_space(target->address_space);
+    target->address_space = 0;
+    scheduler_free_thread_by_id(exiting_tid);
+    process_node_free(target);
+    return (int32_t)pid;
+  }
+  if (nohang)
+    return 0;
+  int32_t waiter = scheduler_current_tid();
+  if (waiter < 0 ||
+      (target->waiter_thread_id >= 0 && target->waiter_thread_id != waiter))
+    return -1;
+  target->waiter_thread_id = waiter;
+  *exiting = target->state == PROCESS_EXITED;
+  *done = false;
+  return 0;
+}
+
 int32_t process_wait(uint32_t pid, int32_t *status, bool nohang)
 {
   if (!pid)
     return -1;
+  bool watch_exit = false;
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    if (watch_exit)
+      wait_queue_add(scheduler_exit_queue(), &entry);
+    bool done = true;
     bool exiting = false;
-    {
-      MUTEX_SCOPE(&process_mutex);
-      struct process *target = process_find_by_pid(pid);
-      if (!target)
-        return -1;
-      int32_t caller = process_current_pid();
-      if (caller > 0 && target->parent_pid != (uint32_t)caller)
-        return -1;
-      if (target->state == PROCESS_EXITED && process_threads_stopped(target))
-      {
-        if (status)
-          *status = target->exit_code;
-        int exiting_tid = target->thread_id;
-        vmm_destroy_address_space(target->address_space);
-        target->address_space = 0;
-        scheduler_free_thread_by_id(exiting_tid);
-        process_node_free(target);
-        return (int32_t)pid;
-      }
-      if (nohang)
-        return 0;
-      int32_t waiter = scheduler_current_tid();
-      if (waiter < 0 ||
-          (target->waiter_thread_id >= 0 && target->waiter_thread_id != waiter))
-        return -1;
-      target->waiter_thread_id = waiter;
-      exiting = target->state == PROCESS_EXITED;
-    }
-    if (exiting)
-      scheduler_sleep(1);
-    else
-      scheduler_block();
+    int32_t result = process_wait_step(pid, status, nohang, &done, &exiting);
+    if (!done && (watch_exit || !exiting))
+      (void)wait_entry_block(&entry, WAIT_FOREVER);
+    if (watch_exit)
+      wait_queue_remove(scheduler_exit_queue(), &entry);
+    if (done)
+      return result;
+    watch_exit = exiting;
   }
 }
 
@@ -1804,15 +1821,24 @@ static void process_stop_siblings(struct process *process,
 {
   int self_tid = self ? (int)self->id : -1;
   int32_t others_extra = (self_tid != process->thread_id) ? 1 : 0;
+  struct wait_queue *exits = scheduler_exit_queue();
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    wait_queue_add(exits, &entry);
     bool main_gone = self_tid == process->thread_id ||
                      scheduler_thread_stopped(process->thread_id);
     int32_t extra = __atomic_load_n(&process->extra_threads, __ATOMIC_ACQUIRE);
-    if (main_gone && extra <= others_extra)
+    bool stopped = main_gone && extra <= others_extra;
+    if (!stopped)
+    {
+      scheduler_wake_process_threads(process, self_tid);
+      (void)wait_entry_block(&entry, wait_deadline(PROCESS_STOP_KICK_MS));
+    }
+    wait_queue_remove(exits, &entry);
+    if (stopped)
       break;
-    scheduler_wake_process_threads(process, self_tid);
-    scheduler_sleep(1);
   }
 }
 
@@ -1935,8 +1961,15 @@ int32_t process_waitpid(int32_t pid, int32_t *status, uint32_t options)
   struct process *caller = process_current();
   if (!caller)
     return -KERR_CHILD;
+  bool watch_exit = false;
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    if (watch_exit)
+      wait_queue_add(scheduler_exit_queue(), &entry);
+    int32_t result = 0;
+    bool done = true;
     bool have_child = false;
     bool exiting = false;
     mutex_lock(&process_mutex);
@@ -1965,30 +1998,27 @@ int32_t process_waitpid(int32_t pid, int32_t *status, uint32_t options)
         *status = zombie->term_signal ? zombie->term_signal
                                       : ((zombie->exit_code & 0xFF) << 8);
       process_reap(zombie);
-      mutex_unlock(&process_mutex);
-      return (int32_t)reaped;
+      result = (int32_t)reaped;
     }
-    if (!have_child)
-    {
-      mutex_unlock(&process_mutex);
-      return -KERR_CHILD;
-    }
-    if (options & 1U)
-    {
-      mutex_unlock(&process_mutex);
-      return 0;
-    }
-    if (signal_pending_current())
-    {
-      mutex_unlock(&process_mutex);
-      return -KERR_INTR;
-    }
-    caller->child_waiter_tid = scheduler_current_tid();
-    mutex_unlock(&process_mutex);
-    if (exiting)
-      scheduler_sleep(1);
+    else if (!have_child)
+      result = -KERR_CHILD;
+    else if (options & 1U)
+      result = 0;
+    else if (signal_pending_current())
+      result = -KERR_INTR;
     else
-      scheduler_block();
+    {
+      caller->child_waiter_tid = scheduler_current_tid();
+      done = false;
+    }
+    mutex_unlock(&process_mutex);
+    if (!done && (watch_exit || !exiting))
+      (void)wait_entry_block(&entry, WAIT_FOREVER);
+    if (watch_exit)
+      wait_queue_remove(scheduler_exit_queue(), &entry);
+    if (done)
+      return result;
+    watch_exit = exiting;
   }
 }
 

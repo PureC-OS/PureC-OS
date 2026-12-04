@@ -254,6 +254,15 @@ int32_t fd_poll(int32_t fd)
   return object < 0 ? KPOLLNVAL : ofd_poll(object);
 }
 
+int32_t fd_poll_wait(int32_t fd, struct wait_set *set)
+{
+  int32_t object = object_get(fd);
+  if (object < 0)
+    return KPOLLNVAL;
+  ofd_poll_register(object, set);
+  return ofd_poll(object);
+}
+
 int32_t fd_write(int32_t fd, const void *buffer, uint32_t count)
 {
   int32_t object = object_get(fd);

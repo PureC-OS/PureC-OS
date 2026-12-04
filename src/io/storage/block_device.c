@@ -6,7 +6,7 @@
 #include "../../drivers/usb/ehci.h"
 #include "../../lib/string.h"
 #include "../../kernel/diagnostics/klog.h"
-#include "../../kernel/process/scheduler.h"
+#include "../../kernel/sync/sleeplock.h"
 #include "../../drivers/interrupts/timer.h"
 
 #define BLOCK_TRANSPORT_NONE 0
@@ -15,7 +15,7 @@ static uint8_t active_transport;
 static uint32_t active_index;
 static bool initialization_complete;
 static bool initialization_result;
-static volatile bool usb_rescan_busy;
+static struct sleeplock usb_rescan_busy = SLEEPLOCK_INIT;
 static volatile uint32_t exclusive_io_count;
 static uint64_t next_hotplug_scan;
 static bool preferred_usb_valid;
@@ -23,13 +23,12 @@ static char preferred_usb_serial[STORAGE_SERIAL_CAPACITY];
 
 static void usb_rescan_lock(void)
 {
-    while (__atomic_test_and_set(&usb_rescan_busy, __ATOMIC_ACQUIRE))
-        scheduler_sleep(1);
+    sleeplock_lock(&usb_rescan_busy);
 }
 
 static void usb_rescan_unlock(void)
 {
-    __atomic_clear(&usb_rescan_busy, __ATOMIC_RELEASE);
+    sleeplock_unlock(&usb_rescan_busy);
 }
 static uint8_t usb_bounce[BLOCK_MULTI_MAX_SECTORS * BLOCK_SECTOR_SIZE]
     __attribute__((aligned(65536)));

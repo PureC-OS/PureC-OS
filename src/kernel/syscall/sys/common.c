@@ -1,8 +1,9 @@
 #include <kernel/process/process.h>
 #include <kernel/process/scheduler.h>
+#include <kernel/sync/sleeplock.h>
 #include "common.h"
 
-static volatile bool filesystem_syscall_busy;
+static struct sleeplock filesystem_syscall_busy = SLEEPLOCK_INIT;
 
 bool privileged(uint32_t capability)
 {
@@ -30,19 +31,12 @@ bool readable_string(const char *text)
 }
 void filesystem_syscall_lock(void)
 {
-  uint32_t spins = 0;
-  while (__atomic_test_and_set(&filesystem_syscall_busy, __ATOMIC_ACQUIRE))
-  {
-    if (++spins < 8)
-      scheduler_yield();
-    else
-      scheduler_sleep(1);
-  }
+  sleeplock_lock(&filesystem_syscall_busy);
 }
 
 void filesystem_syscall_unlock(void)
 {
-  __atomic_clear(&filesystem_syscall_busy, __ATOMIC_RELEASE);
+  sleeplock_unlock(&filesystem_syscall_busy);
 }
 
 bool filesystem_syscall_acquire(void)

@@ -5,7 +5,7 @@
 #include <kernel/process/signal.h>
 #include <kernel/process/fdtable.h>
 #include <kernel/process/ofd.h>
-#include <kernel/process/scheduler.h>
+#include <kernel/sync/waitqueue.h>
 #include "../common.h"
 
 
@@ -19,15 +19,22 @@ static int64_t poll_descriptors(struct kernel_pollfd *fds, uint64_t count,
       (count && !writable(fds, count * sizeof(*fds))))
     return -KERR_FAULT;
   uint64_t started = timer_ticks();
+  uint64_t deadline = timeout_ms > 0 ? started + (uint64_t)timeout_ms
+                                     : WAIT_FOREVER;
+  struct wait_set set;
+  wait_set_init(&set);
+  int64_t result;
   for (;;)
   {
+    wait_set_begin(&set);
     int64_t ready = 0;
     for (uint64_t i = 0; i < count; i++)
     {
       int32_t revents = 0;
       if (fds[i].fd >= 0)
       {
-        revents = fd_poll(fds[i].fd);
+        revents = timeout_ms ? fd_poll_wait(fds[i].fd, &set)
+                             : fd_poll(fds[i].fd);
         revents &= (uint16_t)fds[i].events | KPOLLERR | KPOLLHUP | KPOLLNVAL;
       }
       fds[i].revents = (int16_t)revents;
@@ -35,7 +42,10 @@ static int64_t poll_descriptors(struct kernel_pollfd *fds, uint64_t count,
         ready++;
     }
     if (ready || !timeout_ms)
-      return ready;
+    {
+      result = ready;
+      break;
+    }
     if (timeout_ms > 0 && timer_ticks() - started >= (uint64_t)timeout_ms)
     {
       uint64_t over = timer_ticks() - started - (uint64_t)timeout_ms;
@@ -45,12 +55,18 @@ static int64_t poll_descriptors(struct kernel_pollfd *fds, uint64_t count,
         klogf(KLOG_INFO, "poll: timeout %d ms overshot by %u ms",
               (int32_t)timeout_ms, (uint32_t)over);
       }
-      return 0;
+      result = 0;
+      break;
     }
     if (signal_pending_current())
-      return -KERR_INTR;
-    scheduler_sleep(1);
+    {
+      result = -KERR_INTR;
+      break;
+    }
+    (void)wait_set_block(&set, deadline);
   }
+  wait_set_destroy(&set);
+  return result;
 }
 
 long sys_poll(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,

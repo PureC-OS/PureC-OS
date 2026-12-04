@@ -7,8 +7,10 @@
 #include "../syscall/syscall.h"
 #include "process.h"
 #include "scheduler.h"
+#include "../sync/waitqueue.h"
 
 #define SIG_BIT(sig) (1ULL << ((sig) - 1))
+#define SIG_PAUSE_RECHECK_MS 10
 #define SIG_UNBLOCKABLE (SIG_BIT(SIGKILL) | SIG_BIT(SIGSTOP))
 #define SIG_DEFAULT_IGNORED                                                    \
   (SIG_BIT(SIGCHLD) | SIG_BIT(SIGCONT) | SIG_BIT(SIGSTOP) | SIG_BIT(SIGTSTP) | \
@@ -384,9 +386,11 @@ int32_t signal_pending_get(uint64_t *out) {
 
 int32_t signal_pause(void) {
   for (;;) {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     if (signal_pending_current())
       return -KERR_INTR;
-    scheduler_sleep(10);
+    (void)wait_entry_block(&entry, wait_deadline(SIG_PAUSE_RECHECK_MS));
   }
 }
 

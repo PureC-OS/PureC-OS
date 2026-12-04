@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct wait_set;
+
 #define TTY_NCCS 32
 
 #define TTY_IFLAG_ISTRIP 0x0020u
@@ -65,5 +67,6 @@ void tty_inject(const char *text);
 void tty_flush_input(void);
 uint32_t tty_pending(void);
 bool tty_input_ready(void);
+void tty_poll_register(struct wait_set *set);
 int32_t tty_read(void *buffer, uint32_t count);
 void tty_process_exit(uint32_t pid);

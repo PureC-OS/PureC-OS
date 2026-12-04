@@ -53,6 +53,7 @@ int32_t futex_wait(uint64_t address_space, uint64_t address, uint32_t expected,
   uint64_t deadline = timeout_ms == FUTEX_NO_TIMEOUT
                           ? 0
                           : timer_ticks() + (uint64_t)timeout_ms;
+  scheduler_prepare_wait();
   uint64_t flags = spin_lock_irqsave(&futex_lock);
   if (*word != expected)
   {
@@ -62,9 +63,10 @@ int32_t futex_wait(uint64_t address_space, uint64_t address, uint32_t expected,
   waiter.next = futex_head;
   futex_head = &waiter;
   spin_unlock_irqrestore(&futex_lock, flags);
-  if (timeout_ms == FUTEX_NO_TIMEOUT)
+  bool interrupted = signal_pending_current();
+  if (!interrupted && timeout_ms == FUTEX_NO_TIMEOUT)
     scheduler_block();
-  else
+  else if (!interrupted)
     scheduler_block_timeout(timeout_ms ? timeout_ms : 1);
   flags = spin_lock_irqsave(&futex_lock);
   bool woken = waiter.woken;
@@ -87,7 +89,6 @@ int32_t futex_wake(uint64_t address_space, uint64_t address, int32_t count)
   int32_t total = 0;
   for (;;)
   {
-    int32_t tids[FUTEX_WAKE_BATCH];
     int32_t batch = 0;
     uint64_t flags = spin_lock_irqsave(&futex_lock);
     struct futex_waiter **link = &futex_head;
@@ -98,8 +99,10 @@ int32_t futex_wake(uint64_t address_space, uint64_t address, int32_t count)
       {
         *link = waiter->next;
         waiter->next = NULL;
+        int32_t tid = waiter->tid;
         waiter->woken = true;
-        tids[batch++] = waiter->tid;
+        scheduler_unblock(tid);
+        batch++;
       }
       else
       {
@@ -107,8 +110,6 @@ int32_t futex_wake(uint64_t address_space, uint64_t address, int32_t count)
       }
     }
     spin_unlock_irqrestore(&futex_lock, flags);
-    for (int32_t i = 0; i < batch; i++)
-      scheduler_unblock(tids[i]);
     total += batch;
     if (batch < FUTEX_WAKE_BATCH || total >= count)
       return total;

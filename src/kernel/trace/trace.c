@@ -3,6 +3,7 @@
 #include "../process/process.h"
 #include "../process/scheduler.h"
 #include "../sync/spinlock.h"
+#include "../sync/waitqueue.h"
 #include "../../mm/pmm.h"
 #include "../../lib/string.h"
 #include "../../drivers/interrupts/timer.h"
@@ -33,6 +34,7 @@ struct session {
 
 static struct session sessions[TRACE_MAX_SESSIONS];
 static spinlock_t sessions_lock = SPINLOCK_INIT;
+static struct wait_queue trace_waits = WAIT_QUEUE_INIT;
 static uint32_t next_gen = 1;
 static uint64_t tsc_hz;
 
@@ -75,6 +77,7 @@ static void push(struct session *s, const struct trace_record *rec)
     s->ring[slot] = *rec;
   }
   spin_unlock_irqrestore(&s->lock, flags);
+  wait_queue_wake_all(&trace_waits);
 }
 
 static void fill_header(struct trace_record *rec, uint32_t type, struct process *p, uint64_t nr)
@@ -115,6 +118,7 @@ static void free_session_locked(struct session *s)
 {
   s->used = false;
   s->resume_seq++;
+  wait_queue_wake_all(&trace_waits);
   if (s->ring)
     pmm_free_contiguous(s->ring_phys, s->ring_pages);
   s->ring = 0;
@@ -180,10 +184,14 @@ int32_t trace_read(int32_t id, struct trace_record *out, uint32_t max, uint32_t 
   uint64_t start = timer_ticks();
   static struct trace_record batch[32];
   for (;;) {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    wait_queue_add(&trace_waits, &entry);
     uint32_t n = 0;
     uint64_t f = spin_lock_irqsave(&s->lock);
     if (!s->used) {
       spin_unlock_irqrestore(&s->lock, f);
+      wait_queue_remove(&trace_waits, &entry);
       return -1;
     }
     uint32_t want = max < 32 ? max : 32;
@@ -193,13 +201,16 @@ int32_t trace_read(int32_t id, struct trace_record *out, uint32_t max, uint32_t 
       s->count--;
     }
     spin_unlock_irqrestore(&s->lock, f);
+    bool expired = timer_ticks() - start >= timeout_ms;
+    if (!n && !expired)
+      (void)wait_entry_block(&entry, start + timeout_ms);
+    wait_queue_remove(&trace_waits, &entry);
     if (n) {
       memcpy(out, batch, n * sizeof(*out));
       return (int32_t)n;
     }
-    if (timer_ticks() - start >= timeout_ms)
+    if (expired)
       return 0;
-    scheduler_sleep(5);
   }
 }
 
@@ -213,6 +224,7 @@ int32_t trace_control(int32_t id, uint32_t op, uint64_t arg)
     s->stopped_pid = 0;
     s->stopped_tid = 0;
     s->resume_seq++;
+    wait_queue_wake_all(&trace_waits);
     return 0;
   case TRACE_OP_SET_STOP_MASK: {
     uint64_t mask[TRACE_MASK_WORDS];
@@ -309,8 +321,17 @@ uint64_t trace_syscall_enter(struct process *p, uint64_t nr, const uint64_t args
     s->stopped_nr = (uint32_t)nr;
     rec.type = TRACE_EV_STOPPED;
     push(s, &rec);
-    while (s->used && s->resume_seq == seq && s->gen == p->trace_gen)
-      scheduler_sleep(1);
+    for (;;) {
+      struct wait_entry entry;
+      wait_entry_init(&entry);
+      wait_queue_add(&trace_waits, &entry);
+      bool stopped = s->used && s->resume_seq == seq && s->gen == p->trace_gen;
+      if (stopped)
+        (void)wait_entry_block(&entry, WAIT_FOREVER);
+      wait_queue_remove(&trace_waits, &entry);
+      if (!stopped)
+        break;
+    }
   }
   return rec.time_ns ? now_ns() : 0;
 }

@@ -1,14 +1,15 @@
 #include "inputdev.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
-#include "../process/scheduler.h"
 #include "../process/signal.h"
 #include "../sync/spinlock.h"
+#include "../sync/waitqueue.h"
 #include "../syscall/syscall.h"
 
 #define INPUT_RING 512
 
 static spinlock_t input_lock = SPINLOCK_INIT;
+static struct wait_queue input_waits = WAIT_QUEUE_INIT;
 static struct input_record ring[INPUT_RING];
 static uint32_t head;
 static uint32_t tail;
@@ -36,6 +37,7 @@ void inputdev_release(void)
   head = tail = 0;
   generation++;
   spin_unlock_irqrestore(&input_lock, flags);
+  wait_queue_wake_all(&input_waits);
 }
 
 bool inputdev_active(void) { return opened; }
@@ -53,6 +55,7 @@ void inputdev_push(const struct input_record *record)
   head = next;
   generation++;
   spin_unlock_irqrestore(&input_lock, flags);
+  wait_queue_wake_all(&input_waits);
 }
 
 int32_t inputdev_read(void *buffer, uint32_t count, bool nonblock)
@@ -65,6 +68,9 @@ int32_t inputdev_read(void *buffer, uint32_t count, bool nonblock)
   struct input_record local[32];
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    wait_queue_add(&input_waits, &entry);
     uint32_t got = 0;
     uint64_t flags = spin_lock_irqsave(&input_lock);
     while (got < want && tail != head)
@@ -73,18 +79,23 @@ int32_t inputdev_read(void *buffer, uint32_t count, bool nonblock)
       tail = (tail + 1) % INPUT_RING;
     }
     spin_unlock_irqrestore(&input_lock, flags);
+    int32_t result = 1;
     if (got)
-    {
+      result = (int32_t)(got * sizeof(struct input_record));
+    else if (!opened)
+      result = 0;
+    else if (nonblock)
+      result = -KERR_AGAIN;
+    else if (signal_pending_current())
+      result = -KERR_INTR;
+    else
+      (void)wait_entry_block(&entry, WAIT_FOREVER);
+    wait_queue_remove(&input_waits, &entry);
+    if (result == 1)
+      continue;
+    if (got)
       memcpy(buffer, local, got * sizeof(struct input_record));
-      return (int32_t)(got * sizeof(struct input_record));
-    }
-    if (!opened)
-      return 0;
-    if (nonblock)
-      return -KERR_AGAIN;
-    if (signal_pending_current())
-      return -KERR_INTR;
-    scheduler_sleep(1);
+    return result;
   }
 }
 
@@ -97,3 +108,8 @@ int32_t inputdev_poll(void)
 }
 
 uint64_t inputdev_generation(void) { return generation; }
+
+void inputdev_poll_register(struct wait_set *set)
+{
+  wait_set_add(set, &input_waits);
+}

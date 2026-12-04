@@ -3,6 +3,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct wait_set;
+
 #define UNIX_TYPE_STREAM 1
 #define UNIX_PATH_MAX 108
 #define UNIX_FDS_PER_MESSAGE 16
@@ -41,3 +43,4 @@ int32_t unix_recv(int32_t id, const struct unix_iov *iov, uint32_t count,
                   uint32_t ofd_capacity, bool nonblock, uint32_t flags);
 int32_t unix_poll(int32_t id);
 uint64_t unix_generation(int32_t id);
+void unix_poll_register(int32_t id, struct wait_set *set);
