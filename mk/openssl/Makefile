@@ -22,10 +22,10 @@ OPENSSL_OPTS := no-shared no-module no-dso no-asm no-async no-ktls \
 all: $(BUILD)/Makefile
 	$(MAKE) -C $(BUILD) build_libs build_programs
 	@mkdir -p $(STAGE)/lib $(STAGE)/include $(PROGRAM_DIR)
-	cp $(BUILD)/libcrypto.a $(BUILD)/libssl.a $(STAGE)/lib/
-	cp -r $(OPENSSL_SRC)/include/openssl $(STAGE)/include/
-	cp $(BUILD)/include/openssl/*.h $(STAGE)/include/openssl/
-	cp $(BUILD)/apps/openssl $(PROGRAM_DIR)/openssl
+	@mkdir -p $(STAGE)/include/openssl
+	install -m 644 $(BUILD)/libcrypto.a $(BUILD)/libssl.a $(STAGE)/lib/
+	install -m 644 $(OPENSSL_SRC)/include/openssl/*.h $(BUILD)/include/openssl/*.h $(STAGE)/include/openssl/
+	install -m 755 $(BUILD)/apps/openssl $(PROGRAM_DIR)/openssl
 
 configure $(BUILD)/Makefile: $(ROOT_DIR)/mk/openssl/purec.conf
 	@mkdir -p $(BUILD)
