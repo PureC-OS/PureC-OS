@@ -14,7 +14,7 @@ LIBS_STAMP := $(BIN_DIR)/lib/libpurec.a $(BIN_DIR)/lib/libpurefs.a $(BIN_DIR)/li
 CONFIGURE_FLAGS := --build=$$($(GCC_SRC)/config.guess) --host=x86_64-elf --target=x86_64-elf \
 	--prefix=/usr --libexecdir=/usr/libexec --with-sysroot=/ --with-native-system-header-dir=/usr/include \
 	--with-gnu-as --with-gnu-ld --with-as=/usr/bin/as --with-ld=/usr/bin/ld \
-	--enable-languages=c,c++ --with-gxx-include-dir=/usr/include/c++/v1 --disable-bootstrap --disable-nls --disable-multilib \
+	--enable-languages=c,c++ --with-gxx-include-dir=/usr/include/c++/v1 --enable-initfini-array --disable-bootstrap --disable-nls --disable-multilib \
 	--disable-shared --enable-static --disable-host-pie --disable-host-shared \
 	--disable-lto --disable-plugin --without-isl --without-zstd \
 	--disable-libssp --disable-libquadmath --disable-libgomp --disable-libatomic \
