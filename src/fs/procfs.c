@@ -44,6 +44,15 @@ struct procfs_file {
 
 static struct procfs_file files[PROCFS_MAX_OPEN];
 static struct process_monitor_info process_list[PROCFS_MAX_PROCESSES];
+static int32_t process_list_count;
+
+static int32_t snapshot_processes(void) {
+  int32_t count = process_monitor_try_list(process_list, PROCFS_MAX_PROCESSES);
+  if (count >= 0)
+    process_list_count =
+        count > PROCFS_MAX_PROCESSES ? PROCFS_MAX_PROCESSES : count;
+  return process_list_count;
+}
 
 static void emit(struct pbuf *out, const char *format, ...) {
   if (out->length >= out->capacity - 1)
@@ -154,7 +163,7 @@ static void generate_stat(struct pbuf *out, uint32_t pid) {
     emit(out, "cpu%u %llu %llu %u\n", id, (unsigned long long)total,
          (unsigned long long)idle, cpu_is_online(id) ? 1u : 0u);
   }
-  int32_t processes = process_monitor_list(process_list, PROCFS_MAX_PROCESSES);
+  int32_t processes = snapshot_processes();
   uint32_t running = 0;
   for (int32_t i = 0; i < processes; i++)
     if (process_list[i].state == PROCESS_MONITOR_STATE_RUNNING)
@@ -197,7 +206,7 @@ static void generate_partitions(struct pbuf *out, uint32_t pid) {
 }
 
 static const struct process_monitor_info *find_process(uint32_t pid) {
-  int32_t count = process_monitor_list(process_list, PROCFS_MAX_PROCESSES);
+  int32_t count = snapshot_processes();
   for (int32_t i = 0; i < count; i++)
     if (process_list[i].pid == pid)
       return &process_list[i];
@@ -583,7 +592,7 @@ static int32_t list_node(const char *path, void *entries, uint32_t capacity,
   if (node.kind == NODE_ROOT) {
     for (uint32_t i = 0; i < ROOT_COUNT; i++)
       ADD(root_entries[i].name, 0);
-    int32_t processes = process_monitor_list(process_list, PROCFS_MAX_PROCESSES);
+    int32_t processes = snapshot_processes();
     for (int32_t i = 0; i < processes; i++) {
       kformat(name, sizeof(name), "%u", process_list[i].pid);
       ADD(name, FS_ATTRIBUTE_DIRECTORY);

@@ -176,6 +176,8 @@ int32_t process_monitor_list(struct process_monitor_info *entries,
                              uint32_t capacity);
 int32_t process_monitor_list_page(struct process_monitor_info *entries,
                                   uint32_t capacity, uint32_t offset);
+int32_t process_monitor_try_list(struct process_monitor_info *entries,
+                                 uint32_t capacity);
 
 bool process_set_affinity(uint32_t pid, int16_t core);
 struct process *process_lookup_by_pid(uint32_t pid);
