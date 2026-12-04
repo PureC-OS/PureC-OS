@@ -14,7 +14,7 @@ LIBS_STAMP := $(BIN_DIR)/lib/libpurec.a $(BIN_DIR)/lib/libpurefs.a $(BIN_DIR)/li
 CONFIGURE_FLAGS := --build=$$($(GCC_SRC)/config.guess) --host=x86_64-elf --target=x86_64-elf \
 	--prefix=/usr --libexecdir=/usr/libexec --with-sysroot=/ --with-native-system-header-dir=/usr/include \
 	--with-gnu-as --with-gnu-ld --with-as=/usr/bin/as --with-ld=/usr/bin/ld \
-	--enable-languages=c --disable-bootstrap --disable-nls --disable-multilib \
+	--enable-languages=c,c++ --with-gxx-include-dir=/usr/include/c++/v1 --disable-bootstrap --disable-nls --disable-multilib \
 	--disable-shared --enable-static --disable-host-pie --disable-host-shared \
 	--disable-lto --disable-plugin --without-isl --without-zstd \
 	--disable-libssp --disable-libquadmath --disable-libgomp --disable-libatomic \
@@ -39,6 +39,10 @@ all: $(BUILD)/.built
 	cp $(BUILD)/gcc/cc1 $(PROGRAM_DIR)/cc1
 	cp $(BUILD)/gcc/collect2 $(PROGRAM_DIR)/collect2
 	cp $(BUILD)/gcc/cpp $(PROGRAM_DIR)/cpp
+	cp $(BUILD)/gcc/xg++ $(PROGRAM_DIR)/g++
+	cp $(BUILD)/gcc/cc1plus $(PROGRAM_DIR)/cc1plus
+	printf 'GROUP ( -lc++ -lc++abi -lunwind )\n' > $(PROGRAM_DIR)/libstdc++.a
+	rm -f $(PROGRAM_DIR)/libm.a && $(AR) rcs $(PROGRAM_DIR)/libm.a
 
 $(BUILD)/Makefile: $(GCC_SRC)/configure $(LIBS_STAMP)
 	@mkdir -p $(BUILD)

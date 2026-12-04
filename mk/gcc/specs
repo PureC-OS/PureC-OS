@@ -1,3 +1,6 @@
+*cpp:
++ -D__purec__=1
+
 *startfile:
 %{!nostartfiles:%{!nostdlib:crt0.o%s}}
 
@@ -5,7 +8,7 @@
 
 
 *link:
-%{!T*:-T /usr/lib/purec/userspace.ld} -static -L/lib -L/usr/lib
+%{!T*:-T /usr/lib/purec/userspace-cxx.ld} --eh-frame-hdr -static -L/lib -L/usr/lib
 
 *lib:
 --start-group -lpurefs -lpurec --end-group

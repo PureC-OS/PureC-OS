@@ -85,8 +85,15 @@ def gcc_files():
             ("usr/bin/cpp", "bin/programs/gcc/cpp"),
             (libexec + "/cc1", "bin/programs/gcc/cc1"), (libexec + "/collect2", "bin/programs/gcc/collect2"),
             (lib + "/specs", "mk/gcc/specs"), (lib + "/libgcc.a", libgcc),
-            ("usr/lib/purec/userspace.ld", "linker-userspace.ld")] \
-        + header_tree("bin/gcc-build/gcc/include", lib + "/include")
+            ("usr/lib/purec/userspace.ld", "linker-userspace.ld"),
+            ("usr/lib/purec/userspace-cxx.ld", "linker-userspace-cxx.ld"),
+            ("usr/bin/g++", "bin/programs/gcc/g++"), ("usr/bin/c++", "bin/programs/gcc/g++"),
+            (libexec + "/cc1plus", "bin/programs/gcc/cc1plus"),
+            ("usr/lib/libstdc++.a", "bin/programs/gcc/libstdc++.a"), ("usr/lib/libm.a", "bin/programs/gcc/libm.a"),
+            ("usr/lib/libc++.a", "bin/cxx-stage/lib/libc++.a"), ("usr/lib/libc++abi.a", "bin/cxx-stage/lib/libc++abi.a"),
+            ("usr/lib/libunwind.a", "bin/cxx-stage/lib/libunwind.a")] \
+        + header_tree("bin/gcc-build/gcc/include", lib + "/include") \
+        + full_tree("bin/cxx-stage/include/c++/v1", "usr/include/c++/v1")
 
 
 def tcc_version():
@@ -110,6 +117,17 @@ def header_tree(srcdir, destdir):
             if name.endswith(".h"):
                 rel = os.path.relpath(os.path.join(root, name), base)
                 out.append(("%s/%s" % (destdir, rel), "%s/%s" % (srcdir, rel)))
+    return out
+
+
+def full_tree(srcdir, destdir):
+    out = []
+    base = os.path.join(ROOT, srcdir)
+    for root, dirs, names in os.walk(base):
+        dirs.sort()
+        for name in sorted(names):
+            rel = os.path.relpath(os.path.join(root, name), base)
+            out.append(("%s/%s" % (destdir, rel), "%s/%s" % (srcdir, rel)))
     return out
 
 
@@ -145,8 +163,8 @@ PORTS = [
     {"name": "binutils", "version": binutils_version, "rel": 1,
      "desc": "GNU assembler, linker and binary tools (target x86_64-elf)",
      "files": [("usr/bin/" + t, "bin/programs/binutils/" + t) for t in BINUTILS_TOOLS]},
-    {"name": "gcc", "version": gcc_version, "rel": 1,
-     "desc": "GNU C compiler (C only, target x86_64-elf)", "depend": ["binutils"],
+    {"name": "gcc", "version": gcc_version, "rel": 2,
+     "desc": "GNU C and C++ compiler (target x86_64-elf, C++ on libc++)", "depend": ["binutils"],
      "files": gcc_files()},
     {"name": "tcc", "version": tcc_version, "rel": 1, "desc": "Tiny C compiler",
      "files": [("usr/bin/tcc", "bin/programs/tcc"), ("lib/tcc/libtcc1.a", "bin/lib/tcc/libtcc1.a")]
