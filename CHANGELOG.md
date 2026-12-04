@@ -2,6 +2,31 @@
 
 ## V2.1.0
 
+### g++ внутри PureC OS
+
+GCC 16.2 в системе теперь компилирует не только C, но и C++. Стандартная библиотека — наша libc++, та же, что под clang. В ВМ обычный `g++ файл.cpp -o файл` собирает и запускает программы с STL, исключениями, RTTI, потоками, iostream, regex, `std::format` и `<filesystem>`.
+
+#### Компилятор
+
+- В `mk/gcc/Makefile` включены языки `c,c++`. В пакет `gcc` попадают `g++`/`c++` и `cc1plus`.
+- Стандартная библиотека C++ — libc++, libc++abi и libunwind из `bin/cxx-stage`. Драйвер g++ сам добавляет `-lstdc++`, поэтому `/usr/lib/libstdc++.a` — это линкер-скрипт `GROUP(-lc++ -lc++abi -lunwind)`. `-lm` закрывает пустой `libm.a`: математика живёт в `libpurec`.
+- `--enable-initfini-array`. При canadian cross configure не мог проверить поддержку и по умолчанию выбирал `.ctors`. Наш `crt0` вызывает только `.init_array`, поэтому глобальные конструкторы и `__attribute__((constructor))` в программах, собранных в системе, раньше молча не вызывались. Это касалось и C.
+- specs: `-D__purec__=1` и `-isystem /usr/include/c++/v1` передаются и в `cc1plus`. Линковка идёт через `userspace-cxx.ld` с `--eh-frame-hdr`, чтобы работали исключения.
+
+#### Пакет `libc-dev`
+
+- Новый пакет: все заголовки libc в `/usr/include` (образ клал только 50 из 70: не было `wctype.h`, `sched.h`, `semaphore.h`, `complex.h`, `sys/un.h` и других), `libpurec.a`, `libpurefs.a` и `crt0.o`. От него зависит `gcc`.
+- Эти файлы уже лежат в образе без владельца, поэтому первая установка делается через `pkg -U --force`.
+
+#### libc
+
+GCC, в отличие от clang, не понимает атрибут `using_if_exists`, которым libc++ помечает импорт C-функций. Поэтому всё, что импортирует libc++, должно существовать по-настоящему. Добавлено около 90 функций:
+- Математика `long double` целиком (`sinl`, `powl`, `sqrtl`, `fmodl`, `frexpl` и т.д.) на инструкциях x87. Базовые операции точные, `powl`, `erfl` и `tgammal` приближённые.
+- Недостающие `float`- и `double`-функции C99: `erf`, `lgamma`, `tgamma`, `fma` (корректно округлённая), `remquo`, `nexttoward` и другие. Типы `float_t` и `double_t`.
+- `scanf` переписан: один движок для строк, широких строк и `FILE`, без фиксированного буфера 4096 байт. Добавлены `scanf`, `vscanf` и всё семейство `wscanf`.
+- `fpos_t`, `fgetpos`, `fsetpos`, `_Exit`, `quick_exit`, `at_quick_exit`, `imaxdiv`, `wcstoimax`, `wcstoumax`, `timespec_get`.
+- `fgetc` больше не теряет символ, возвращённый через `ungetc`, при чтении с консоли.
+
 ### Таймер процесса: `alarm`, `setitimer`, `getitimer`
 
 Раньше `alarm`, `setitimer` и `getitimer` в libc были заглушками, а в ядре таймеров процесса не было вовсе. Поэтому всё, что отмеряет время через SIGALRM, зависало, например `openssl speed`. Теперь таймер настоящий; в ВМ `openssl speed` отрабатывает каждый замер ровно за 1,00 с.

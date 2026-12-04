@@ -177,7 +177,7 @@ PORTS = [
     {"name": "libc-dev", "version": libc_version, "rel": 1,
      "desc": "PureC libc headers and static libraries for compilers",
      "files": libc_dev_files()},
-    {"name": "gcc", "version": gcc_version, "rel": 2,
+    {"name": "gcc", "version": gcc_version, "rel": 3,
      "desc": "GNU C and C++ compiler (target x86_64-elf, C++ on libc++)", "depend": ["binutils", "libc-dev"],
      "files": gcc_files()},
     {"name": "tcc", "version": tcc_version, "rel": 1, "desc": "Tiny C compiler",
