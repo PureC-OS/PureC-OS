@@ -238,6 +238,8 @@
 #define SYS_SETDOMAINNAME 235
 #define SYS_MOUNT 236
 #define SYS_UMOUNT2 237
+#define SYS_SETITIMER 238
+#define SYS_GETITIMER 239
 
-#define SYS_NR 238
-#define SYS_MAX 237
+#define SYS_NR 240
+#define SYS_MAX 239

@@ -1,5 +1,6 @@
 #include <lib/string.h>
 #include <kernel/process/signal.h>
+#include <kernel/time/itimer.h>
 #include "../common.h"
 
 long sys_kill(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
@@ -115,4 +116,40 @@ long sys_pause(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   (void)a5;
   (void)a6;
   return signal_pause();
+}
+
+long sys_setitimer(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
+         uint64_t a5, uint64_t a6)
+{
+  (void)a4;
+  (void)a5;
+  (void)a6;
+  struct kernel_itimerval value;
+  struct kernel_itimerval old;
+  struct kernel_itimerval *old_user = (struct kernel_itimerval *)(uintptr_t)a3;
+  if ((a2 && !readable((const void *)(uintptr_t)a2, sizeof(value))) ||
+      (old_user && !writable(old_user, sizeof(old))))
+    return -KERR_FAULT;
+  if (a2)
+    memcpy(&value, (const void *)(uintptr_t)a2, sizeof(value));
+  int32_t result = itimer_set((int32_t)a1, a2 ? &value : 0, old_user ? &old : 0);
+  if (result == 0 && old_user)
+    memcpy(old_user, &old, sizeof(old));
+  return result;
+}
+
+long sys_getitimer(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
+         uint64_t a5, uint64_t a6)
+{
+  (void)a3;
+  (void)a4;
+  (void)a5;
+  (void)a6;
+  struct kernel_itimerval value;
+  if (!writable((void *)(uintptr_t)a2, sizeof(value)))
+    return -KERR_FAULT;
+  int32_t result = itimer_get((int32_t)a1, &value);
+  if (result == 0)
+    memcpy((void *)(uintptr_t)a2, &value, sizeof(value));
+  return result;
 }

@@ -12,7 +12,7 @@ OPENSSL_CPPFLAGS := -isystem $(HOSTED)
 OPENSSL_LDFLAGS := -Wl,-T,$(ROOT_DIR)/linker-userspace.ld -Wl,-S $(BIN_DIR)/lib/crt0.o
 OPENSSL_LIBS := -Wl,--start-group $(BIN_DIR)/lib/libpurefs.a $(BIN_DIR)/lib/libpurec.a $(LIBGCC) -Wl,--end-group
 
-OPENSSL_OPTS := no-shared no-module no-dso no-asm no-async no-ktls \
+OPENSSL_OPTS := no-shared no-module no-dso no-async no-ktls \
 	no-tests no-docs no-uplink no-secure-memory \
 	--prefix=/usr --openssldir=/etc/ssl --libdir=lib
 
@@ -20,7 +20,8 @@ OPENSSL_OPTS := no-shared no-module no-dso no-asm no-async no-ktls \
 .PHONY: all configure clean
 
 all: $(BUILD)/Makefile
-	$(MAKE) -C $(BUILD) build_libs build_programs
+	$(MAKE) -C $(BUILD) build_libs
+	$(MAKE) -C $(BUILD) build_programs
 	@mkdir -p $(STAGE)/lib $(STAGE)/include $(PROGRAM_DIR)
 	@mkdir -p $(STAGE)/include/openssl
 	install -m 644 $(BUILD)/libcrypto.a $(BUILD)/libssl.a $(STAGE)/lib/

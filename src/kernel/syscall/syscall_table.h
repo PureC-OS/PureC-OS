@@ -219,3 +219,5 @@ long sys_sethostname(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t)
 long sys_setdomainname(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_mount(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_umount2(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+long sys_setitimer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+long sys_getitimer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);

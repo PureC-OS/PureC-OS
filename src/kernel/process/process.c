@@ -25,6 +25,7 @@ static mutex_t process_mutex;
 #include "../ipc/ipc.h"
 #include "../random/krandom.h"
 #include "../ns/nsproxy.h"
+#include "../time/itimer.h"
 #include "elf.h"
 #include "process.h"
 #include "program_alias.h"
@@ -118,6 +119,7 @@ static void process_node_free(struct process *process)
   vma_table_destroy(process->vmas);
   process->vmas = NULL;
   ipc_cleanup(process);
+  itimer_release(process);
   signal_free(process);
   uint64_t phys = process->node_phys;
   struct process **link = &process_list;
@@ -1893,6 +1895,7 @@ static void process_terminate(int32_t status, int32_t signal)
     process->term_signal = signal;
     process->runtime_ticks = scheduler_thread_runtime_ticks(process->thread_id);
     process->state = PROCESS_EXITED;
+    itimer_release(process);
     for (struct process *child = process_list; child; child = child->next)
     {
       if (child->state != PROCESS_FREE && child->parent_pid == process->pid)

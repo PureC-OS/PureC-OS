@@ -61,6 +61,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/time/rtc.c \
 	kernel/time/wallclock.c \
 	kernel/time/tz.c \
+	kernel/time/itimer.c \
 	kernel/ipc/ipc.c \
 	kernel/ipc/pipe.c \
 	kernel/ipc/pty.c \

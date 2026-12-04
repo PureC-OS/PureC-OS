@@ -28,6 +28,7 @@ struct process_environment_entry
 
 struct ipc_mbox;
 struct process_signals;
+struct process_itimer;
 struct vma_table;
 struct nsproxy;
 struct ns_common;
@@ -92,6 +93,7 @@ struct process
   struct vma_table *vmas;
   struct syscall_regs *syscall_regs;
   struct nsproxy *nsproxy;
+  struct process_itimer *itimer;
 };
 
 void process_init(void);

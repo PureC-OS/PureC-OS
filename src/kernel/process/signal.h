@@ -39,6 +39,7 @@ struct kernel_stack;
 
 int32_t signal_send(uint32_t pid, int32_t sig);
 int32_t signal_send_kernel(uint32_t pid, int32_t sig);
+void signal_send_locked(struct process *target, int32_t sig);
 void signal_raise_current(int32_t sig);
 void signal_notify_child_exit(struct process *parent);
 bool signal_children_discarded(const struct process *parent);

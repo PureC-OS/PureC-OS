@@ -141,6 +141,16 @@ int32_t signal_send_kernel(uint32_t pid, int32_t sig) {
   return 0;
 }
 
+void signal_send_locked(struct process *target, int32_t sig) {
+  if (!target || !signal_valid(sig) || target->state == PROCESS_EXITED ||
+      target->state == PROCESS_FREE)
+    return;
+  if (sig != SIGKILL && action_ignored(target, sig))
+    return;
+  __atomic_fetch_or(&target->sig_pending, SIG_BIT(sig), __ATOMIC_SEQ_CST);
+  scheduler_unblock(target->thread_id);
+}
+
 bool signal_children_discarded(const struct process *parent) {
   if (!parent || !parent->signals)
     return false;

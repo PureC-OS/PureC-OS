@@ -236,3 +236,5 @@
 235	common	setdomainname	sys_setdomainname
 236	common	mount	sys_mount
 237	common	umount2	sys_umount2
+238	common	setitimer	sys_setitimer
+239	common	getitimer	sys_getitimer
