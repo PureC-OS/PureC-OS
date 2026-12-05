@@ -1,0 +1,26 @@
+#!/bin/sh
+here=$(cd "$(dirname "$0")" && pwd)
+root=${PUREC_ROOT:-$(cd "$here/../.." && pwd)}
+bin=${PUREC_BIN_DIR:-$root/bin}
+stage=${PUREC_CXX_STAGE:-$bin/cxx-stage}
+cxx=${PUREC_CLANGXX:-clang++}
+hosted=$root/programs/PureC-OS-Core-Programs/libc/include/hosted
+resource=$("$cxx" --print-resource-dir)/include
+base="--target=x86_64-unknown-elf -D__purec__=1 -D__unix__ -m64 -mno-red-zone -fno-stack-protector -fno-pic -mcmodel=small -nostdinc -nostdinc++ -isystem $stage/include/c++/v1 -isystem $resource -isystem $hosted"
+
+link=1
+for arg in "$@"; do
+	case $arg in
+	-c|-S|-E|-M|-MM) link=0 ;;
+	esac
+done
+
+if [ $link = 0 ]; then
+	exec "$cxx" $base "$@"
+fi
+
+libgcc=$(x86_64-elf-gcc -print-libgcc-file-name)
+exec "$cxx" $base -nostdlib -static --ld-path="$(command -v x86_64-elf-ld)" -Wl,--eh-frame-hdr \
+	-Wl,-T,"$root/linker-userspace-cxx.ld" "$bin/lib/crt0.o" "$@" \
+	-Wl,--start-group "$stage/lib/libc++.a" "$stage/lib/libc++abi.a" "$stage/lib/libunwind.a" \
+	"$bin/lib/libpurefs.a" "$bin/lib/libpurec.a" "$libgcc" -Wl,--end-group

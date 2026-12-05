@@ -1,6 +1,7 @@
 ROOT_DIR ?= $(abspath ../..)
 include $(ROOT_DIR)/mk/toolchain.mk
 include $(ROOT_DIR)/src/kernel/kconfig
+KMEM_DEBUG ?= 0
 ifneq ($(KERNEL_ARCH),$(ARCH))
 $(error KERNEL_ARCH=$(KERNEL_ARCH) does not match ARCH=$(ARCH))
 endif
@@ -28,7 +29,7 @@ ACPI_OBJECTS := $(ACPI_SOURCES:%.c=$(OBJ_DIR)/%.o)
 CPPFLAGS += -I$(ACPI_DIR)/include -I$(ACPI_DIR)/AML/uACPI/include
 CRYPT_DIR := $(ROOT_DIR)/libxcrypt
 CPPFLAGS += -I$(CRYPT_DIR)/include
-CRYPT_OBJECTS := $(OBJ_DIR)/xcrypt/sha512.o $(OBJ_DIR)/xcrypt/crypt_sha512.o
+CRYPT_OBJECTS := $(OBJ_DIR)/xcrypt/sha512.o $(OBJ_DIR)/xcrypt/sha1.o $(OBJ_DIR)/xcrypt/aes.o
 E1000_DIR := $(ROOT_DIR)/src/drivers/net/e1000
 CPPFLAGS += -I$(E1000_DIR)/include
 E1000_GC_DIR := $(ROOT_DIR)/src/drivers/net/82543gc
@@ -39,6 +40,7 @@ ATH9K_DIR := $(ROOT_DIR)/src/drivers/net/ath9k
 CPPFLAGS += -I$(ATH9K_DIR)/include
 DOT11_DIR := $(ROOT_DIR)/src/net/802.11
 CPPFLAGS += -I$(DOT11_DIR)/include -I$(ROOT_DIR)/src
+CPPFLAGS += -DKMEM_DEBUG=$(KMEM_DEBUG)
 
 C_SOURCES := $(ARCH_C_SOURCES) \
 	boot/boot.c \
@@ -48,6 +50,8 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/smp/cpu.c \
 	kernel/smp/percpu.c \
 	kernel/sync/mutex.c \
+	kernel/sync/waitqueue.c \
+	kernel/sync/sleeplock.c \
 	kernel/process/process.c \
 	kernel/process/program_alias.c \
 	kernel/process/elf.c \
@@ -57,6 +61,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/time/rtc.c \
 	kernel/time/wallclock.c \
 	kernel/time/tz.c \
+	kernel/time/itimer.c \
 	kernel/ipc/ipc.c \
 	kernel/ipc/pipe.c \
 	kernel/ipc/pty.c \
@@ -71,6 +76,8 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/tty/tty.c \
 	kernel/tty/vtcon.c \
 	mm/pmm.c \
+	mm/slab.c \
+	mm/kmalloc.c \
 	mm/shm.c \
 	mm/vmm.c \
 	mm/oom/oom.c \
@@ -78,11 +85,30 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	mm/oom/oom_victim.c \
 	mm/oom/oom_pressure.c \
 	mm/oom/oom_reclaim.c \
-	mm/oom/oom_slab.c \
 	mm/oom/oom_gate.c \
 	mm/oom/oom_info.c \
 	kernel/syscall/syscall.c \
-	kernel/syscall/sudo.c \
+	kernel/syscall/sys/common.c \
+	kernel/syscall/sys/fs/fs.c \
+	kernel/syscall/sys/fs/mount.c \
+	kernel/syscall/sys/process/process.c \
+	kernel/syscall/sys/signal/signal.c \
+	kernel/syscall/sys/thread/thread.c \
+	kernel/syscall/sys/mm/mm.c \
+	kernel/syscall/sys/event/event.c \
+	kernel/syscall/sys/net/net.c \
+	kernel/syscall/sys/wifi/wifi.c \
+	kernel/syscall/sys/user/user.c \
+	kernel/syscall/sys/ns/ns.c \
+	kernel/ns/nsproxy.c \
+	kernel/ns/uts.c \
+	kernel/ns/mnt.c \
+	kernel/syscall/sys/tty/tty.c \
+	kernel/syscall/sys/display/display.c \
+	kernel/syscall/sys/audio/audio.c \
+	kernel/syscall/sys/disk/disk.c \
+	kernel/syscall/sys/system/system.c \
+	kernel/trace/trace.c \
 	drivers/serial/serial.c \
 	drivers/display/vga.c \
 	drivers/display/fb.c \
@@ -105,6 +131,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/diagnostics/ksym.c \
 	kernel/diagnostics/qr.c \
 	kernel/diagnostics/panic_qr.c \
+	kernel/diagnostics/panic_screen.c \
 	kernel/diagnostics/panic.c \
 	drivers/input/keyboard.c \
 	drivers/input/hid_keymap.c \
@@ -113,6 +140,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	drivers/net/82543gc/e1000_82543gc.c \
 	drivers/net/pcnet/pcnet_am79c970a.c \
 	net/wifi/wifi.c \
+	net/wifi/wpa.c \
 	net/802.11/assoc.c \
 	net/802.11/data.c \
 	net/802.11/b/b_rates.c \
@@ -176,6 +204,7 @@ ASM_SOURCES := $(ARCH_ASM_SOURCES)
 C_OBJECTS := $(C_SOURCES:%.c=$(OBJ_DIR)/%.o)
 CPP_OBJECTS := $(CPP_SOURCES:%.cpp=$(OBJ_DIR)/%.o)
 ASM_OBJECTS := $(ASM_SOURCES:%.asm=$(OBJ_DIR)/%.asm.o)
+LIBC_DIR := $(ROOT_DIR)/programs/PureC-OS-Core-Programs/libc
 GEN_DIR := $(OBJ_DIR)/generated
 GEN_STAMP := $(GEN_DIR)/build_stamp.c
 GEN_STAMP_OBJ := $(GEN_DIR)/build_stamp.o
@@ -194,6 +223,21 @@ acpi-fetch:
 		echo "acpi module not found, cloning $(ACPI_REPO)..."; \
 		git clone $(ACPI_REPO) $(ACPI_DIR); \
 	fi
+
+SYSCALL_TBL := $(ROOT_DIR)/src/arch/$(ARCH)/entry/syscalls/syscall_64.tbl
+SYSCALL_GEN := $(ROOT_DIR)/mk/syscalltbl.py
+SYSCALL_STAMP := $(OBJ_DIR)/syscalls.stamp
+
+$(SYSCALL_STAMP): $(SYSCALL_TBL) $(SYSCALL_GEN)
+	@mkdir -p $(@D)
+	python3 $(SYSCALL_GEN) $(SYSCALL_TBL) \
+		--nr $(ROOT_DIR)/src/kernel/syscall/syscall_nr.h \
+		--nr $(LIBC_DIR)/include/purec/abi/syscall_nr.h \
+		--proto $(ROOT_DIR)/src/kernel/syscall/syscall_table.h \
+		--table $(ROOT_DIR)/src/arch/$(ARCH)/entry/syscall_table.c
+	@touch $@
+
+$(C_OBJECTS) $(ASM_OBJECTS): | $(SYSCALL_STAMP)
 
 -include $(C_OBJECTS:.o=.d) $(CPP_OBJECTS:.o=.d) $(ACPI_OBJECTS:.o=.d) $(GEN_STAMP_OBJ:.o=.d)
 

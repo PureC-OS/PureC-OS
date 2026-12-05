@@ -1,6 +1,6 @@
 #include "vma.h"
 #include "../../lib/string.h"
-#include "../../mm/oom/oom_slab.h"
+#include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"
 #include "../../mm/shm.h"
 #include "../sync/spinlock.h"
@@ -31,7 +31,7 @@ struct vma_table
 struct vma_table *vma_table_create(void)
 {
   struct vma_table *table =
-      (struct vma_table *)oom_slab_alloc(sizeof(struct vma_table));
+      (struct vma_table *)kzalloc(sizeof(struct vma_table));
   if (!table)
     return NULL;
   memset(table, 0, sizeof(*table));
@@ -47,7 +47,7 @@ void vma_table_destroy(struct vma_table *table)
       shm_unref((int32_t)table->entries[i].shm_tag - 1);
   if (table->entries_phys)
     pmm_free_contiguous(table->entries_phys, table->entries_pages);
-  oom_slab_free(table, sizeof(struct vma_table));
+  kfree(table);
 }
 
 static bool vma_reserve_locked(struct vma_table *table, uint32_t extra)

@@ -2,6 +2,7 @@
 static mutex_t vfs_mutex;
 #include "../io/storage/block_device.h"
 #include "../kernel/diagnostics/klog.h"
+#include "../kernel/ns/mnt.h"
 #include "../kernel/process/process.h"
 #include "../kernel/process/scheduler.h"
 #include "../kernel/syscall/syscall.h"
@@ -18,6 +19,7 @@ static mutex_t vfs_mutex;
 #include "vfs.h"
 #include "vfs_alias.h"
 #include "vfs_backends.h"
+#include "vfs_fat32.h"
 #include "ext2/include/ext2_bcache.h"
 #include "vfs_mount.h"
 #include "vfs_path.h"
@@ -54,8 +56,10 @@ struct vfs_handle {
 struct vfs_resolved {
   struct vfs_mount *mount;
   const char *relative;
+  const char *rest;
+  uint32_t root_length;
   char path[VFS_PATH_MAX];
-  char root[2];
+  char rel[VFS_PATH_MAX];
 };
 
 static struct vfs_handle *handles;
@@ -90,12 +94,20 @@ static bool live_mode;
 static bool tmpfs_synced;
 
 static void mount_tmpfs(const char *path, const char *const *seed) {
-  if (vfs_mount_at(path))
+  if (vfs_mount_at_in(&init_mnt_ns, path))
     return;
   void *instance = vfs_tmpfs_create();
   if (!instance)
     return;
-  if (vfs_mount_add(path, &vfs_tmpfs_ops, instance, "tmpfs", 0) < 0)
+  struct vfs_super *super =
+      vfs_super_create(&vfs_tmpfs_ops, instance, "tmpfs", vfs_tmpfs_destroy);
+  if (!super) {
+    vfs_tmpfs_destroy(instance);
+    return;
+  }
+  int32_t added = vfs_mount_add_super(&init_mnt_ns, path, super, 0, 0);
+  vfs_super_put(super);
+  if (added < 0)
     return;
   for (uint32_t i = 0; seed && seed[i]; i++)
     (void)vfs_tmpfs_ops.create_directory(instance, seed[i]);
@@ -107,7 +119,7 @@ static void mount_tmpfs(const char *path, const char *const *seed) {
 }
 
 static void unmount_live_tmpfs(const char *path) {
-  const struct vfs_mount *mount = vfs_mount_at(path);
+  const struct vfs_mount *mount = vfs_mount_at_in(&init_mnt_ns, path);
   if (mount && mount->ops == &vfs_tmpfs_ops)
     (void)vfs_mount_remove(path);
 }
@@ -152,9 +164,9 @@ static void ensure_mounts(void) {
 }
 
 static void log_mount(const char *path) {
-  const struct vfs_mount *mount = vfs_mount_at(path);
+  const struct vfs_mount *mount = vfs_mount_at_in(&init_mnt_ns, path);
   if (mount)
-    klogf(KLOG_INFO, "vfs: %s on %s type %s%s", mount->source, mount->path,
+    klogf(KLOG_INFO, "vfs: %s on %s type %s%s", mount->super->source, mount->path,
           mount->ops->name,
           (mount->flags & VFS_MOUNT_READ_ONLY) ? " (ro)" : "");
 }
@@ -174,29 +186,110 @@ static void set_root_ops(uint8_t fs_type) {
   sync_tmpfs_mounts();
 }
 
-static int32_t resolve(const char *input, struct vfs_resolved *resolved) {
+static bool mount_ready(const struct vfs_mount *mount);
+
+static int32_t splice_link(const struct vfs_resolved *resolved,
+                           uint32_t consumed, const char *target, char *out,
+                           uint32_t capacity) {
+  char joined[VFS_PATH_MAX * 2];
+  uint32_t prefix = (uint32_t)(resolved->rest - resolved->path);
+  const char *rest = resolved->relative + consumed;
+  consumed = consumed > resolved->root_length ? consumed - resolved->root_length
+                                              : 0;
+  uint32_t length = 0;
+  if (target[0] != '/') {
+    uint32_t base = prefix + consumed;
+    while (base > 0 && resolved->path[base - 1] == '/')
+      base--;
+    while (base > 0 && resolved->path[base - 1] != '/')
+      base--;
+    if (base + 1 > sizeof(joined))
+      return FS_ERROR_INVALID;
+    memcpy(joined, resolved->path, base);
+    length = base;
+    if (!length)
+      joined[length++] = '/';
+  }
+  uint32_t target_length = (uint32_t)strlen(target);
+  uint32_t rest_length = (uint32_t)strlen(rest);
+  if (length + target_length + rest_length + 2 > sizeof(joined))
+    return FS_ERROR_INVALID;
+  memcpy(joined + length, target, target_length);
+  length += target_length;
+  if (rest_length && rest[0] != '/')
+    joined[length++] = '/';
+  memcpy(joined + length, rest, rest_length);
+  length += rest_length;
+  joined[length] = '\0';
+  return vfs_path_normalize(joined, out, capacity) < 0 ? FS_ERROR_INVALID : 0;
+}
+
+static int32_t resolve_mode(const char *input, struct vfs_resolved *resolved,
+                            bool follow_last) {
   ensure_mounts();
   if (!input || !input[0])
     return FS_ERROR_INVALID;
-  char absolute[VFS_PATH_MAX];
+  char current[VFS_PATH_MAX];
   if (input[0] != '/') {
-    if (strlen(input) + 2 > sizeof(absolute))
+    if (strlen(input) + 2 > sizeof(current))
       return FS_ERROR_INVALID;
-    absolute[0] = '/';
-    strcpy(absolute + 1, input);
-    input = absolute;
+    current[0] = '/';
+    strcpy(current + 1, input);
+  } else {
+    if (strlen(input) + 1 > sizeof(current))
+      return FS_ERROR_INVALID;
+    strcpy(current, input);
   }
-  if (vfs_alias_resolve(input, resolved->path, sizeof(resolved->path)) < 0)
-    return FS_ERROR_INVALID;
-  resolved->mount = vfs_mount_find(resolved->path, &resolved->relative,
-                                   resolved->root, sizeof(resolved->root));
-  return resolved->mount ? 0 : FS_ERROR_NOT_FOUND;
+  for (uint32_t hops = 0;; hops++) {
+    if (vfs_alias_resolve(current, resolved->path, sizeof(resolved->path)) < 0)
+      return FS_ERROR_INVALID;
+    resolved->mount = vfs_mount_find(
+        resolved->path, &resolved->relative, resolved->rel,
+        sizeof(resolved->rel), &resolved->rest, &resolved->root_length);
+    if (!resolved->mount)
+      return FS_ERROR_NOT_FOUND;
+    const struct vfs_fs_ops *ops = resolved->mount->ops;
+    if (!ops->link_walk || (!resolved->rest[0] && !resolved->root_length) ||
+        !mount_ready(resolved->mount))
+      return 0;
+    char target[VFS_PATH_MAX];
+    uint32_t consumed = 0;
+    int32_t found = ops->link_walk(resolved->mount->context,
+                                   resolved->relative, follow_last, target,
+                                   sizeof(target), &consumed);
+    if (found < 0)
+      return found;
+    if (!found)
+      return 0;
+    if (hops + 1 > FS_SYMLINK_HOPS_MAX)
+      return FS_ERROR_LOOP;
+    int32_t status = splice_link(resolved, consumed, target, current,
+                                 sizeof(current));
+    if (status < 0)
+      return status;
+  }
+}
+
+static int32_t resolve(const char *input, struct vfs_resolved *resolved) {
+  return resolve_mode(input, resolved, true);
+}
+
+static int32_t resolve_nofollow(const char *input,
+                                struct vfs_resolved *resolved) {
+  return resolve_mode(input, resolved, false);
 }
 
 static const char *const virtual_dirs[] = {"/mnt", "/opt", "/srv", "/usr/local",
                                            "/usr/local/bin", "/lost+found"};
 
 #define VIRTUAL_DIR_COUNT (sizeof(virtual_dirs) / sizeof(virtual_dirs[0]))
+
+static const char *child_name(const char *directory, uint32_t mount_children,
+                              const char *const *virtual_names, uint32_t index) {
+  if (index < mount_children)
+    return vfs_mount_child_name(directory, index);
+  return virtual_names[index - mount_children];
+}
 
 static bool is_virtual_dir(const char *path) {
   if (!live_mode)
@@ -245,7 +338,7 @@ static void parent_of(const char *path, char *out, uint32_t capacity) {
 
 static struct vfs_mount *meta_mount(const char *path, const char **relative,
                                     char *buffer, uint32_t capacity) {
-  struct vfs_mount *mount = vfs_mount_find(path, relative, buffer, capacity);
+  struct vfs_mount *mount = vfs_mount_find(path, relative, buffer, capacity, 0, 0);
   if (!mount || !mount->ops->get_meta || !mount->ops->set_meta ||
       !mount_ready(mount))
     return 0;
@@ -258,13 +351,21 @@ static bool overlay_file_meta(const char *path, struct vfs_perm_meta *meta) {
   if (!initramfs_is_mounted() || !initramfs_find(path, &data, &size))
     return false;
   const char *relative;
-  char buffer[2];
+  char buffer[VFS_PATH_MAX];
   struct vfs_mount *mount = meta_mount(path, &relative, buffer, sizeof(buffer));
-  if (strncmp(path, "/etc/", 5) == 0 && mount &&
+  if ((vfs_root_on_disk() || strncmp(path, "/etc/", 5) == 0) && mount &&
       mount->ops->get_meta(mount->context, relative, meta) >= 0)
     return true;
   if (vfs_perm_get(path, meta))
     return true;
+  uint32_t cpio_mode, cpio_uid, cpio_gid;
+  if (initramfs_find_meta(path, &cpio_mode, &cpio_uid, &cpio_gid) &&
+      cpio_mode != 0644u) {
+    meta->mode = (uint16_t)cpio_mode;
+    meta->uid = cpio_uid;
+    meta->gid = cpio_gid;
+    return true;
+  }
   const uint8_t *bytes = (const uint8_t *)data;
   bool elf = size >= 4 && bytes[0] == 0x7F && bytes[1] == 'E' &&
              bytes[2] == 'L' && bytes[3] == 'F';
@@ -280,7 +381,7 @@ static void effective_meta(const char *path, bool directory,
   if (!directory && overlay_file_meta(path, meta))
     return;
   const char *relative;
-  char buffer[2];
+  char buffer[VFS_PATH_MAX];
   struct vfs_mount *mount = meta_mount(path, &relative, buffer, sizeof(buffer));
   if (mount && mount->ops->get_meta(mount->context, relative, meta) >= 0)
     return;
@@ -290,7 +391,7 @@ static void effective_meta(const char *path, bool directory,
 
 static int32_t store_meta(const char *path, const struct vfs_perm_meta *meta) {
   const char *relative;
-  char buffer[2];
+  char buffer[VFS_PATH_MAX];
   struct vfs_mount *mount = meta_mount(path, &relative, buffer, sizeof(buffer));
   if (mount && !(mount->flags & VFS_MOUNT_READ_ONLY))
     return mount->ops->set_meta(mount->context, relative, meta);
@@ -580,7 +681,7 @@ static int32_t vfs_open_checked(const char *path, bool check) {
   }
   h->type = VFS_HANDLE_BACKEND;
   h->backend_descriptor = backend;
-  h->mount = resolved.mount;
+  h->mount = vfs_mount_ref(resolved.mount);
   return VFS_FD_BASE + idx;
 }
 
@@ -597,6 +698,19 @@ int32_t vfs_read(int32_t descriptor, void *buffer, uint32_t count) {
   struct vfs_handle *h = get_handle(descriptor);
   if (!h)
     return FS_ERROR_INVALID;
+  if (h->type == VFS_HANDLE_WRITABLE && h->backend_descriptor >= 0) {
+    if (!(h->wflags & 2U))
+      return FS_ERROR_UNSUPPORTED;
+    const struct vfs_fs_ops *ops = h->mount->ops;
+    if (ops->seek(h->mount->context, h->backend_descriptor,
+                  (int64_t)h->position, SEEK_SET) < 0)
+      return 0;
+    int32_t got = ops->read(h->mount->context, h->backend_descriptor, buffer,
+                            count);
+    if (got > 0)
+      h->position += (uint32_t)got;
+    return got;
+  }
   if (h->type == VFS_HANDLE_WRITABLE) {
     if (!(h->wflags & 2U))
       return FS_ERROR_UNSUPPORTED;
@@ -639,6 +753,12 @@ int32_t vfs_read(int32_t descriptor, void *buffer, uint32_t count) {
 }
 
 int32_t vfs_open_flags(const char *path, uint32_t flags) {
+  if (flags & 0400000U) {
+    struct file_stat_ex link_info;
+    if (vfs_lstat_ex(path, &link_info) >= 0 &&
+        (link_info.flags & FILE_STAT_FLAG_SYMLINK))
+      return FS_ERROR_LOOP;
+  }
   uint32_t access = flags & 3U;
   bool create = (flags & 0100U) != 0;
   bool exclusive = (flags & 0200U) != 0;
@@ -682,7 +802,22 @@ int32_t vfs_open_flags(const char *path, uint32_t flags) {
   h->type = VFS_HANDLE_WRITABLE;
   h->wflags = ((flags & 02000U) ? 1U : 0U) | (access == 2 ? 2U : 0U);
   strncpy(h->path, resolved.path, sizeof(h->path) - 1);
-  if (h->wflags & 1U) {
+  const struct vfs_fs_ops *wops = resolved.mount->ops;
+  if (wops->pwrite && wops->open && wops->fsize &&
+      mount_ready(resolved.mount) && !is_klog_path(resolved.path) &&
+      !overlay_find(resolved.path, &(const void *){0}, &(uint32_t){0})) {
+    int32_t backend = wops->open(resolved.mount->context, resolved.relative);
+    if (backend >= 0) {
+      h->backend_descriptor = backend;
+      h->mount = vfs_mount_ref(resolved.mount);
+    }
+  }
+  if (h->backend_descriptor >= 0) {
+    uint64_t end = 0;
+    if ((h->wflags & 1U) &&
+        h->mount->ops->fsize(h->mount->context, h->backend_descriptor, &end) >= 0)
+      h->position = (uint32_t)end;
+  } else if (h->wflags & 1U) {
     struct file_stat_info end_info;
     if (vfs_stat(h->path, &end_info) >= 0)
       h->position = (uint32_t)end_info.size;
@@ -757,6 +892,24 @@ int32_t vfs_write(int32_t descriptor, const void *buffer, uint32_t count) {
       return FS_ERROR_INVALID;
     if (h->type != VFS_HANDLE_WRITABLE)
       return FS_ERROR_UNSUPPORTED;
+    if (h->backend_descriptor >= 0) {
+      const struct vfs_fs_ops *ops = h->mount->ops;
+      uint64_t at = h->position;
+      if (h->wflags & 1U) {
+        uint64_t end = 0;
+        if (ops->fsize(h->mount->context, h->backend_descriptor, &end) >= 0)
+          at = end;
+      }
+      if (!count) {
+        h->position = (uint32_t)at;
+        return 0;
+      }
+      int32_t written = ops->pwrite(h->mount->context, h->backend_descriptor,
+                                    at, buffer, count);
+      if (written > 0)
+        h->position = (uint32_t)(at + (uint32_t)written);
+      return written;
+    }
     strncpy(path, h->path, sizeof(path) - 1);
     path[sizeof(path) - 1] = '\0';
     position = h->position;
@@ -793,6 +946,11 @@ int32_t vfs_handle_truncate(int32_t descriptor, uint64_t length) {
     struct vfs_handle *h = get_handle(descriptor);
     if (!h || h->type != VFS_HANDLE_WRITABLE)
       return FS_ERROR_INVALID;
+    if (h->backend_descriptor >= 0)
+      return h->mount->ops->ftruncate(h->mount->context, h->backend_descriptor,
+                                      length) < 0
+                 ? FS_ERROR_NO_SPACE
+                 : 0;
     strncpy(path, h->path, sizeof(path) - 1);
     path[sizeof(path) - 1] = '\0';
   }
@@ -805,6 +963,15 @@ int32_t vfs_handle_truncate(int32_t descriptor, uint64_t length) {
   return rewrite_file(path, 0, 0, 0, length) < 0 ? FS_ERROR_NO_SPACE : 0;
 }
 
+struct ns_common *vfs_handle_ns(int32_t descriptor) {
+  MUTEX_SCOPE(&vfs_mutex);
+  struct vfs_handle *h = get_handle(descriptor);
+  if (!h || h->type != VFS_HANDLE_BACKEND || !h->mount ||
+      !h->mount->ops->ns_get)
+    return NULL;
+  return h->mount->ops->ns_get(h->mount->context, h->backend_descriptor);
+}
+
 int32_t vfs_handle_stat(int32_t descriptor, struct file_stat_info *out) {
   char path[VFS_PATH_MAX];
   {
@@ -812,6 +979,18 @@ int32_t vfs_handle_stat(int32_t descriptor, struct file_stat_info *out) {
     struct vfs_handle *h = get_handle(descriptor);
     if (!h || !h->path[0])
       return FS_ERROR_INVALID;
+    if ((h->type == VFS_HANDLE_WRITABLE || h->type == VFS_HANDLE_BACKEND) &&
+        h->backend_descriptor >= 0 && h->mount && h->mount->ops->fsize) {
+      uint64_t size = 0;
+      if (h->mount->ops->fsize(h->mount->context, h->backend_descriptor,
+                               &size) >= 0) {
+        memset(out, 0, sizeof(*out));
+        out->size = size;
+        out->is_directory = 0;
+        out->reserved = FS_NODE_FILE;
+        return 0;
+      }
+    }
     strncpy(path, h->path, sizeof(path) - 1);
     path[sizeof(path) - 1] = '\0';
   }
@@ -850,8 +1029,11 @@ int32_t vfs_close(int32_t descriptor) {
   }
   int32_t r = 0;
   bool writable = h->type == VFS_HANDLE_WRITABLE;
-  if (h->type == VFS_HANDLE_BACKEND && h->mount->ops->close)
+  if ((h->type == VFS_HANDLE_BACKEND ||
+       (writable && h->backend_descriptor >= 0)) &&
+      h->mount && h->mount->ops->close)
     r = h->mount->ops->close(h->mount->context, h->backend_descriptor);
+  vfs_mount_unref(h->mount);
   memset(h, 0, sizeof(*h));
   (void)writable;
   return r;
@@ -868,6 +1050,11 @@ int64_t vfs_seek(int32_t descriptor, int64_t offset, uint32_t whence) {
     int64_t base = 0;
     if (whence == SEEK_CUR) {
       base = (int64_t)h->position;
+    } else if (whence == SEEK_END && h->backend_descriptor >= 0) {
+      uint64_t end = 0;
+      if (h->mount->ops->fsize(h->mount->context, h->backend_descriptor,
+                               &end) >= 0)
+        base = (int64_t)end;
     } else if (whence == SEEK_END) {
       char path[VFS_PATH_MAX];
       strncpy(path, h->path, sizeof(path) - 1);
@@ -990,7 +1177,7 @@ int32_t vfs_stat(const char *path, struct file_stat_info *out) {
 int32_t vfs_delete(const char *path) {
   MUTEX_SCOPE(&vfs_mutex);
   struct vfs_resolved resolved;
-  int32_t status = resolve(path, &resolved);
+  int32_t status = resolve_nofollow(path, &resolved);
   if (status < 0)
     return status;
   if (vfs_mount_at(resolved.path))
@@ -1011,7 +1198,7 @@ int32_t vfs_delete(const char *path) {
 int32_t vfs_rename(const char *path, const char *new_name) {
   MUTEX_SCOPE(&vfs_mutex);
   struct vfs_resolved resolved;
-  int32_t status = resolve(path, &resolved);
+  int32_t status = resolve_nofollow(path, &resolved);
   if (status < 0)
     return status;
   if (vfs_mount_at(resolved.path))
@@ -1069,10 +1256,10 @@ int32_t vfs_rename_path(const char *from, const char *to) {
   MUTEX_SCOPE(&vfs_mutex);
   struct vfs_resolved src;
   struct vfs_resolved dst;
-  int32_t status = resolve(from, &src);
+  int32_t status = resolve_nofollow(from, &src);
   if (status < 0)
     return status;
-  status = resolve(to, &dst);
+  status = resolve_nofollow(to, &dst);
   if (status < 0)
     return status;
   if (src.mount != dst.mount)
@@ -1176,7 +1363,7 @@ int32_t vfs_move(const char *path, const char *dest) {
   MUTEX_SCOPE(&vfs_mutex);
   struct vfs_resolved source;
   struct vfs_resolved target;
-  int32_t status = resolve(path, &source);
+  int32_t status = resolve_nofollow(path, &source);
   if (status < 0)
     return status;
   status = resolve(dest, &target);
@@ -1250,10 +1437,10 @@ int32_t vfs_list(const char *path, struct fs_directory_entry *entries,
   if (ops->list && mount_ready(resolved.mount))
     backend = ops->list(resolved.mount->context, resolved.relative, entries,
                         capacity);
-  const char *children[VFS_MOUNT_MAX + 8];
-  uint32_t child_count = vfs_mount_children(resolved.path, children,
-                                            VFS_MOUNT_MAX);
-  child_count += virtual_children(resolved.path, children + child_count, 8);
+  const char *virtual_names[VIRTUAL_DIR_COUNT];
+  uint32_t mount_children = vfs_mount_child_count(resolved.path);
+  uint32_t child_count = mount_children + virtual_children(
+      resolved.path, virtual_names, VIRTUAL_DIR_COUNT);
   bool is_root = path_equals(resolved.path, "/");
   bool extra = overlay_dir(resolved.path);
   if (backend < 0 && !is_root && !child_count && !extra && !is_virtual_dir(resolved.path))
@@ -1269,9 +1456,9 @@ int32_t vfs_list(const char *path, struct fs_directory_entry *entries,
     count++;
   }
   for (uint32_t i = 0; i < child_count && count < capacity; i++) {
-    if (short_has(entries, count, children[i]))
+    if (short_has(entries, count, child_name(resolved.path, mount_children, virtual_names, i)))
       continue;
-    copy_name(entries[count].name, children[i]);
+    copy_name(entries[count].name, child_name(resolved.path, mount_children, virtual_names, i));
     entries[count].size = 0;
     entries[count].attributes = FS_ATTRIBUTE_DIRECTORY;
     count++;
@@ -1307,10 +1494,10 @@ int32_t vfs_list_long(const char *path, struct fs_directory_entry_long *entries,
   if (ops->list_long && mount_ready(resolved.mount))
     backend = ops->list_long(resolved.mount->context, resolved.relative,
                              entries, capacity);
-  const char *children[VFS_MOUNT_MAX + 8];
-  uint32_t child_count = vfs_mount_children(resolved.path, children,
-                                            VFS_MOUNT_MAX);
-  child_count += virtual_children(resolved.path, children + child_count, 8);
+  const char *virtual_names[VIRTUAL_DIR_COUNT];
+  uint32_t mount_children = vfs_mount_child_count(resolved.path);
+  uint32_t child_count = mount_children + virtual_children(
+      resolved.path, virtual_names, VIRTUAL_DIR_COUNT);
   bool is_root = path_equals(resolved.path, "/");
   bool extra = overlay_dir(resolved.path);
   if (backend < 0 && !is_root && !child_count && !extra && !is_virtual_dir(resolved.path))
@@ -1324,9 +1511,9 @@ int32_t vfs_list_long(const char *path, struct fs_directory_entry_long *entries,
     count++;
   }
   for (uint32_t i = 0; i < child_count && count < capacity; i++) {
-    if (long_has(entries, count, children[i]))
+    if (long_has(entries, count, child_name(resolved.path, mount_children, virtual_names, i)))
       continue;
-    copy_name_long(entries[count].name, children[i]);
+    copy_name_long(entries[count].name, child_name(resolved.path, mount_children, virtual_names, i));
     entries[count].size = 0;
     entries[count].attributes = FS_ATTRIBUTE_DIRECTORY;
     count++;
@@ -1468,6 +1655,13 @@ static int32_t resolve_existing(const char *path, struct vfs_resolved *resolved,
   const struct vfs_fs_ops *ops = resolved->mount->ops;
   if (!ops->stat || !mount_ready(resolved->mount) ||
       ops->stat(resolved->mount->context, resolved->relative, &info) < 0) {
+    const void *data = 0;
+    uint32_t size = 0;
+    if (!live_mode && initramfs_is_mounted() &&
+        initramfs_find(resolved->path, &data, &size)) {
+      *directory = false;
+      return 0;
+    }
     if (!is_virtual_dir(resolved->path))
       return FS_ERROR_NOT_FOUND;
     *directory = true;
@@ -1477,12 +1671,13 @@ static int32_t resolve_existing(const char *path, struct vfs_resolved *resolved,
   return 0;
 }
 
-int32_t vfs_stat_ex(const char *path, struct file_stat_ex *out) {
+static int32_t stat_ex_mode(const char *path, struct file_stat_ex *out,
+                            bool follow) {
   MUTEX_SCOPE(&vfs_mutex);
   if (!out)
     return FS_ERROR_INVALID;
   struct vfs_resolved resolved;
-  int32_t status = resolve(path, &resolved);
+  int32_t status = resolve_mode(path, &resolved, follow);
   if (status < 0)
     return status;
   status = check_traverse(resolved.path);
@@ -1526,9 +1721,67 @@ int32_t vfs_stat_ex(const char *path, struct file_stat_ex *out) {
   }
   struct vfs_perm_meta meta;
   effective_meta(resolved.path, out->is_directory != 0, &meta);
-  out->mode = meta.mode;
+  out->mode = (out->flags & FILE_STAT_FLAG_SYMLINK) ? 0777 : meta.mode;
   out->uid = meta.uid;
   out->gid = meta.gid;
+  return 0;
+}
+
+int32_t vfs_stat_ex(const char *path, struct file_stat_ex *out) {
+  return stat_ex_mode(path, out, true);
+}
+
+int32_t vfs_lstat_ex(const char *path, struct file_stat_ex *out) {
+  return stat_ex_mode(path, out, false);
+}
+
+int32_t vfs_readlink(const char *path, char *out, uint32_t capacity) {
+  MUTEX_SCOPE(&vfs_mutex);
+  if (!out || capacity < 2)
+    return FS_ERROR_INVALID;
+  struct vfs_resolved resolved;
+  int32_t status = resolve_nofollow(path, &resolved);
+  if (status < 0)
+    return status;
+  status = check_traverse(resolved.path);
+  if (status < 0)
+    return status;
+  const struct vfs_fs_ops *ops = resolved.mount->ops;
+  if (!ops->readlink || !mount_ready(resolved.mount))
+    return FS_ERROR_INVALID;
+  return ops->readlink(resolved.mount->context, resolved.relative, out,
+                       capacity);
+}
+
+int32_t vfs_symlink(const char *target, const char *path) {
+  MUTEX_SCOPE(&vfs_mutex);
+  if (!target || !target[0] || strlen(target) >= VFS_PATH_MAX)
+    return FS_ERROR_INVALID;
+  struct vfs_resolved resolved;
+  int32_t status = resolve_nofollow(path, &resolved);
+  if (status < 0)
+    return status;
+  if (vfs_mount_at(resolved.path))
+    return FS_ERROR_EXISTS;
+  status = check_mutation(resolved.mount, resolved.mount->ops->symlink);
+  if (status < 0)
+    return status;
+  status = check_parent_write(resolved.path);
+  if (status < 0)
+    return status;
+  status = resolved.mount->ops->symlink(resolved.mount->context,
+                                        resolved.relative, target);
+  if (status < 0)
+    return status;
+  uint32_t uid = process_current_uid();
+  if (uid != 0) {
+    struct vfs_perm_meta meta;
+    vfs_perm_default(&meta, false);
+    meta.mode = 0777;
+    meta.uid = uid;
+    meta.gid = process_current_gid();
+    (void)store_meta(resolved.path, &meta);
+  }
   return 0;
 }
 
@@ -1596,6 +1849,8 @@ int32_t vfs_chown(const char *path, uint32_t uid, uint32_t gid) {
     meta.uid = uid;
   if (gid != USER_ID_NONE)
     meta.gid = gid;
+  if (!directory)
+    meta.mode &= (uint16_t)~06000u;
   return store_meta(resolved.path, &meta);
 }
 
@@ -1651,20 +1906,225 @@ int32_t vfs_user_lookup(const char *name, uint32_t uid,
   return 0;
 }
 
-int32_t vfs_mounts_info(uint32_t index, struct vfs_mount_info *out) {
+struct mounts_dump {
+  vfs_mounts_fn emit;
+  void *arg;
+};
+
+static void dump_mount(const struct vfs_mount *mount, void *arg) {
+  struct mounts_dump *dump = arg;
+  const char *type = mount->ops->name;
+  if (strcmp(type, "fat32") == 0)
+    type = "vfat";
+  dump->emit(mount->super->source, mount->path, type,
+             (mount->flags & VFS_MOUNT_READ_ONLY) != 0, dump->arg);
+}
+
+int32_t vfs_mounts_visit(uint32_t pid, vfs_mounts_fn emit, void *arg) {
   MUTEX_SCOPE(&vfs_mutex);
   ensure_mounts();
-  const struct vfs_mount *mount = vfs_mount_get(index);
-  if (!mount || !out)
+  struct mnt_namespace *ns = 0;
+  struct ns_common *held = 0;
+  if (pid && pid != (uint32_t)process_current_pid()) {
+    held = process_ns_get(pid, NS_TYPE_MNT);
+    ns = (struct mnt_namespace *)held;
+  } else {
+    ns = mnt_ns_current();
+  }
+  if (!ns)
     return FS_ERROR_NOT_FOUND;
-  strncpy(out->path, mount->path, sizeof(out->path) - 1);
-  out->path[sizeof(out->path) - 1] = '\0';
-  strncpy(out->source, mount->source, sizeof(out->source) - 1);
-  out->source[sizeof(out->source) - 1] = '\0';
-  strncpy(out->type, mount->ops->name, sizeof(out->type) - 1);
-  out->type[sizeof(out->type) - 1] = '\0';
-  out->flags = mount->flags;
+  struct mounts_dump dump = {emit, arg};
+  vfs_mount_foreach(ns, dump_mount, &dump);
+  ns_put(held);
   return 0;
+}
+
+void vfs_mounts_sync(void) {
+  MUTEX_SCOPE(&vfs_mutex);
+  ensure_mounts();
+}
+
+static int32_t mount_errno(int32_t status) {
+  switch (status) {
+  case FS_ERROR_NOT_FOUND:
+    return -KERR_NOENT;
+  case FS_ERROR_INVALID:
+    return -KERR_INVAL;
+  case FS_ERROR_NO_SPACE:
+    return -KERR_NOMEM;
+  case FS_ERROR_EXISTS:
+    return -KERR_EXIST;
+  case FS_ERROR_NOT_DIR:
+    return -KERR_NOTDIR;
+  case FS_ERROR_BUSY:
+    return -KERR_BUSY;
+  case FS_ERROR_DENIED:
+    return -KERR_ACCES;
+  case FS_ERROR_LOOP:
+    return -KERR_LOOP;
+  default:
+    return -KERR_IO;
+  }
+}
+
+#define MS_RDONLY 1U
+#define MS_REMOUNT 32U
+#define MS_BIND 4096U
+#define MS_MOVE 8192U
+#define MS_REC 16384U
+#define MS_UNBINDABLE (1U << 17)
+#define MS_PRIVATE (1U << 18)
+#define MS_SLAVE (1U << 19)
+#define MS_SHARED (1U << 20)
+#define MS_PROPAGATION (MS_UNBINDABLE | MS_PRIVATE | MS_SLAVE | MS_SHARED)
+#define MNT_DETACH 2U
+#define MNT_EXPIRE 4U
+#define MNT_FORCE 1U
+#define UMOUNT_NOFOLLOW 8U
+
+static int32_t existing_directory(const char *path, char *canonical,
+                                  uint32_t capacity, struct vfs_resolved *out) {
+  int32_t status = resolve(path, out);
+  if (status < 0)
+    return mount_errno(status);
+  struct file_stat_info info;
+  status = vfs_stat(out->path, &info);
+  if (status < 0)
+    return mount_errno(status);
+  if (!info.is_directory)
+    return -KERR_NOTDIR;
+  if (strlen(out->path) + 1 > capacity)
+    return -KERR_NAMETOOLONG;
+  strcpy(canonical, out->path);
+  return 0;
+}
+
+static const char *device_basename(const char *source) {
+  if (strncmp(source, "/dev/", 5) == 0)
+    return source + 5;
+  return source;
+}
+
+static int32_t make_super(const char *source, const char *fstype,
+                          uint32_t *flags, struct vfs_super **out) {
+  const struct vfs_fs_ops *ops = 0;
+  void *context = 0;
+  void (*destroy)(void *) = 0;
+  if (strcmp(fstype, "tmpfs") == 0) {
+    context = vfs_tmpfs_create();
+    if (!context)
+      return -KERR_NOMEM;
+    ops = &vfs_tmpfs_ops;
+    destroy = vfs_tmpfs_destroy;
+  } else if (strcmp(fstype, "proc") == 0 || strcmp(fstype, "procfs") == 0) {
+    ops = &vfs_procfs_ops;
+    *flags |= VFS_MOUNT_READ_ONLY;
+  } else if (strcmp(fstype, "sysfs") == 0) {
+    ops = &vfs_sysfs_ops;
+    *flags |= VFS_MOUNT_READ_ONLY;
+  } else if (strcmp(fstype, "kernelfs") == 0) {
+    ops = &vfs_kernelfs_ops;
+    *flags |= VFS_MOUNT_READ_ONLY;
+  } else if (strcmp(fstype, "devtmpfs") == 0 || strcmp(fstype, "devfs") == 0) {
+    ops = &vfs_devfs_ops;
+  } else if (strcmp(fstype, "ext2") == 0) {
+    if (!ext2_is_mounted() ||
+        strcmp(device_basename(source), ext2_device_name()) != 0)
+      return -KERR_NODEV;
+    ops = &vfs_ext2_ops;
+  } else if (strcmp(fstype, "vfat") == 0 || strcmp(fstype, "fat32") == 0) {
+    int32_t device = block_device_find(device_basename(source));
+    if (device < 0)
+      return -KERR_NODEV;
+    if (!vfs_fat32_open_device((uint32_t)device, &ops, &context))
+      return -KERR_BUSY;
+  } else {
+    return -KERR_NODEV;
+  }
+  struct vfs_super *super = vfs_super_create(ops, context, source, destroy);
+  if (!super) {
+    if (destroy)
+      destroy(context);
+    return -KERR_NOMEM;
+  }
+  *out = super;
+  return 0;
+}
+
+int32_t vfs_mount_syscall(const char *source, const char *target,
+                          const char *fstype, uint32_t flags,
+                          const char *data) {
+  (void)data;
+  MUTEX_SCOPE(&vfs_mutex);
+  ensure_mounts();
+  struct mnt_namespace *ns = mnt_ns_current();
+  struct vfs_resolved resolved;
+  char path[VFS_PATH_MAX];
+  int32_t status = existing_directory(target, path, sizeof(path), &resolved);
+  if (status < 0)
+    return status;
+  uint32_t mount_flags = (flags & MS_RDONLY) ? VFS_MOUNT_READ_ONLY : 0;
+  if (flags & MS_MOVE)
+    return -KERR_INVAL;
+  if (flags & MS_REMOUNT) {
+    struct vfs_mount *mount = vfs_mount_at_in(ns, path);
+    if (!mount)
+      return -KERR_INVAL;
+    mount->flags = mount_flags;
+    return 0;
+  }
+  if (flags & MS_BIND) {
+    if (!source)
+      return -KERR_INVAL;
+    struct vfs_resolved from;
+    char from_path[VFS_PATH_MAX];
+    status = existing_directory(source, from_path, sizeof(from_path), &from);
+    if (status < 0)
+      return status;
+    const char *root = strcmp(from.relative, "/") == 0 ? "" : from.relative;
+    status = vfs_mount_bind(ns, from.mount, from_path, root, path,
+                            (flags & MS_REC) != 0);
+    if (status < 0)
+      return mount_errno(status);
+    struct vfs_mount *bound = vfs_mount_at_in(ns, path);
+    if (bound && (flags & MS_RDONLY))
+      bound->flags |= VFS_MOUNT_READ_ONLY;
+    return 0;
+  }
+  if (flags & MS_PROPAGATION)
+    return vfs_mount_at_in(ns, path) ? 0 : -KERR_INVAL;
+  if (!fstype)
+    return -KERR_INVAL;
+  if (strcmp(path, "/") == 0)
+    return -KERR_BUSY;
+  struct vfs_super *super = 0;
+  status = make_super(source ? source : fstype, fstype, &mount_flags, &super);
+  if (status < 0)
+    return status;
+  status = vfs_mount_add_super(ns, path, super, 0, mount_flags);
+  vfs_super_put(super);
+  return status < 0 ? mount_errno(status) : 0;
+}
+
+int32_t vfs_umount_syscall(const char *target, uint32_t flags) {
+  if (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))
+    return -KERR_INVAL;
+  if ((flags & MNT_EXPIRE) && (flags & (MNT_FORCE | MNT_DETACH)))
+    return -KERR_INVAL;
+  if (flags & MNT_EXPIRE)
+    return -KERR_INVAL;
+  MUTEX_SCOPE(&vfs_mutex);
+  ensure_mounts();
+  struct mnt_namespace *ns = mnt_ns_current();
+  struct vfs_resolved resolved;
+  char path[VFS_PATH_MAX];
+  int32_t status = existing_directory(target, path, sizeof(path), &resolved);
+  if (status < 0)
+    return status;
+  if (!vfs_mount_at_in(ns, path))
+    return -KERR_INVAL;
+  status = vfs_mount_detach(ns, path, (flags & MNT_DETACH) != 0);
+  return status < 0 ? mount_errno(status) : 0;
 }
 
 int32_t vfs_format_device(const char *device_name,

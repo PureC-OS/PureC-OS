@@ -3,15 +3,16 @@
 #include "../../drivers/input/keyboard.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../diagnostics/klog.h"
-#include "../process/scheduler.h"
 #include "../process/signal.h"
 #include "../sync/spinlock.h"
+#include "../sync/waitqueue.h"
 #include "../syscall/syscall.h"
 
 #define TTY_BUFFER 512
 #define TTY_DEFAULT_COLUMNS 80
 #define TTY_DEFAULT_ROWS 24
 #define TTY_DECISECOND_MS 100
+#define TTY_INPUT_POLL_MS 5
 
 _Static_assert(sizeof(struct tty_termios) == 56, "tty_termios ABI size");
 
@@ -32,6 +33,7 @@ static const struct tty_termios default_termios = TTY_DEFAULTS;
 static struct tty_termios current = TTY_DEFAULTS;
 
 static spinlock_t tty_lock = SPINLOCK_INIT;
+static struct wait_queue tty_waits = WAIT_QUEUE_INIT;
 static uint8_t input[TTY_BUFFER];
 static uint32_t input_head;
 static uint32_t input_count;
@@ -122,6 +124,7 @@ void tty_set_termios(const struct tty_termios *in, bool flush, uint32_t pid)
   if (!now_raw)
     application_cursor = false;
   spin_unlock_irqrestore(&tty_lock, flags);
+  wait_queue_wake_all(&tty_waits);
   if (was_raw && !now_raw)
     keyboard_flush_legacy();
 }
@@ -148,6 +151,7 @@ void tty_feed_char(char character)
   if (raw_locked())
     push_locked(character == '\n' ? '\r' : (uint8_t)character);
   spin_unlock_irqrestore(&tty_lock, flags);
+  wait_queue_wake_all(&tty_waits);
 }
 
 void tty_feed_sequence(const char *text)
@@ -156,6 +160,7 @@ void tty_feed_sequence(const char *text)
   if (raw_locked())
     push_text_locked(text);
   spin_unlock_irqrestore(&tty_lock, flags);
+  wait_queue_wake_all(&tty_waits);
 }
 
 void tty_inject(const char *text) { tty_feed_sequence(text); }
@@ -211,6 +216,7 @@ void tty_feed_special(uint8_t key)
       push_text_locked(sequence);
   }
   spin_unlock_irqrestore(&tty_lock, flags);
+  wait_queue_wake_all(&tty_waits);
 }
 
 void tty_flush_input(void)
@@ -253,6 +259,25 @@ static bool translate_input(uint32_t iflag, uint8_t *byte)
     *byte = '\r';
   }
   return true;
+}
+
+static void tty_wait_input(void)
+{
+  struct wait_entry entry;
+  wait_entry_init(&entry);
+  wait_queue_add(&tty_waits, &entry);
+  uint64_t flags = spin_lock_irqsave(&tty_lock);
+  bool ready = input_count != 0;
+  spin_unlock_irqrestore(&tty_lock, flags);
+  if (!ready)
+    (void)wait_entry_block(&entry, wait_deadline(TTY_INPUT_POLL_MS));
+  wait_queue_remove(&tty_waits, &entry);
+}
+
+void tty_poll_register(struct wait_set *set)
+{
+  wait_set_add(set, &tty_waits);
+  wait_set_wake_at(set, wait_deadline(TTY_INPUT_POLL_MS));
 }
 
 int32_t tty_read(void *buffer, uint32_t count)
@@ -315,7 +340,7 @@ int32_t tty_read(void *buffer, uint32_t count)
     }
     if (signal_pending_current())
       return got ? (int32_t)got : -KERR_INTR;
-    scheduler_sleep(1);
+    tty_wait_input();
   }
 }
 

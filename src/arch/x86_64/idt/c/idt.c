@@ -1,3 +1,4 @@
+#include <arch/arch.h>
 #include <arch/x86_64/idt/include/idt.h>
 #include <drivers/serial/serial.h>
 #include <drivers/display/fb.h>
@@ -158,7 +159,7 @@ void idt_check_interrupt_rates(void){
         uint64_t rate=(count-snapshot[v])*1000ULL/elapsed;
         snapshot[v]=count;
         if(v==0x80 || !rate) continue;
-        if(rate>IRQ_STORM_RATE && v!=SMP_TIMER_VECTOR)
+        if(rate>IRQ_STORM_RATE && v<SMP_RESCHEDULE_VECTOR)
             klogf(KLOG_WARN,"irq: storm? vector=0x%02x (irq%d) %llu/s",
                   v,(v>=32 && v<48) ? (int)(v-32) : -1,rate);
         for(unsigned slot=0;slot<3;slot++){
@@ -177,6 +178,36 @@ void idt_check_interrupt_rates(void){
     last_ms=now;
 }
 
+static uint32_t irq_nesting[CPU_MAX_COUNT];
+
+static void irq_nesting_enter(void){
+    uint32_t id=gdt_current_cpu_id();
+    if(id<CPU_MAX_COUNT) __atomic_add_fetch(&irq_nesting[id],1,__ATOMIC_RELAXED);
+}
+
+static void irq_nesting_leave(void){
+    uint32_t id=gdt_current_cpu_id();
+    if(id<CPU_MAX_COUNT && __atomic_load_n(&irq_nesting[id],__ATOMIC_RELAXED))
+        __atomic_sub_fetch(&irq_nesting[id],1,__ATOMIC_RELAXED);
+}
+
+bool arch_in_irq(void){
+    uint32_t id=gdt_current_cpu_id();
+    return id<CPU_MAX_COUNT && __atomic_load_n(&irq_nesting[id],__ATOMIC_RELAXED)!=0;
+}
+
+int syscall_entry_c(struct syscall_regs *regs) {
+    scheduler_enter_kernel();
+    int64_t ret = syscall_handler(regs);
+    regs->rax = (uint64_t)ret;
+    process_thread_checkpoint();
+    signal_deliver(regs);
+    scheduler_leave_kernel();
+    return regs->rcx == regs->rip && regs->r11 == regs->rflags &&
+           regs->cs == ARCH_USER_CS && regs->ss == ARCH_USER_DS &&
+           regs->rip < 0x00007FFFFFFFF000ULL;
+}
+
 void isr_handler(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint64_t rflags, struct isr_regs *regs) {
     __atomic_fetch_add(&vector_counts[vector&0xFF],1,__ATOMIC_RELAXED);
     if(vector==2 && smp_handle_nmi()) return;
@@ -188,17 +219,10 @@ void isr_handler(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint6
         deliver_timer_signals(regs, cs);
         return;
     }
-    if (vector == 0x80) {
-        scheduler_enter_kernel();
-        int64_t ret = syscall_handler((struct syscall_regs*)regs);
-        regs->rax = (uint64_t)ret;
-        if((regs->cs&3)==3) process_thread_checkpoint();
-        if((regs->cs&3)==3) signal_deliver((struct syscall_regs*)regs);
-        scheduler_leave_kernel();
-        return;
-    }
     if (vector == 44) {
+        irq_nesting_enter();
         ps2_mouse_handler();
+        irq_nesting_leave();
         pic_eoi(12);
         return;
     }
@@ -213,13 +237,17 @@ void isr_handler(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint6
         uint8_t irq = (uint8_t)(vector-32);
         if (irq < 16 && irq_handler_fn[irq]) {
             int (*fn)(void*) = (int(*)(void*))irq_handler_fn[irq];
+            irq_nesting_enter();
             fn(irq_handler_ctx[irq]);
+            irq_nesting_leave();
         }
         pic_eoi(irq);
         return;
     }
     if (vector >= 48 && vector < 256 && vector_handler_fn[vector]) {
+        irq_nesting_enter();
         vector_handler_fn[vector](vector_handler_ctx[vector]);
+        irq_nesting_leave();
         lapic_eoi();
         return;
     }
@@ -259,7 +287,6 @@ void idt_init(void) {
     idt_set_ist(2,2);
     idt_set_ist(8,1);
     idt_set_ist(18,3);
-    idt_set_gate(0x80, (uint64_t)isr_stub_table[0x80], 0xEE);
     idtp.limit = sizeof(idt)-1;
     idtp.base  = (uint64_t)&idt;
     idt_load((uint64_t)&idtp);

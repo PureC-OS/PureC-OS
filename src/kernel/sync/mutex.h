@@ -1,12 +1,13 @@
 #pragma once
-#include "spinlock.h"
+#include "waitqueue.h"
 
 typedef struct {
-  spinlock_t lock;
+  struct wait_queue waiters;
   uint64_t owner;
   unsigned depth;
 } mutex_t;
 void mutex_lock(mutex_t *mutex);
+bool mutex_trylock(mutex_t *mutex);
 void mutex_unlock(mutex_t *mutex);
 struct mutex_guard {
   mutex_t *mutex;

@@ -1,0 +1,21 @@
+*cpp:
++ -D__purec__=1
+
+*cc1plus:
++ -D__purec__=1 -isystem /usr/include/c++/v1
+
+*startfile:
+%{!nostartfiles:%{!nostdlib:crt0.o%s}}
+
+*endfile:
+
+
+*link:
+%{!T*:-T /usr/lib/purec/userspace-cxx.ld} --eh-frame-hdr -static -L/lib -L/usr/lib
+
+*lib:
+--start-group -lpurefs -lpurec --end-group
+
+*libgcc:
+-lgcc
+

@@ -17,6 +17,8 @@
 #define PROCESS_CAP_NET_BIND (1U << 3)
 #define PROCESS_CAP_SYS_TIME (1U << 4)
 
+struct syscall_regs;
+
 struct process_environment_entry
 {
   bool used;
@@ -26,7 +28,10 @@ struct process_environment_entry
 
 struct ipc_mbox;
 struct process_signals;
+struct process_itimer;
 struct vma_table;
+struct nsproxy;
+struct ns_common;
 
 enum process_state
 {
@@ -55,8 +60,12 @@ struct process
   uint64_t runtime_ticks;
   uint64_t sampled_runtime_ticks;
   uint32_t capabilities;
-  uint32_t uid;
-  uint32_t gid;
+  uint32_t ruid;
+  uint32_t euid;
+  uint32_t suid;
+  uint32_t rgid;
+  uint32_t egid;
+  uint32_t sgid;
   int32_t descriptors[PROCESS_FD_COUNT];
   char command_line[PROCESS_COMMAND_LINE_CAPACITY];
   struct process_environment_entry environment[PROCESS_ENVIRONMENT_COUNT];
@@ -79,7 +88,12 @@ struct process
   int32_t exit_group;
   int32_t exit_tid;
   int32_t extra_threads;
+  uint8_t trace_slot;
+  uint32_t trace_gen;
   struct vma_table *vmas;
+  struct syscall_regs *syscall_regs;
+  struct nsproxy *nsproxy;
+  struct process_itimer *itimer;
 };
 
 void process_init(void);
@@ -94,6 +108,11 @@ int32_t process_spawn_service(void (*entry)(void *arg), void *arg,
 const char *process_last_spawn_error(void);
 struct syscall_regs;
 int32_t process_fork(const struct syscall_regs *regs);
+int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags);
+struct nsproxy *process_nsproxy_get_current(void);
+int32_t process_ns_unshare(uint32_t flags);
+int32_t process_ns_install(struct ns_common *ns);
+struct ns_common *process_ns_get(uint32_t pid, uint32_t type);
 int32_t process_waitpid(int32_t pid, int32_t *status, uint32_t options);
 int32_t process_execve(struct syscall_regs *regs, const char *path,
                        const char *const *argv, const char *const *envp);
@@ -110,10 +129,15 @@ int32_t process_parent_pid(uint32_t pid);
 bool process_current_is_user(void);
 uint32_t process_current_uid(void);
 uint32_t process_current_gid(void);
+uint32_t process_current_ruid(void);
+uint32_t process_current_rgid(void);
+uint32_t process_current_suid(void);
+uint32_t process_current_sgid(void);
+int32_t process_set_resuid(uint32_t ruid, uint32_t euid, uint32_t suid);
+int32_t process_set_resgid(uint32_t rgid, uint32_t egid, uint32_t sgid);
 int32_t process_session_begin(uint32_t uid, uint32_t gid);
 int32_t process_set_uid(uint32_t uid);
 int32_t process_set_gid(uint32_t gid);
-void process_grant_root(void);
 bool process_session_user(uint32_t *uid, uint32_t *gid);
 bool process_has_capability(uint32_t capability);
 uint64_t process_current_address_space(void);
@@ -121,7 +145,9 @@ uint64_t process_heap_grow(uint64_t size);
 int64_t process_mmap_shared(uint64_t address, uint64_t length, uint64_t prot,
                             uint64_t flags, int32_t shm, uint64_t offset_pages);
 int64_t process_madvise(uint64_t address, uint64_t length, uint64_t advice);
-int64_t process_map_device(uint64_t physical, uint64_t length);
+#define PROCESS_KTHREAD_PID_BASE 1000000u
+
+int64_t process_map_device(uint64_t physical, uint64_t length, bool write_combine);
 int64_t process_mmap(uint64_t address, uint64_t length, uint64_t prot,
                      uint64_t flags);
 int64_t process_munmap(uint64_t address, uint64_t length);
@@ -152,6 +178,8 @@ int32_t process_monitor_list(struct process_monitor_info *entries,
                              uint32_t capacity);
 int32_t process_monitor_list_page(struct process_monitor_info *entries,
                                   uint32_t capacity, uint32_t offset);
+bool process_lock_try(void);
+void process_unlock(void);
 
 bool process_set_affinity(uint32_t pid, int16_t core);
 struct process *process_lookup_by_pid(uint32_t pid);
@@ -163,6 +191,7 @@ struct process_proc_info {
   uint32_t uid;
   uint32_t gid;
   int32_t exit_code;
+  uint32_t threads;
   uint64_t heap_bytes;
   uint64_t stack_bytes;
   char command_line[PROCESS_COMMAND_LINE_CAPACITY];

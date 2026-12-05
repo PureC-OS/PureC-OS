@@ -1,20 +1,22 @@
 #include <arch/arch.h>
 #include "signal.h"
 #include "../../lib/string.h"
-#include "../../mm/oom/oom_slab.h"
+#include "../../mm/kmalloc.h"
 #include "../../mm/vmm.h"
 #include "../diagnostics/klog.h"
 #include "../syscall/syscall.h"
 #include "process.h"
 #include "scheduler.h"
+#include "../sync/waitqueue.h"
 
 #define SIG_BIT(sig) (1ULL << ((sig) - 1))
+#define SIG_PAUSE_RECHECK_MS 10
 #define SIG_UNBLOCKABLE (SIG_BIT(SIGKILL) | SIG_BIT(SIGSTOP))
 #define SIG_DEFAULT_IGNORED                                                    \
   (SIG_BIT(SIGCHLD) | SIG_BIT(SIGCONT) | SIG_BIT(SIGSTOP) | SIG_BIT(SIGTSTP) | \
    SIG_BIT(SIGTTIN) | SIG_BIT(SIGTTOU))
-#define USER_CODE_SELECTOR 0x1B
-#define USER_DATA_SELECTOR 0x23
+#define USER_CODE_SELECTOR ARCH_USER_CS
+#define USER_DATA_SELECTOR ARCH_USER_DS
 #define USER_FLAGS_MASK 0x00000CD5ULL
 #define USER_RED_ZONE 128ULL
 #define USER_TOP_ADDRESS 0x0000800000000000ULL
@@ -36,7 +38,7 @@ static struct process_signals *signals_ensure(struct process *process) {
   if (process->signals)
     return process->signals;
   struct process_signals *created =
-      (struct process_signals *)oom_slab_alloc(sizeof(struct process_signals));
+      (struct process_signals *)kzalloc(sizeof(struct process_signals));
   if (!created)
     return 0;
   memset(created, 0, sizeof(*created));
@@ -46,7 +48,7 @@ static struct process_signals *signals_ensure(struct process *process) {
 
 void signal_free(struct process *process) {
   if (process && process->signals) {
-    oom_slab_free(process->signals, sizeof(struct process_signals));
+    kfree(process->signals);
     process->signals = 0;
   }
 }
@@ -87,6 +89,8 @@ static bool action_ignored(const struct process *process, int32_t sig) {
 int32_t signal_send(uint32_t pid, int32_t sig) {
   if (sig < 0 || sig > SIGNAL_COUNT)
     return -KERR_INVAL;
+  if (pid >= PROCESS_KTHREAD_PID_BASE)
+    return -KERR_PERM;
   process_table_lock();
   struct process *target = process_lookup_by_pid(pid);
   if (!target || target->state == PROCESS_EXITED ||
@@ -95,9 +99,19 @@ int32_t signal_send(uint32_t pid, int32_t sig) {
     return -KERR_SRCH;
   }
   struct process *caller = process_current();
-  if (caller && caller->uid != 0 && caller->uid != target->uid) {
+  if (caller && caller->euid != 0 && caller->ruid != target->ruid &&
+      caller->euid != target->ruid && caller->ruid != target->suid &&
+      caller->euid != target->suid) {
     process_table_unlock();
     return -KERR_PERM;
+  }
+  if (sig && target->pid == 1) {
+    uint64_t handler = target->signals ? target->signals->actions[sig].handler : SIGNAL_ACTION_DEFAULT;
+    if (sig == SIGKILL || sig == SIGSTOP || handler == SIGNAL_ACTION_DEFAULT ||
+        handler == SIGNAL_ACTION_IGNORE) {
+      process_table_unlock();
+      return -KERR_PERM;
+    }
   }
   int32_t tid = target->thread_id;
   if (sig && (sig == SIGKILL || !action_ignored(target, sig))) {
@@ -125,6 +139,16 @@ int32_t signal_send_kernel(uint32_t pid, int32_t sig) {
   scheduler_unblock(tid);
   scheduler_wake_process_threads(target, -1);
   return 0;
+}
+
+void signal_send_locked(struct process *target, int32_t sig) {
+  if (!target || !signal_valid(sig) || target->state == PROCESS_EXITED ||
+      target->state == PROCESS_FREE)
+    return;
+  if (sig != SIGKILL && action_ignored(target, sig))
+    return;
+  __atomic_fetch_or(&target->sig_pending, SIG_BIT(sig), __ATOMIC_SEQ_CST);
+  scheduler_unblock(target->thread_id);
 }
 
 bool signal_children_discarded(const struct process *parent) {
@@ -372,9 +396,11 @@ int32_t signal_pending_get(uint64_t *out) {
 
 int32_t signal_pause(void) {
   for (;;) {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     if (signal_pending_current())
       return -KERR_INTR;
-    scheduler_sleep(10);
+    (void)wait_entry_block(&entry, wait_deadline(SIG_PAUSE_RECHECK_MS));
   }
 }
 

@@ -12,6 +12,7 @@
 #include "../../drivers/serial/serial.h"
 #include "../../fs/vfs.h"
 #include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 #include "../../mm/oom/oom_gate.h"
 #include "../../mm/pmm.h"
 #include "../../mm/vmm.h"
@@ -40,7 +41,7 @@ static uint16_t g_vbe_probe_id = 0xFFFFu;
 static inline int64_t do_syscall(uint64_t n, uint64_t a1, uint64_t a2,
                                  uint64_t a3, uint64_t a4, uint64_t a5)
 {
-  return arch_kernel_syscall(n, a1, a2, a3, a4, a5);
+  return syscall_kernel_invoke(n, a1, a2, a3, a4, a5);
 }
 
 void kernel_main(struct limine_framebuffer *fb)
@@ -63,18 +64,10 @@ void kernel_main(struct limine_framebuffer *fb)
   pmm_init(memmap_response_ptr, hhdm_offset_global);
   if (!pmm_is_ready())
     kernel_panic("physical memory manager initialization failed");
+  if (!kmalloc_init())
+    kernel_panic("kernel heap initialization failed");
   oom_gate_init();
   vmm_init();
-  if (!vfs_mount_initramfs())
-    kernel_panic("cannot mount /boot/initramfs.cpio");
-  vfs_selftest();
-  fpu_init();
-  power_init();
-  process_init();
-  klog(KLOG_INFO, "Testing IDT: int3 breakpoint...");
-  arch_breakpoint();
-  klog(KLOG_OK, "int3 handled, IDT working");
-
   boot_diag_checkpoint(BOOT_STAGE_SYSCALLS, "initializing syscall layer");
   klog(KLOG_INFO, "Initializing PCI MMIO mapper...");
   mmio_init();
@@ -126,11 +119,21 @@ void kernel_main(struct limine_framebuffer *fb)
       klog(KLOG_INFO, "video: GOP forced by cmdline (video=gop)");
     }
   }
-  (void)vbox_mouse_init();
   vtcon_init();
+  if (!vfs_mount_initramfs())
+    kernel_panic("cannot mount /boot/initramfs.cpio");
+  vfs_selftest();
+  fpu_init();
+  power_init();
+  process_init();
+  klog(KLOG_INFO, "Testing IDT: int3 breakpoint...");
+  arch_breakpoint();
+  klog(KLOG_OK, "int3 handled, IDT working");
+
+  (void)vbox_mouse_init();
   smp_start_all(smp_response_ptr);
   syscall_init();
-  klog(KLOG_OK, "Syscall int 0x80 ready");
+  klog(KLOG_OK, "Syscall entry ready (syscall/sysret)");
   (void)net_service_init();
   const char *msg = "Hello from syscall (Limine)!\n";
   klog(KLOG_INFO, "Testing syscall WRITE...");

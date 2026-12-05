@@ -1,0 +1,176 @@
+#include "kmalloc.h"
+#include "../kernel/diagnostics/klog.h"
+#include "../lib/string.h"
+#include "pmm.h"
+#include "slab.h"
+#include <stdint.h>
+
+#define KMALLOC_CLASSES 12
+#define KMALLOC_MAX_SMALL 8192ULL
+#define KMALLOC_LARGE_HEADER 64ULL
+#define KMALLOC_MAX_LARGE (1ULL << 40)
+
+struct kmalloc_large {
+  struct kmem_head head;
+  uint64_t size;
+};
+
+static const uint64_t class_sizes[KMALLOC_CLASSES] = {
+    16, 32, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096, 8192};
+static const char *const class_names[KMALLOC_CLASSES] = {
+    "kmalloc-16",  "kmalloc-32",  "kmalloc-64",   "kmalloc-96",
+    "kmalloc-128", "kmalloc-192", "kmalloc-256",  "kmalloc-512",
+    "kmalloc-1k",  "kmalloc-2k",  "kmalloc-4k",   "kmalloc-8k"};
+static struct kmem_cache *class_caches[KMALLOC_CLASSES];
+static bool ready;
+
+bool kmalloc_init(void) {
+  if (ready)
+    return true;
+  if (!kmem_init())
+    return false;
+  for (int index = 0; index < KMALLOC_CLASSES; index++) {
+    class_caches[index] =
+        kmem_cache_create(class_names[index], class_sizes[index], 16, 0);
+    if (!class_caches[index]) {
+      klogf(KLOG_ERROR, "kmalloc: cache %s unavailable", class_names[index]);
+      return false;
+    }
+  }
+  ready = true;
+  return true;
+}
+
+void *kmalloc(size_t size) {
+  if (!ready)
+    return NULL;
+  if (size <= KMALLOC_MAX_SMALL) {
+    for (int index = 0; index < KMALLOC_CLASSES; index++) {
+      if (size <= class_sizes[index])
+        return kmem_cache_alloc(class_caches[index]);
+    }
+  }
+  if (size > KMALLOC_MAX_LARGE)
+    return NULL;
+  uint64_t pages =
+      ((uint64_t)size + KMALLOC_LARGE_HEADER + PMM_PAGE_SIZE - 1) /
+      PMM_PAGE_SIZE;
+  struct kmalloc_large *block = kmem_pages_alloc(pages);
+  if (!block)
+    return NULL;
+  block->head.magic = KMEM_MAGIC_LARGE;
+  block->head.pages = pages;
+  block->size = size;
+  return (uint8_t *)block + KMALLOC_LARGE_HEADER;
+}
+
+void *kzalloc(size_t size) {
+  void *pointer = kmalloc(size);
+  if (pointer)
+    memset(pointer, 0, size);
+  return pointer;
+}
+
+void *kcalloc(size_t count, size_t size) {
+  size_t total;
+  if (__builtin_mul_overflow(count, size, &total))
+    return NULL;
+  return kzalloc(total);
+}
+
+void kfree(void *pointer) {
+  if (!pointer)
+    return;
+  struct kmem_head *head = kmem_head_of(pointer);
+  if (!head) {
+    klogf(KLOG_ERROR, "kfree: pointer 0x%llx is not kernel heap memory",
+          (unsigned long long)(uintptr_t)pointer);
+    return;
+  }
+  if (head->magic == KMEM_MAGIC_SLAB) {
+    kmem_slab_free(head, pointer);
+    return;
+  }
+  if (head->magic == KMEM_MAGIC_LARGE) {
+    if ((uint8_t *)pointer != (uint8_t *)head + KMALLOC_LARGE_HEADER) {
+      klogf(KLOG_ERROR, "kfree: bad large block pointer 0x%llx",
+            (unsigned long long)(uintptr_t)pointer);
+      return;
+    }
+    uint64_t pages = head->pages;
+    head->magic = KMEM_MAGIC_DEAD;
+    kmem_pages_free(head, pages);
+    return;
+  }
+  if (head->magic == KMEM_MAGIC_DEAD) {
+    klogf(KLOG_ERROR, "kfree: double free of 0x%llx",
+          (unsigned long long)(uintptr_t)pointer);
+    return;
+  }
+  klogf(KLOG_ERROR, "kfree: pointer 0x%llx has no allocator header",
+        (unsigned long long)(uintptr_t)pointer);
+}
+
+size_t ksize(const void *pointer) {
+  if (!pointer)
+    return 0;
+  struct kmem_head *head = kmem_head_of(pointer);
+  if (!head)
+    return 0;
+  if (head->magic == KMEM_MAGIC_SLAB)
+    return kmem_slab_object_size(head);
+  if (head->magic == KMEM_MAGIC_LARGE)
+    return head->pages * PMM_PAGE_SIZE - KMALLOC_LARGE_HEADER;
+  return 0;
+}
+
+void *krealloc(void *pointer, size_t size) {
+  if (!pointer)
+    return kmalloc(size);
+  if (!size) {
+    kfree(pointer);
+    return NULL;
+  }
+  size_t have = ksize(pointer);
+  if (!have)
+    return NULL;
+  if (size <= have && size > have / 2)
+    return pointer;
+  void *fresh = kmalloc(size);
+  if (!fresh)
+    return NULL;
+  memcpy(fresh, pointer, size < have ? size : have);
+  kfree(pointer);
+  return fresh;
+}
+
+char *kstrdup(const char *text) {
+  if (!text)
+    return NULL;
+  size_t length = strlen(text) + 1;
+  char *copy = kmalloc(length);
+  if (copy)
+    memcpy(copy, text, length);
+  return copy;
+}
+
+char *kstrndup(const char *text, size_t limit) {
+  if (!text)
+    return NULL;
+  size_t length = 0;
+  while (length < limit && text[length])
+    length++;
+  char *copy = kmalloc(length + 1);
+  if (!copy)
+    return NULL;
+  memcpy(copy, text, length);
+  copy[length] = '\0';
+  return copy;
+}
+
+void *kmemdup(const void *source, size_t size) {
+  void *copy = kmalloc(size);
+  if (copy)
+    memcpy(copy, source, size);
+  return copy;
+}

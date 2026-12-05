@@ -1,8 +1,9 @@
+#include <stddef.h>
 #include "tcp.h"
 #include "../util/byteorder.h"
 #include "../../drivers/interrupts/timer.h"
-#include "../../kernel/process/scheduler.h"
 #include "../../kernel/sync/mutex.h"
+#include "../../kernel/sync/waitqueue.h"
 #include "../../lib/string.h"
 #include "../../mm/pmm.h"
 
@@ -35,6 +36,7 @@
 
 struct tcp_socket
 {
+    struct wait_queue waiters;
     bool used;
     bool app_closed;
     uint32_t owner;
@@ -147,10 +149,16 @@ static void ring_read(const uint8_t *ring, uint32_t start, uint32_t offset,
         memcpy(out + first, ring, length - first);
 }
 
+static void socket_wake(struct tcp_socket *s)
+{
+    wait_queue_wake_all(&s->waiters);
+}
+
 static void socket_reset(struct tcp_socket *s)
 {
     int32_t index = s->index;
-    memset(s, 0, sizeof(*s));
+    size_t keep = offsetof(struct tcp_socket, used);
+    memset((uint8_t *)s + keep, 0, sizeof(*s) - keep);
     s->index = index;
     s->parent = -1;
 }
@@ -196,6 +204,7 @@ static struct tcp_socket *socket_allocate(void)
 static void socket_release(struct tcp_socket *s)
 {
     socket_reset(s);
+    socket_wake(s);
 }
 
 static void enter_closed(struct tcp_socket *s, int error)
@@ -207,6 +216,8 @@ static void enter_closed(struct tcp_socket *s, int error)
     s->fin_received = true;
     if (s->app_closed)
         socket_release(s);
+    else
+        socket_wake(s);
 }
 
 static void arm_timer(struct tcp_socket *s)
@@ -432,6 +443,7 @@ static void become_established(struct tcp_socket *s)
         if (parent->used && parent->state == TCP_STATE_LISTEN && parent->accept_count < TCP_ACCEPT_BACKLOG_MAX)
         {
             parent->accept_queue[parent->accept_count++] = socket_index(s);
+            socket_wake(parent);
         }
     }
 }
@@ -834,6 +846,7 @@ static void receive_segment(const struct ipv4_packet *packet)
         return;
     }
     process_segment(s, packet, sequence, ack, flags, window, data, data_length, peer_mss);
+    socket_wake(s);
 }
 
 bool tcp_init(void)
@@ -903,7 +916,10 @@ void tcp_poll(uint64_t now)
             continue;
         }
         if (s->timer_armed && now >= s->timer_deadline)
+        {
             handle_timeout(s);
+            socket_wake(s);
+        }
     }
 }
 
@@ -1012,11 +1028,14 @@ static bool deadline_passed(uint64_t deadline)
     return deadline != UINT64_MAX && now_ms() >= deadline;
 }
 
-/* Sleeps without the lock; caller re-locks and must re-validate the socket. */
-static void wait_step(void)
+static void wait_step(struct tcp_socket *s, uint64_t deadline)
 {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    wait_queue_add(&s->waiters, &entry);
     mutex_unlock(&tcp_lock);
-    scheduler_sleep(1);
+    (void)wait_entry_block(&entry, deadline);
+    wait_queue_remove(&s->waiters, &entry);
     mutex_lock(&tcp_lock);
 }
 
@@ -1074,7 +1093,7 @@ int32_t tcp_connect(int32_t handle, uint32_t address, uint16_t port,
             result = TCP_ERR_WOULD_BLOCK;
             break;
         }
-        wait_step();
+        wait_step(s, deadline);
     }
     if (!s->used)
         result = TCP_ERR_INVALID;
@@ -1135,7 +1154,7 @@ int32_t tcp_accept(int32_t handle, uint32_t timeout_ms)
             result = TCP_ERR_WOULD_BLOCK;
             break;
         }
-        wait_step();
+        wait_step(s, deadline);
     }
     mutex_unlock(&tcp_lock);
     return result;
@@ -1201,7 +1220,7 @@ int32_t tcp_send(int32_t handle, const void *data, uint32_t length,
             result = TCP_ERR_WOULD_BLOCK;
             break;
         }
-        wait_step();
+        wait_step(s, deadline);
     }
     mutex_unlock(&tcp_lock);
     return result;
@@ -1270,7 +1289,7 @@ int32_t tcp_receive(int32_t handle, void *data, uint32_t length,
             result = TCP_ERR_WOULD_BLOCK;
             break;
         }
-        wait_step();
+        wait_step(s, deadline);
     }
     mutex_unlock(&tcp_lock);
     return result;
@@ -1319,6 +1338,7 @@ int32_t tcp_shutdown_write(int32_t handle)
         return TCP_ERR_NOT_CONNECTED;
     s->fin_queued = true;
     tcp_output(s);
+    socket_wake(s);
     return TCP_OK;
 }
 
@@ -1378,6 +1398,7 @@ int32_t tcp_close(int32_t handle)
     case TCP_STATE_CLOSE_WAIT:
         s->fin_queued = true;
         tcp_output(s);
+        socket_wake(s);
         break;
     default:
         break;
@@ -1435,4 +1456,12 @@ void tcp_get_stats(struct tcp_stats *out)
         return;
     MUTEX_SCOPE(&tcp_lock);
     *out = stats;
+}
+
+struct wait_queue *tcp_wait_queue(int32_t handle)
+{
+    MUTEX_SCOPE(&tcp_lock);
+    if (handle < 0 || (uint32_t)handle >= socket_count)
+        return 0;
+    return &slots[handle]->waiters;
 }

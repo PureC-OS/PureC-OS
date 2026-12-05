@@ -51,6 +51,56 @@ def make_version():
     return grab("gnumake/configure.ac", r"AC_INIT\(\[GNU Make\],\[([0-9.]+)\]", "4.4")
 
 
+def nasm_version():
+    try:
+        return read("nasm/version").strip()
+    except OSError:
+        return "0"
+
+
+def binutils_version():
+    return grab("binutils/bfd/version.m4", r"m4_define\(\[BFD_VERSION\], \[([0-9.]+)\]\)", "0")
+
+
+BINUTILS_TOOLS = ["as", "ld", "ar", "ranlib", "nm", "objdump", "objcopy", "strip", "readelf",
+                  "size", "strings", "addr2line", "c++filt"]
+
+
+def openssl_version():
+    v = dict(re.findall(r"^(MAJOR|MINOR|PATCH)=(\d+)", read("openssl/VERSION.dat"), re.M))
+    return "%s.%s.%s" % (v.get("MAJOR", "0"), v.get("MINOR", "0"), v.get("PATCH", "0"))
+
+
+def gcc_version():
+    try:
+        return read("gcc/gcc/BASE-VER").strip()
+    except OSError:
+        return "0"
+
+
+def gcc_files():
+    ver = gcc_version()
+    lib = "usr/lib/gcc/x86_64-elf/" + ver
+    libexec = "usr/libexec/gcc/x86_64-elf/" + ver
+    try:
+        libgcc = subprocess.check_output(["x86_64-elf-gcc", "-print-libgcc-file-name"], text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        libgcc = "bin/lib/libgcc.a"
+    return [("usr/bin/gcc", "bin/programs/gcc/gcc"), ("usr/bin/cc", "bin/programs/gcc/gcc"),
+            ("usr/bin/cpp", "bin/programs/gcc/cpp"),
+            (libexec + "/cc1", "bin/programs/gcc/cc1"), (libexec + "/collect2", "bin/programs/gcc/collect2"),
+            (lib + "/specs", "mk/gcc/specs"), (lib + "/libgcc.a", libgcc),
+            ("usr/lib/purec/userspace.ld", "linker-userspace.ld"),
+            ("usr/lib/purec/userspace-cxx.ld", "linker-userspace-cxx.ld"),
+            ("usr/bin/g++", "bin/programs/gcc/g++"), ("usr/bin/c++", "bin/programs/gcc/g++"),
+            (libexec + "/cc1plus", "bin/programs/gcc/cc1plus"),
+            ("usr/lib/libstdc++.a", "bin/programs/gcc/libstdc++.a"), ("usr/lib/libm.a", "bin/programs/gcc/libm.a"),
+            ("usr/lib/libc++.a", "bin/cxx-stage/lib/libc++.a"), ("usr/lib/libc++abi.a", "bin/cxx-stage/lib/libc++abi.a"),
+            ("usr/lib/libunwind.a", "bin/cxx-stage/lib/libunwind.a")] \
+        + header_tree("bin/gcc-build/gcc/include", lib + "/include") \
+        + full_tree("bin/cxx-stage/include/c++/v1", "usr/include/c++/v1")
+
+
 def tcc_version():
     try:
         return read("tcc/VERSION").strip().replace("rc", "rc")
@@ -75,6 +125,17 @@ def header_tree(srcdir, destdir):
     return out
 
 
+def full_tree(srcdir, destdir):
+    out = []
+    base = os.path.join(ROOT, srcdir)
+    for root, dirs, names in os.walk(base):
+        dirs.sort()
+        for name in sorted(names):
+            rel = os.path.relpath(os.path.join(root, name), base)
+            out.append(("%s/%s" % (destdir, rel), "%s/%s" % (srcdir, rel)))
+    return out
+
+
 def header_files(srcdir, destdir, pattern):
     out = []
     base = os.path.join(ROOT, srcdir)
@@ -84,6 +145,17 @@ def header_files(srcdir, destdir, pattern):
         if re.match(pattern, name):
             out.append(("%s/%s" % (destdir, name), "%s/%s" % (srcdir, name)))
     return out
+
+
+def libc_version():
+    m = re.search(r"LIBPUREC_SOVER\s*:=\s*([0-9.]+)", read("mk/toolchain.mk"))
+    return m.group(1) if m else "0"
+
+
+def libc_dev_files():
+    return [("lib/libpurec.a", "bin/lib/libpurec.a"), ("lib/libpurefs.a", "bin/lib/libpurefs.a"),
+            ("lib/crt0.o", "bin/lib/crt0.o"), ("usr/include/purefs.h", "src/libfs/include/purefs.h")] \
+        + full_tree("programs/PureC-OS-Core-Programs/libc/include/hosted", "usr/include")
 
 
 PORTS = [
@@ -101,6 +173,23 @@ PORTS = [
                ("usr/libexec/git-core/git-remote-https", "bin/programs/git-remote-http"),
                ("usr/share/git-core/templates/description", "bin/git-templates/description"),
                ("usr/share/git-core/templates/info/exclude", "bin/git-templates/info/exclude")]},
+    {"name": "nasm", "version": nasm_version, "rel": 1, "desc": "Netwide Assembler and disassembler",
+     "files": [("usr/bin/nasm", "bin/programs/nasm"), ("usr/bin/ndisasm", "bin/programs/ndisasm"),
+               ("usr/share/man/nasm.1", "nasm/nasm.1"), ("usr/share/man/ndisasm.1", "nasm/ndisasm.1")]},
+    {"name": "binutils", "version": binutils_version, "rel": 1,
+     "desc": "GNU assembler, linker and binary tools (target x86_64-elf)",
+     "files": [("usr/bin/" + t, "bin/programs/binutils/" + t) for t in BINUTILS_TOOLS]},
+    {"name": "libc-dev", "version": libc_version, "rel": 1,
+     "desc": "PureC libc headers and static libraries for compilers",
+     "files": libc_dev_files()},
+    {"name": "gcc", "version": gcc_version, "rel": 3,
+     "desc": "GNU C and C++ compiler (target x86_64-elf, C++ on libc++)", "depend": ["binutils", "libc-dev"],
+     "files": gcc_files()},
+    {"name": "openssl", "version": openssl_version, "rel": 1,
+     "desc": "OpenSSL TLS toolkit: openssl command, libssl and libcrypto (static)",
+     "files": [("usr/bin/openssl", "bin/programs/openssl"), ("usr/lib/libssl.a", "bin/ns-stage/lib/libssl.a"),
+               ("usr/lib/libcrypto.a", "bin/ns-stage/lib/libcrypto.a"), ("etc/ssl/openssl.cnf", "openssl/apps/openssl.cnf")]
+     + header_files("bin/ns-stage/include/openssl", "usr/include/openssl", r".*\.h$"), "backup": ["etc/ssl/openssl.cnf"]},
     {"name": "tcc", "version": tcc_version, "rel": 1, "desc": "Tiny C compiler",
      "files": [("usr/bin/tcc", "bin/programs/tcc"), ("lib/tcc/libtcc1.a", "bin/lib/tcc/libtcc1.a")]
      + header_files("tcc/include", "lib/tcc/include", r".*\.h$")},
@@ -121,6 +210,7 @@ def main():
     p.add_argument("--name", default="ports")
     p.add_argument("--sign")
     p.add_argument("--only", action="append", default=[])
+    p.add_argument("--pkgrel", type=int)
     args = p.parse_args()
     os.makedirs(args.output, exist_ok=True)
     built = 0
@@ -140,7 +230,7 @@ def main():
             print("skip %s: not built (%s)" % (port["name"], missing[0]), file=sys.stderr)
             continue
         cmd = [sys.executable, os.path.join(HERE, "mkpkg.py"), "--name", port["name"],
-               "--version", "%s-%d" % (port["version"](), port["rel"]), "--desc", port["desc"], "-o", args.output] + files
+               "--version", "%s-%d" % (port["version"](), args.pkgrel or port["rel"]), "--desc", port["desc"], "-o", args.output] + files
         for dep in port.get("depend", []):
             cmd += ["--depend", dep]
         for b in port.get("backup", []):

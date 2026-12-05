@@ -126,7 +126,7 @@ struct kmod_slot
 };
 
 extern uint8_t __ksyms_area[];
-extern uint8_t __ksyms_end[];
+extern uint8_t _kernel_end[];
 
 static struct kmod_slot g_mods[KMOD_MAX];
 static uint64_t g_next;
@@ -463,7 +463,7 @@ static bool kmod_apply_table(uint64_t as, uint64_t bias,
 
 static uint64_t kmod_region_base(void)
 {
-  uint64_t base = ((uint64_t)__ksyms_end + KMOD_ALIGN - 1) & ~(KMOD_ALIGN - 1);
+  uint64_t base = ((uint64_t)_kernel_end + KMOD_ALIGN - 1) & ~(KMOD_ALIGN - 1);
   if (base < 0xFFFFFFFF80000000ULL)
     base = 0xFFFFFFFF80000000ULL + 0x2000000ULL;
   return base;

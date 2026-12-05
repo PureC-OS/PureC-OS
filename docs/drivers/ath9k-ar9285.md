@@ -20,7 +20,7 @@
 
 **Генерируемые файлы.** `ath9k_regs.h` и `ath9k_initvals.h` создаёт `mk/gen_ath9k.py` из дерева Linux. Их не редактируют вручную. Изменения нужно вносить в скрипт.
 
-Сборка — `src/drivers/net/ath9k/Makefile`, модуль `ar9285.so` (также `.ko` и `.elf`). Для тестов на хосте есть `tests/ath9k_test.c` (эмулятор регистров через `ath9k_test_read_hook` и `ath9k_test_write_hook`) и `tests/dot11_*`.
+Сборка — `src/drivers/net/ath9k/Makefile`, модуль `ar9285.so` (также `.ko` и `.elf`). Каталога `tests/` с хостовыми тестами драйвера в дереве больше нет: проверка идёт сборкой и запуском в ВМ или на железе.
 
 ## Публичный API
 

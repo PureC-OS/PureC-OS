@@ -4,6 +4,7 @@
 #include "./ext2/include/ext2.h"
 #include "./ext2/include/ext2_block.h"
 #include "./ext2/include/ext2_dir.h"
+#include "./ext2/include/ext2_file.h"
 #include "./ext2/include/ext2_inode.h"
 #include "./ext2/include/ext2_meta.h"
 #include "./ext2/include/ext2_types.h"
@@ -125,7 +126,46 @@ static int32_t ext2_op_stat_ex(void *context, const char *path,
   out->atime = meta.atime;
   out->mtime = meta.mtime;
   out->ctime = meta.ctime;
+  out->flags = meta.symlink ? FILE_STAT_FLAG_SYMLINK : 0;
   return 0;
+}
+
+static int32_t ext2_op_link_walk(void *context, const char *path,
+                                 bool follow_last, char *target,
+                                 uint32_t capacity, uint32_t *consumed) {
+  (void)context;
+  return ext2_link_walk(path, follow_last, target, capacity, consumed);
+}
+
+static int32_t ext2_op_readlink(void *context, const char *path, char *out,
+                                uint32_t capacity) {
+  (void)context;
+  return ext2_readlink_path(path, out, capacity);
+}
+
+static int32_t ext2_op_symlink(void *context, const char *path,
+                               const char *target) {
+  (void)context;
+  return ext2_symlink_path(path, target);
+}
+
+static int32_t ext2_op_pwrite(void *context, int32_t descriptor,
+                              uint64_t offset, const void *buffer,
+                              uint32_t count) {
+  (void)context;
+  return ext2_file_pwrite(descriptor, offset, buffer, count);
+}
+
+static int32_t ext2_op_ftruncate(void *context, int32_t descriptor,
+                                 uint64_t length) {
+  (void)context;
+  return ext2_file_truncate(descriptor, length);
+}
+
+static int32_t ext2_op_fsize(void *context, int32_t descriptor,
+                             uint64_t *size) {
+  (void)context;
+  return ext2_file_size(descriptor, size);
 }
 
 static int32_t ext2_op_get_meta(void *context, const char *path,
@@ -173,6 +213,12 @@ const struct vfs_fs_ops vfs_ext2_ops = {
     .get_meta = ext2_op_get_meta,
     .set_meta = ext2_op_set_meta,
     .set_times = ext2_op_set_times,
+    .link_walk = ext2_op_link_walk,
+    .readlink = ext2_op_readlink,
+    .symlink = ext2_op_symlink,
+    .pwrite = ext2_op_pwrite,
+    .ftruncate = ext2_op_ftruncate,
+    .fsize = ext2_op_fsize,
     .is_ready = ext2_ready,
 };
 
@@ -249,6 +295,14 @@ static int32_t initramfs_op_get_meta(void *context, const char *path,
   out->uid = 0;
   out->gid = 0;
   if (initramfs_find(path, &data, &size)) {
+    uint32_t cpio_mode, cpio_uid, cpio_gid;
+    if (initramfs_find_meta(path, &cpio_mode, &cpio_uid, &cpio_gid) &&
+        (cpio_mode & 07777u) != 0644u) {
+      out->mode = (uint16_t)cpio_mode;
+      out->uid = cpio_uid;
+      out->gid = cpio_gid;
+      return 0;
+    }
     const uint8_t *bytes = (const uint8_t *)data;
     bool elf = size >= 4 && bytes[0] == 0x7F && bytes[1] == 'E' &&
                bytes[2] == 'L' && bytes[3] == 'F';
@@ -286,7 +340,7 @@ struct kernelfs_file {
 };
 
 static const struct kernelfs_file kernelfs_files[] = {
-    {"/version", "version", "PureC OS kernel 2.0.0\n"},
+    {"/version", "version", "PureC OS kernel 2.1.0\n"},
     {"/panic", "panic.cfg", "panic-screan=classic\n #panic-screan=qr\n"},
     {"/init", "init",
      "pid1=/bin/init shell=/bin/program/terminal editor=/bin/program/nano\n"},

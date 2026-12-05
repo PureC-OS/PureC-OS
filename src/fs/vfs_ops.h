@@ -7,6 +7,8 @@
 
 struct vfs_perm_meta;
 
+struct ns_common;
+
 struct vfs_fs_ops {
   const char *name;
   int32_t (*map)(void *context, const char *path, const void **data,
@@ -42,5 +44,15 @@ struct vfs_fs_ops {
                       const struct vfs_perm_meta *meta);
   int32_t (*set_times)(void *context, const char *path, uint32_t atime,
                        uint32_t mtime);
+  int32_t (*link_walk)(void *context, const char *path, bool follow_last,
+                       char *target, uint32_t capacity, uint32_t *consumed);
+  int32_t (*readlink)(void *context, const char *path, char *out,
+                      uint32_t capacity);
+  int32_t (*symlink)(void *context, const char *path, const char *target);
+  int32_t (*pwrite)(void *context, int32_t descriptor, uint64_t offset,
+                    const void *buffer, uint32_t count);
+  int32_t (*ftruncate)(void *context, int32_t descriptor, uint64_t length);
+  int32_t (*fsize)(void *context, int32_t descriptor, uint64_t *size);
   bool (*is_ready)(void *context);
+  struct ns_common *(*ns_get)(void *context, int32_t descriptor);
 };

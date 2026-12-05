@@ -8,6 +8,7 @@ ISO_ROOT            := $(BIN_DIR)/iso_root
 ISO_IMAGE           := $(BIN_DIR)/purec_limine.iso
 LIMINE_CONFIG       := $(BIN_DIR)/staged/limine.conf
 
+LIBC_DIR            := $(ROOT_DIR)/programs/PureC-OS-Core-Programs/libc
 CRYPT_DIR           := $(ROOT_DIR)/libxcrypt
 WOLFSSL_DIR         := $(ROOT_DIR)/wolfssl
 TCC_DIR             := $(ROOT_DIR)/tcc
@@ -27,13 +28,27 @@ HOST_TEST_FLAGS := -std=c11 -Wall -Wextra -Werror -g -I$(ROOT_DIR)/src
 test: test-cpu test-scheduler-cpu test-scheduler-balance test-scheduler-rq test-oom test-pmm-smp test-string test-program-alias test-path test-vfs-mount test-devfs test-format test-procfs test-sysfs test-ext2-append test-tmpfs test-vfs-alias test-tcp test-hid-keymap test-console-vt test-tty test-scanf test-dot11 test-initramfs test-devman test-ipc test-ksym test-qr-encode test-wolfcrypt test-box test-accounts test-blit test-civil test-ext2-meta test-hdrbg test-install-accounts test-libm test-pmm-refcount test-vfs-perm test-malloc test-fenv
 	@echo "All host tests passed"
 
+SYSCALL_TBL := $(ROOT_DIR)/src/arch/$(ARCH)/entry/syscalls/syscall_64.tbl
+
+syscalls:
+	python3 mk/syscalltbl.py $(SYSCALL_TBL) \
+		--nr src/kernel/syscall/syscall_nr.h \
+		--nr $(LIBC_DIR)/include/purec/abi/syscall_nr.h \
+		--proto src/kernel/syscall/syscall_table.h \
+		--table src/arch/$(ARCH)/entry/syscall_table.c
+
+check-abi: syscalls
+	@sh mk/check-abi.sh
+
+.PHONY: check-abi syscalls
+
 test-malloc:
 	@mkdir -p $(BIN_DIR)/tests
 	cc -std=gnu11 -O1 -Wall -Wextra -g -ffreestanding -fno-builtin \
 		-Dmalloc=pc_malloc -Dfree=pc_free -Dcalloc=pc_calloc -Drealloc=pc_realloc \
 		-Daligned_alloc=pc_aligned_alloc -Dposix_memalign=pc_posix_memalign \
 		-Dmemalign=pc_memalign -Dmalloc_usable_size=pc_malloc_usable_size -Derrno=pc_errno \
-		-c src/libc/malloc.c -o $(BIN_DIR)/tests/malloc_impl.o
+		-c $(LIBC_DIR)/malloc.c -o $(BIN_DIR)/tests/malloc_impl.o
 	cc -std=gnu11 -O1 -Wall -Wextra -g -fsanitize=address,undefined tests/malloc_test.c \
 		$(BIN_DIR)/tests/malloc_impl.o -o $(BIN_DIR)/tests/malloc_test
 	$(BIN_DIR)/tests/malloc_test
@@ -58,7 +73,7 @@ test-fenv:
 		-Dfegetround=pc_fegetround -Dfesetround=pc_fesetround -Dfegetenv=pc_fegetenv \
 		-Dfesetenv=pc_fesetenv -Dfeholdexcept=pc_feholdexcept -Dfeupdateenv=pc_feupdateenv \
 		-Dfegetexceptflag=pc_fegetexceptflag -Dfesetexceptflag=pc_fesetexceptflag \
-		-c src/libc/fenv.c -o $(BIN_DIR)/tests/fenv_impl.o
+		-c $(LIBC_DIR)/fenv.c -o $(BIN_DIR)/tests/fenv_impl.o
 	cc -std=gnu11 -O0 -Wall -Wextra -g tests/fenv_test.c $(BIN_DIR)/tests/fenv_impl.o -o $(BIN_DIR)/tests/fenv_test
 	$(BIN_DIR)/tests/fenv_test
 
@@ -246,14 +261,14 @@ test-tty:
 
 test-scanf:
 	@mkdir -p $(BIN_DIR)/tests
-	$(HOST_CC) -std=gnu11 -Wall -Wextra -g -Dsscanf=pc_sscanf -Dvsscanf=pc_vsscanf -Dfscanf=pc_fscanf -Dvfscanf=pc_vfscanf -c src/libc/scanf.c -o $(BIN_DIR)/tests/scanf_pc.o
+	$(HOST_CC) -std=gnu11 -Wall -Wextra -g -Dsscanf=pc_sscanf -Dvsscanf=pc_vsscanf -Dfscanf=pc_fscanf -Dvfscanf=pc_vfscanf -c $(LIBC_DIR)/scanf.c -o $(BIN_DIR)/tests/scanf_pc.o
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -g tests/scanf_test.c $(BIN_DIR)/tests/scanf_pc.o -o $(BIN_DIR)/tests/scanf_test
 	$(BIN_DIR)/tests/scanf_test
 
 test-libm:
 	@mkdir -p $(BIN_DIR)/tests
-	cc -std=gnu11 -O1 -Wall -Wextra -ffreestanding -fno-builtin -include tests/libm_rename.h -c src/libc/math.c -o $(BIN_DIR)/tests/libm_math.o
-	cc -std=gnu11 -O1 -Wall -Wextra -ffreestanding -fno-builtin -include tests/libm_rename.h -c src/libc/libm.c -o $(BIN_DIR)/tests/libm_libm.o
+	cc -std=gnu11 -O1 -Wall -Wextra -ffreestanding -fno-builtin -include tests/libm_rename.h -c $(LIBC_DIR)/math.c -o $(BIN_DIR)/tests/libm_math.o
+	cc -std=gnu11 -O1 -Wall -Wextra -ffreestanding -fno-builtin -include tests/libm_rename.h -c $(LIBC_DIR)/libm.c -o $(BIN_DIR)/tests/libm_libm.o
 	cc -std=gnu11 -O1 -Wall -Wextra -c tests/libm_test.c -o $(BIN_DIR)/tests/libm_test.o
 	cc $(BIN_DIR)/tests/libm_test.o $(BIN_DIR)/tests/libm_math.o $(BIN_DIR)/tests/libm_libm.o -lm -o $(BIN_DIR)/tests/libm_test
 	$(BIN_DIR)/tests/libm_test
@@ -362,7 +377,7 @@ test-qemu-toolchain:
 all: iso
 
 libraries:
-	$(MAKE) -C src/libc
+	$(MAKE) -C $(LIBC_DIR)
 	$(MAKE) -C src/libfs
 	$(MAKE) -C src/libaudio
 
@@ -375,6 +390,10 @@ ports: libraries
 	$(MAKE) -C programs/PureC-OS-Core-Programs ports
 	$(MAKE) -C programs/PureC-OS-Core-Programs/micropython
 	@if test -f git/Makefile; then $(MAKE) -C mk/git; else echo "git/ not found, skipping git port"; fi
+	@if test -f openssl/Configure; then $(MAKE) -C mk/openssl; else echo "openssl/ not found, run mk/openssl/fetch.sh"; fi
+	@if test -f nasm/configure; then $(MAKE) -C mk/nasm; else echo "nasm/ not found, run mk/nasm/fetch.sh"; fi
+	@if test -f binutils/configure; then $(MAKE) -C mk/binutils; else echo "binutils/ not found, run mk/binutils/fetch.sh"; fi
+	@if test -f gcc/configure; then $(MAKE) -C mk/gcc; else echo "gcc/ not found, run mk/gcc/fetch.sh"; fi
 	$(MAKE) -C src/make
 
 sdl2: libraries
@@ -476,7 +495,7 @@ iso: kernel programs core-stage
 
 clean:
 	$(MAKE) -C src/kernel      clean 2>/dev/null || true
-	$(MAKE) -C src/libc        clean 2>/dev/null || true
+	$(MAKE) -C $(LIBC_DIR)        clean 2>/dev/null || true
 	$(MAKE) -C src/libfs       clean 2>/dev/null || true
 	$(MAKE) -C src/libaudio    clean 2>/dev/null || true
 	$(MAKE) -C src/libsdl2     clean 2>/dev/null || true

@@ -184,7 +184,7 @@ static bool open_tty(const char *path, uint32_t flags, int32_t *result)
     return true;
   }
   struct process *self = process_current();
-  if (self && self->uid != 0)
+  if (self && self->euid != 0)
   {
     int32_t own = object_get(0);
     int32_t own_id;
@@ -252,6 +252,15 @@ int32_t fd_poll(int32_t fd)
 {
   int32_t object = object_get(fd);
   return object < 0 ? KPOLLNVAL : ofd_poll(object);
+}
+
+int32_t fd_poll_wait(int32_t fd, struct wait_set *set)
+{
+  int32_t object = object_get(fd);
+  if (object < 0)
+    return KPOLLNVAL;
+  ofd_poll_register(object, set);
+  return ofd_poll(object);
 }
 
 int32_t fd_write(int32_t fd, const void *buffer, uint32_t count)

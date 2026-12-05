@@ -1,5 +1,7 @@
+#include "../trace/trace.h"
 #include "../ipc/pty.h"
 #include "../sync/mutex.h"
+#include "../sync/waitqueue.h"
 static mutex_t process_mutex;
 #include "../../drivers/display/gop.h"
 #include "../../drivers/display/display_owner.h"
@@ -11,7 +13,6 @@ static mutex_t process_mutex;
 #include "../../lib/string.h"
 #include "../../mm/oom/oom_account.h"
 #include "../../mm/oom/oom_gate.h"
-#include "../../mm/oom/oom_slab.h"
 #include "../../mm/oom/oom_victim.h"
 #include "../../mm/pmm.h"
 #include "../../mm/shm.h"
@@ -22,6 +23,9 @@ static mutex_t process_mutex;
 #include "../syscall/syscall.h"
 #include "../tty/tty.h"
 #include "../ipc/ipc.h"
+#include "../random/krandom.h"
+#include "../ns/nsproxy.h"
+#include "../time/itimer.h"
 #include "elf.h"
 #include "process.h"
 #include "program_alias.h"
@@ -42,6 +46,7 @@ static mutex_t process_mutex;
 #define MMAP_MIN_FIXED 0x10000ULL
 #define MMAP_PROT_MASK 7ULL
 #define USER_PROCESS_PRIORITY 1
+#define PROCESS_STOP_KICK_MS 10
 #define USER_TOP_ADDRESS 0x0000800000000000ULL
 #define SPAWN_PATH_CAP 128
 #define SPAWN_FILE_LIMIT (64ULL * 1024ULL * 1024ULL)
@@ -109,9 +114,12 @@ static void process_node_free(struct process *process)
   if (!process)
     return;
   oom_gate_remove_process(process->pid);
+  nsproxy_put(process->nsproxy);
+  process->nsproxy = NULL;
   vma_table_destroy(process->vmas);
   process->vmas = NULL;
   ipc_cleanup(process);
+  itimer_release(process);
   signal_free(process);
   uint64_t phys = process->node_phys;
   struct process **link = &process_list;
@@ -249,7 +257,7 @@ bool process_socket_owner(int32_t sock_id, uint32_t *pid, uint32_t *uid,
         if (p->descriptors[d] < 0 || ofd_socket_id(p->descriptors[d]) != sock_id)
           continue;
         *pid = p->pid;
-        *uid = p->uid;
+        *uid = p->euid;
         *fd = d;
         if (name && capacity)
         {
@@ -268,7 +276,7 @@ bool process_name_of(uint32_t pid, uint32_t *uid, char *name, uint32_t capacity)
   struct process *p = process_find_by_pid(pid);
   if (!p || p->state == PROCESS_FREE)
     return false;
-  *uid = p->uid;
+  *uid = p->euid;
   if (name && capacity)
   {
     strncpy(name, p->name, capacity - 1);
@@ -290,9 +298,13 @@ bool process_proc_info_get(uint32_t pid, struct process_proc_info *out)
   struct process *p = process_find_by_pid(pid);
   if (!p)
     return false;
-  out->uid = p->uid;
-  out->gid = p->gid;
+  out->uid = p->ruid;
+  out->gid = p->rgid;
   out->exit_code = p->exit_code;
+  {
+    int32_t extra = __atomic_load_n(&p->extra_threads, __ATOMIC_ACQUIRE);
+    out->threads = extra > 0 ? 1u + (uint32_t)extra : 1u;
+  }
   out->heap_bytes =
       p->heap_break > p->heap_base ? p->heap_break - p->heap_base : 0;
   out->stack_bytes = p->stack_low && p->stack_limit && p->user_stack_top > p->stack_low
@@ -390,6 +402,11 @@ static struct process *allocate_process(void)
   if (!process)
     return 0;
   process->state = PROCESS_LOADING;
+  struct process *creator = process_current();
+  process->nsproxy = nsproxy_get(creator && creator->nsproxy ? creator->nsproxy
+                                                            : &init_nsproxy);
+  process->trace_slot = 0;
+  process->trace_gen = 0;
   process->waiter_thread_id = -1;
   process->child_waiter_tid = -1;
   process->cwd[0] = '/';
@@ -419,7 +436,80 @@ struct built_image
   uint64_t heap_limit;
   uint64_t stack_limit;
   uint64_t stack_low;
+  bool interp;
+  uint64_t exe_entry;
+  uint64_t phdr_addr;
+  uint64_t phdr_num;
+  uint64_t phdr_ent;
+  uint64_t interp_base;
 };
+
+#define AT_NULL_ 0
+#define AT_PHDR_ 3
+#define AT_PHENT_ 4
+#define AT_PHNUM_ 5
+#define AT_PAGESZ_ 6
+#define AT_BASE_ 7
+#define AT_ENTRY_ 9
+#define AT_UID_ 11
+#define AT_EUID_ 12
+#define AT_GID_ 13
+#define AT_EGID_ 14
+#define AT_SECURE_ 23
+#define AT_RANDOM_ 25
+#define AT_EXECFN_ 31
+#define AUXV_PAIRS 14
+#define AUXV_BYTES (AUXV_PAIRS * 16ULL)
+
+static bool write_user_bytes(uint64_t address_space, uint64_t address,
+                             const void *data, uint64_t size);
+
+static bool image_has_interp(const void *image, uint64_t image_size)
+{
+  char path[128];
+  uint64_t phdr, entry;
+  uint16_t phnum, phent;
+  return elf_query_interp(image, image_size, path, sizeof(path), &phdr, &phnum,
+                          &phent, &entry);
+}
+
+static uint64_t interp_data_bytes(const char *execfn)
+{
+  return 16 + ((strlen(execfn) + 1 + 15) & ~15ULL);
+}
+
+static bool write_interp_stack(uint64_t space, const struct built_image *built,
+                               uint64_t table_addr, uint64_t table_words_before,
+                               uint64_t data_addr, const char *execfn,
+                               uint32_t uid, uint32_t euid, uint32_t gid,
+                               uint32_t egid)
+{
+  uint8_t random_bytes[16];
+  krandom_fill(random_bytes, sizeof(random_bytes));
+  uint64_t execfn_addr = data_addr + 16;
+  uint64_t aux[AUXV_PAIRS * 2];
+  uint32_t n = 0;
+#define AUXV_PUT(k, v) do { aux[n++] = (k); aux[n++] = (v); } while (0)
+  AUXV_PUT(AT_PHDR_, built->phdr_addr);
+  AUXV_PUT(AT_PHENT_, built->phdr_ent);
+  AUXV_PUT(AT_PHNUM_, built->phdr_num);
+  AUXV_PUT(AT_PAGESZ_, PMM_PAGE_SIZE);
+  AUXV_PUT(AT_BASE_, built->interp_base);
+  AUXV_PUT(AT_ENTRY_, built->exe_entry);
+  AUXV_PUT(AT_UID_, uid);
+  AUXV_PUT(AT_EUID_, euid);
+  AUXV_PUT(AT_GID_, gid);
+  AUXV_PUT(AT_EGID_, egid);
+  AUXV_PUT(AT_SECURE_, (uid != euid || gid != egid) ? 1 : 0);
+  AUXV_PUT(AT_RANDOM_, data_addr);
+  AUXV_PUT(AT_EXECFN_, execfn_addr);
+  AUXV_PUT(AT_NULL_, 0);
+#undef AUXV_PUT
+  return write_user_bytes(space, data_addr, random_bytes, 16) &&
+         write_user_bytes(space, execfn_addr, execfn, strlen(execfn) + 1) &&
+         write_user_bytes(space, table_addr + table_words_before * 8, aux,
+                          sizeof(aux));
+}
 
 static bool build_user_image(const void *image, uint64_t image_size,
                              uint64_t address_space, uint64_t stack_pages,
@@ -433,7 +523,43 @@ static bool build_user_image(const void *image, uint64_t image_size,
     last_spawn_error = "ELF image validation or mapping failed";
     return false;
   }
-  if (image_type == 2)
+  char interp_path[128];
+  uint64_t phdr_vaddr = 0, exe_entry_raw = 0;
+  uint16_t phnum = 0, phent = 0;
+  out->interp = false;
+  if (elf_query_interp(image, image_size, interp_path, sizeof(interp_path),
+                       &phdr_vaddr, &phnum, &phent, &exe_entry_raw))
+  {
+    struct spawn_image interp_image;
+    if (!spawn_load_image(interp_path, &interp_image))
+    {
+      last_spawn_error = "program interpreter not found";
+      return false;
+    }
+    uint64_t exe_bias = image_type == 3 ? ELF_PIE_DEFAULT_BASE : 0;
+    struct elf_load_result interp_loaded;
+    bool ok = elf_load_interp_image(interp_image.data, interp_image.size,
+                                    address_space, ELF_INTERP_BASE,
+                                    &interp_loaded);
+    if (interp_image.owned && interp_image.phys)
+      pmm_free_contiguous(interp_image.phys, interp_image.pages);
+    if (!ok ||
+        !elf_load_exec_deferred(image, image_size, address_space, exe_bias,
+                                &loaded))
+    {
+      last_spawn_error = "ELF image validation or mapping failed";
+      return false;
+    }
+    heap_base = loaded.highest_address + USER_HEAP_GUARD_PAGES * PMM_PAGE_SIZE;
+    out->interp = true;
+    out->exe_entry = loaded.entry;
+    out->phdr_addr = phdr_vaddr + exe_bias;
+    out->phdr_num = phnum;
+    out->phdr_ent = phent;
+    out->interp_base = ELF_INTERP_BASE;
+    loaded.entry = interp_loaded.entry;
+  }
+  else if (image_type == 2)
   {
     if (!elf_load_user_image(image, image_size, address_space, &loaded))
     {
@@ -527,6 +653,7 @@ static void user_process_entry(void *argument)
 static uint32_t oom_reap_zombie(uint32_t pid);
 void process_init(void)
 {
+  nsproxy_init();
   process_list = NULL;
   next_pid = 1;
   for (uint32_t i = 0; i < PHASH_SIZE; i++)
@@ -597,6 +724,7 @@ static bool process_on_text_console(const struct process *process)
 }
 static uint32_t session_uid;
 static uint32_t session_gid;
+#define RESID_KEEP 0xFFFFFFFFu
 
 static const struct
 {
@@ -689,13 +817,13 @@ int32_t process_spawn_elf(const void *image, uint64_t image_size,
   if (parent)
     memcpy(process->cwd, parent->cwd, sizeof(process->cwd));
   process->sig_blocked = 0;
-  process->uid = parent ? parent->uid : 0;
-  process->gid = parent ? parent->gid : 0;
-  if (session_active && parent && parent->uid == 0 && parent->pid != 1 &&
+  process->ruid = process->euid = process->suid = parent ? parent->euid : 0;
+  process->rgid = process->egid = process->sgid = parent ? parent->egid : 0;
+  if (session_active && parent && parent->euid == 0 && parent->pid != 1 &&
       !process_on_text_console(parent))
   {
-    process->uid = session_uid;
-    process->gid = session_gid;
+    process->ruid = process->euid = process->suid = session_uid;
+    process->rgid = process->egid = process->sgid = session_gid;
   }
   if (command_line)
   {
@@ -706,6 +834,26 @@ int32_t process_spawn_elf(const void *image, uint64_t image_size,
   strncpy(process->name, name ? name : "process", sizeof(process->name) - 1);
   process->capabilities |= spawn_capabilities;
   spawn_capabilities = 0;
+  if (built.interp)
+  {
+    const char *execfn = name ? name : "process";
+    uint64_t data_start =
+        (USER_STACK_TOP - interp_data_bytes(execfn)) & ~15ULL;
+    uint64_t sp = (data_start - 24 - AUXV_BYTES) & ~15ULL;
+    uint64_t head[3] = {0, 0, 0};
+    if (!write_user_bytes(process->address_space, sp, head, sizeof(head)) ||
+        !write_interp_stack(process->address_space, &built, sp, 3, data_start,
+                            execfn, process->ruid, process->euid, process->rgid,
+                            process->egid))
+    {
+      last_spawn_error = "cannot build interpreter stack";
+      vmm_destroy_address_space(process->address_space);
+      process->address_space = 0;
+      process_node_free(process);
+      return -1;
+    }
+    process->user_stack_top = sp - 8;
+  }
   process->thread_id = scheduler_create_user_thread(
       user_process_entry, process, process->name, USER_PROCESS_PRIORITY, -1,
       process->address_space, process);
@@ -724,6 +872,11 @@ int32_t process_spawn_elf(const void *image, uint64_t image_size,
 
 int32_t process_fork(const struct syscall_regs *regs)
 {
+  return process_fork_ns(regs, 0);
+}
+
+int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags)
+{
   MUTEX_SCOPE(&process_mutex);
   struct process *parent = process_current();
   if (!parent || !process_current_is_user() || !regs)
@@ -736,6 +889,18 @@ int32_t process_fork(const struct syscall_regs *regs)
   struct process *child = allocate_process();
   if (!child)
     return -1;
+  if (ns_flags)
+  {
+    struct nsproxy *proxy;
+    int32_t status = nsproxy_unshare(parent->nsproxy, ns_flags, &proxy);
+    if (status < 0)
+    {
+      process_node_free(child);
+      return status;
+    }
+    nsproxy_put(child->nsproxy);
+    child->nsproxy = proxy;
+  }
   child->address_space = vmm_clone_address_space(parent->address_space);
   if (!child->address_space)
   {
@@ -763,8 +928,13 @@ int32_t process_fork(const struct syscall_regs *regs)
   child->heap_limit = parent->heap_limit;
   child->mmap_cursor = parent->mmap_cursor;
   child->capabilities = parent->capabilities;
-  child->uid = parent->uid;
-  child->gid = parent->gid;
+  child->ruid = parent->ruid;
+  child->euid = parent->euid;
+  child->suid = parent->suid;
+  child->rgid = parent->rgid;
+  child->egid = parent->egid;
+  child->sgid = parent->sgid;
+  trace_fork(parent, child);
   memcpy(child->environment, parent->environment, sizeof(child->environment));
   memcpy(child->command_line, parent->command_line,
          sizeof(child->command_line));
@@ -943,6 +1113,8 @@ int32_t process_spawn_service(void (*entry)(void *arg), void *arg,
     last_spawn_error = "cannot allocate process descriptor";
     return -1;
   }
+  nsproxy_put(process->nsproxy);
+  process->nsproxy = nsproxy_get(&init_nsproxy);
   process->pid = next_pid++;
   if (process->pid == 0)
     process->pid = next_pid++;
@@ -962,8 +1134,8 @@ int32_t process_spawn_service(void (*entry)(void *arg), void *arg,
   process->entry = (uint64_t)(uintptr_t)entry;
   process->address_space = vmm_kernel_address_space();
   process->capabilities = capabilities;
-  process->uid = 0;
-  process->gid = 0;
+  process->ruid = process->euid = process->suid = 0;
+  process->rgid = process->egid = process->sgid = 0;
   strncpy(process->name, name, sizeof(process->name) - 1);
   process->name[sizeof(process->name) - 1] = '\0';
   environment_initialize(process, init);
@@ -983,45 +1155,60 @@ int32_t process_spawn_service(void (*entry)(void *arg), void *arg,
   return (int32_t)process->pid;
 }
 
+static int32_t process_wait_step(uint32_t pid, int32_t *status, bool nohang,
+                                 bool *done, bool *exiting)
+{
+  MUTEX_SCOPE(&process_mutex);
+  struct process *target = process_find_by_pid(pid);
+  if (!target)
+    return -1;
+  int32_t caller = process_current_pid();
+  if (caller > 0 && target->parent_pid != (uint32_t)caller)
+    return -1;
+  if (target->state == PROCESS_EXITED && process_threads_stopped(target))
+  {
+    if (status)
+      *status = target->exit_code;
+    int exiting_tid = target->thread_id;
+    vmm_destroy_address_space(target->address_space);
+    target->address_space = 0;
+    scheduler_free_thread_by_id(exiting_tid);
+    process_node_free(target);
+    return (int32_t)pid;
+  }
+  if (nohang)
+    return 0;
+  int32_t waiter = scheduler_current_tid();
+  if (waiter < 0 ||
+      (target->waiter_thread_id >= 0 && target->waiter_thread_id != waiter))
+    return -1;
+  target->waiter_thread_id = waiter;
+  *exiting = target->state == PROCESS_EXITED;
+  *done = false;
+  return 0;
+}
+
 int32_t process_wait(uint32_t pid, int32_t *status, bool nohang)
 {
   if (!pid)
     return -1;
+  bool watch_exit = false;
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    if (watch_exit)
+      wait_queue_add(scheduler_exit_queue(), &entry);
+    bool done = true;
     bool exiting = false;
-    {
-      MUTEX_SCOPE(&process_mutex);
-      struct process *target = process_find_by_pid(pid);
-      if (!target)
-        return -1;
-      int32_t caller = process_current_pid();
-      if (caller > 0 && target->parent_pid != (uint32_t)caller)
-        return -1;
-      if (target->state == PROCESS_EXITED && process_threads_stopped(target))
-      {
-        if (status)
-          *status = target->exit_code;
-        int exiting_tid = target->thread_id;
-        vmm_destroy_address_space(target->address_space);
-        target->address_space = 0;
-        scheduler_free_thread_by_id(exiting_tid);
-        process_node_free(target);
-        return (int32_t)pid;
-      }
-      if (nohang)
-        return 0;
-      int32_t waiter = scheduler_current_tid();
-      if (waiter < 0 ||
-          (target->waiter_thread_id >= 0 && target->waiter_thread_id != waiter))
-        return -1;
-      target->waiter_thread_id = waiter;
-      exiting = target->state == PROCESS_EXITED;
-    }
-    if (exiting)
-      scheduler_sleep(1);
-    else
-      scheduler_block();
+    int32_t result = process_wait_step(pid, status, nohang, &done, &exiting);
+    if (!done && (watch_exit || !exiting))
+      (void)wait_entry_block(&entry, WAIT_FOREVER);
+    if (watch_exit)
+      wait_queue_remove(scheduler_exit_queue(), &entry);
+    if (done)
+      return result;
+    watch_exit = exiting;
   }
 }
 
@@ -1214,7 +1401,7 @@ int64_t process_mmap_shared(uint64_t address, uint64_t length, uint64_t prot,
   return (int64_t)base;
 }
 
-int64_t process_map_device(uint64_t physical, uint64_t length)
+int64_t process_map_device(uint64_t physical, uint64_t length, bool write_combine)
 {
   MUTEX_SCOPE(&process_mutex);
   struct process *process = process_current();
@@ -1237,7 +1424,8 @@ int64_t process_map_device(uint64_t physical, uint64_t length)
   if (status < 0)
     return status;
   if (!vmm_map_device_range(process->address_space, base, physical, pages,
-                            VMM_PAGE_WRITABLE | VMM_PAGE_NX))
+                            VMM_PAGE_WRITABLE | VMM_PAGE_NX |
+                                (write_combine ? arch_pat_wc_bits() : 0)))
   {
     (void)vma_unmap(process->vmas, base, base + bytes);
     return -KERR_NOMEM;
@@ -1588,8 +1776,8 @@ int32_t process_thread_create(uint64_t entry, uint64_t stack, uint64_t argument,
   struct syscall_regs frame;
   memset(&frame, 0, sizeof(frame));
   frame.rip = entry;
-  frame.cs = 0x1B;
-  frame.ss = 0x23;
+  frame.cs = ARCH_USER_CS;
+  frame.ss = ARCH_USER_DS;
   frame.rflags = 0x202;
   frame.rsp = stack;
   frame.rdi = argument;
@@ -1635,15 +1823,24 @@ static void process_stop_siblings(struct process *process,
 {
   int self_tid = self ? (int)self->id : -1;
   int32_t others_extra = (self_tid != process->thread_id) ? 1 : 0;
+  struct wait_queue *exits = scheduler_exit_queue();
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    wait_queue_add(exits, &entry);
     bool main_gone = self_tid == process->thread_id ||
                      scheduler_thread_stopped(process->thread_id);
     int32_t extra = __atomic_load_n(&process->extra_threads, __ATOMIC_ACQUIRE);
-    if (main_gone && extra <= others_extra)
+    bool stopped = main_gone && extra <= others_extra;
+    if (!stopped)
+    {
+      scheduler_wake_process_threads(process, self_tid);
+      (void)wait_entry_block(&entry, wait_deadline(PROCESS_STOP_KICK_MS));
+    }
+    wait_queue_remove(exits, &entry);
+    if (stopped)
       break;
-    scheduler_wake_process_threads(process, self_tid);
-    scheduler_sleep(1);
   }
 }
 
@@ -1682,6 +1879,7 @@ static void process_release_memory(struct process *process,
 static void process_terminate(int32_t status, int32_t signal)
 {
   struct process *exiting = process_current();
+  trace_process_exit(exiting, status, signal);
   struct thread *exiting_thread = scheduler_current_thread();
   if (exiting && exiting_thread && exiting_thread->user_mode)
     process_stop_siblings_begin(exiting, exiting_thread);
@@ -1697,6 +1895,7 @@ static void process_terminate(int32_t status, int32_t signal)
     process->term_signal = signal;
     process->runtime_ticks = scheduler_thread_runtime_ticks(process->thread_id);
     process->state = PROCESS_EXITED;
+    itimer_release(process);
     for (struct process *child = process_list; child; child = child->next)
     {
       if (child->state != PROCESS_FREE && child->parent_pid == process->pid)
@@ -1765,8 +1964,15 @@ int32_t process_waitpid(int32_t pid, int32_t *status, uint32_t options)
   struct process *caller = process_current();
   if (!caller)
     return -KERR_CHILD;
+  bool watch_exit = false;
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    if (watch_exit)
+      wait_queue_add(scheduler_exit_queue(), &entry);
+    int32_t result = 0;
+    bool done = true;
     bool have_child = false;
     bool exiting = false;
     mutex_lock(&process_mutex);
@@ -1795,30 +2001,27 @@ int32_t process_waitpid(int32_t pid, int32_t *status, uint32_t options)
         *status = zombie->term_signal ? zombie->term_signal
                                       : ((zombie->exit_code & 0xFF) << 8);
       process_reap(zombie);
-      mutex_unlock(&process_mutex);
-      return (int32_t)reaped;
+      result = (int32_t)reaped;
     }
-    if (!have_child)
-    {
-      mutex_unlock(&process_mutex);
-      return -KERR_CHILD;
-    }
-    if (options & 1U)
-    {
-      mutex_unlock(&process_mutex);
-      return 0;
-    }
-    if (signal_pending_current())
-    {
-      mutex_unlock(&process_mutex);
-      return -KERR_INTR;
-    }
-    caller->child_waiter_tid = scheduler_current_tid();
-    mutex_unlock(&process_mutex);
-    if (exiting)
-      scheduler_sleep(1);
+    else if (!have_child)
+      result = -KERR_CHILD;
+    else if (options & 1U)
+      result = 0;
+    else if (signal_pending_current())
+      result = -KERR_INTR;
     else
-      scheduler_block();
+    {
+      caller->child_waiter_tid = scheduler_current_tid();
+      done = false;
+    }
+    mutex_unlock(&process_mutex);
+    if (!done && (watch_exit || !exiting))
+      (void)wait_entry_block(&entry, WAIT_FOREVER);
+    if (watch_exit)
+      wait_queue_remove(scheduler_exit_queue(), &entry);
+    if (done)
+      return result;
+    watch_exit = exiting;
   }
 }
 
@@ -2066,6 +2269,19 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
   if (status < 0)
     return status;
 
+  uint32_t new_euid = process->euid;
+  uint32_t new_egid = process->egid;
+  {
+    struct file_perm_info exec_perm;
+    if (vfs_get_perm(resolved, &exec_perm) >= 0 && !exec_perm.reserved)
+    {
+      if (exec_perm.mode & 04000)
+        new_euid = exec_perm.uid;
+      if (exec_perm.mode & 02000)
+        new_egid = exec_perm.gid;
+    }
+  }
+
   struct exec_args args = {0};
   args.phys = pmm_allocate_contiguous(EXEC_ARG_PAGES);
   if (!args.phys)
@@ -2105,7 +2321,12 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
 
   uint64_t pointer_bytes = 8ULL * (1ULL + args.argc + 1ULL + args.envc + 1ULL);
   uint64_t strings_start = USER_STACK_TOP - args.size;
-  uint64_t sp = (strings_start - pointer_bytes) & ~15ULL;
+  bool interp = image_has_interp(image.data, image.size);
+  uint64_t data_start =
+      interp ? ((strings_start - interp_data_bytes(resolved)) & ~15ULL)
+             : strings_start;
+  uint64_t aux_bytes = interp ? AUXV_BYTES : 0;
+  uint64_t sp = (data_start - pointer_bytes - aux_bytes) & ~15ULL;
   uint64_t stack_pages =
       (USER_STACK_TOP - (sp - 8) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE +
       USER_STACK_PAGES;
@@ -2158,6 +2379,10 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
                 write_user_bytes(new_space, sp, table, table_size);
     pmm_free_contiguous(table_phys, table_pages);
   }
+  if (layout_ok && built.interp)
+    layout_ok = write_interp_stack(new_space, &built, sp, pointer_bytes / 8,
+                                   data_start, resolved, process->ruid,
+                                   new_euid, process->rgid, new_egid);
   uint64_t new_pages = vmm_user_page_count(new_space);
   if (!layout_ok || !oom_gate_try_charge_user(process->pid, new_pages))
   {
@@ -2214,6 +2439,8 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
   process->stack_low = built.stack_low;
   process->capabilities = process_path_capabilities(resolved) |
                           (alias ? process_path_capabilities(alias) : 0);
+  process->euid = process->suid = new_euid;
+  process->egid = process->sgid = new_egid;
   pmm_free_contiguous(args.phys, EXEC_ARG_PAGES);
 
   uint8_t fpu_area[FPU_STATE_SIZE] __attribute__((aligned(16)));
@@ -2271,6 +2498,16 @@ int32_t process_monitor_list(struct process_monitor_info *entries,
                              uint32_t capacity)
 {
   return process_monitor_list_page(entries, capacity, 0);
+}
+
+bool process_lock_try(void)
+{
+  return mutex_trylock(&process_mutex);
+}
+
+void process_unlock(void)
+{
+  mutex_unlock(&process_mutex);
 }
 
 int32_t process_fd_install(int32_t kernel_descriptor)
@@ -2455,43 +2692,109 @@ bool process_set_affinity(uint32_t pid, int16_t core)
 uint32_t process_current_uid(void)
 {
   struct process *process = process_current();
-  return process ? process->uid : 0;
+  return process ? process->euid : 0;
 }
 
 uint32_t process_current_gid(void)
 {
   struct process *process = process_current();
-  return process ? process->gid : 0;
+  return process ? process->egid : 0;
+}
+
+uint32_t process_current_ruid(void)
+{
+  struct process *process = process_current();
+  return process ? process->ruid : 0;
+}
+
+uint32_t process_current_rgid(void)
+{
+  struct process *process = process_current();
+  return process ? process->rgid : 0;
+}
+
+uint32_t process_current_suid(void)
+{
+  struct process *process = process_current();
+  return process ? process->suid : 0;
+}
+
+uint32_t process_current_sgid(void)
+{
+  struct process *process = process_current();
+  return process ? process->sgid : 0;
+}
+
+static bool id_in_set(uint32_t id, uint32_t a, uint32_t b, uint32_t c)
+{
+  return id == a || id == b || id == c;
+}
+
+int32_t process_set_resuid(uint32_t ruid, uint32_t euid, uint32_t suid)
+{
+  struct process *process = process_current();
+  if (!process)
+    return -KERR_PERM;
+  if (process->euid != 0)
+  {
+    if ((ruid != RESID_KEEP && !id_in_set(ruid, process->ruid, process->euid, process->suid)) ||
+        (euid != RESID_KEEP && !id_in_set(euid, process->ruid, process->euid, process->suid)) ||
+        (suid != RESID_KEEP && !id_in_set(suid, process->ruid, process->euid, process->suid)))
+      return -KERR_PERM;
+  }
+  if (ruid != RESID_KEEP)
+    process->ruid = ruid;
+  if (euid != RESID_KEEP)
+    process->euid = euid;
+  if (suid != RESID_KEEP)
+    process->suid = suid;
+  return 0;
+}
+
+int32_t process_set_resgid(uint32_t rgid, uint32_t egid, uint32_t sgid)
+{
+  struct process *process = process_current();
+  if (!process)
+    return -KERR_PERM;
+  if (process->euid != 0)
+  {
+    if ((rgid != RESID_KEEP && !id_in_set(rgid, process->rgid, process->egid, process->sgid)) ||
+        (egid != RESID_KEEP && !id_in_set(egid, process->rgid, process->egid, process->sgid)) ||
+        (sgid != RESID_KEEP && !id_in_set(sgid, process->rgid, process->egid, process->sgid)))
+      return -KERR_PERM;
+  }
+  if (rgid != RESID_KEEP)
+    process->rgid = rgid;
+  if (egid != RESID_KEEP)
+    process->egid = egid;
+  if (sgid != RESID_KEEP)
+    process->sgid = sgid;
+  return 0;
 }
 
 int32_t process_set_uid(uint32_t uid)
 {
   struct process *process = process_current();
   if (!process)
-    return -1;
-  if (process->uid != 0 && process->uid != uid)
-    return -1;
-  process->uid = uid;
+    return -KERR_PERM;
+  if (process->euid == 0)
+    return process_set_resuid(uid, uid, uid);
+  if (uid != process->ruid && uid != process->suid)
+    return -KERR_PERM;
+  process->euid = uid;
   return 0;
-}
-
-void process_grant_root(void)
-{
-  struct process *process = process_current();
-  if (!process)
-    return;
-  process->uid = 0;
-  process->gid = 0;
 }
 
 int32_t process_set_gid(uint32_t gid)
 {
   struct process *process = process_current();
   if (!process)
-    return -1;
-  if (process->uid != 0 && process->gid != gid)
-    return -1;
-  process->gid = gid;
+    return -KERR_PERM;
+  if (process->euid == 0)
+    return process_set_resgid(gid, gid, gid);
+  if (gid != process->rgid && gid != process->sgid)
+    return -KERR_PERM;
+  process->egid = gid;
   return 0;
 }
 
@@ -2509,10 +2812,68 @@ bool process_session_user(uint32_t *uid, uint32_t *gid)
 int32_t process_session_begin(uint32_t uid, uint32_t gid)
 {
   struct process *process = process_current();
-  if (!process || process->uid != 0)
+  if (!process || process->euid != 0)
     return -1;
   session_uid = uid;
   session_gid = gid;
   session_active = true;
   return 0;
+}
+
+struct nsproxy *process_nsproxy_get_current(void)
+{
+  MUTEX_SCOPE(&process_mutex);
+  struct process *process = process_current();
+  if (!process || !process->nsproxy)
+    return nsproxy_get(&init_nsproxy);
+  return nsproxy_get(process->nsproxy);
+}
+
+int32_t process_ns_unshare(uint32_t flags)
+{
+  MUTEX_SCOPE(&process_mutex);
+  struct process *process = process_current();
+  if (!process || !process->nsproxy)
+    return -KERR_PERM;
+  struct nsproxy *proxy;
+  int32_t status = nsproxy_unshare(process->nsproxy, flags, &proxy);
+  if (status < 0)
+    return status;
+  struct nsproxy *old = process->nsproxy;
+  process->nsproxy = proxy;
+  nsproxy_put(old);
+  return 0;
+}
+
+int32_t process_ns_install(struct ns_common *ns)
+{
+  MUTEX_SCOPE(&process_mutex);
+  struct process *process = process_current();
+  if (!process || !process->nsproxy)
+    return -KERR_PERM;
+  struct nsproxy *proxy;
+  int32_t status = nsproxy_install(process->nsproxy, ns, &proxy);
+  if (status < 0)
+    return status;
+  struct nsproxy *old = process->nsproxy;
+  process->nsproxy = proxy;
+  nsproxy_put(old);
+  return 0;
+}
+
+struct ns_common *process_ns_get(uint32_t pid, uint32_t type)
+{
+  MUTEX_SCOPE(&process_mutex);
+  if (pid >= PROCESS_KTHREAD_PID_BASE)
+  {
+    struct ns_common *ns = nsproxy_ns(&init_nsproxy, type);
+    ns_get(ns);
+    return ns;
+  }
+  struct process *process = process_find_by_pid(pid);
+  if (!process || !process->nsproxy)
+    return NULL;
+  struct ns_common *ns = nsproxy_ns(process->nsproxy, type);
+  ns_get(ns);
+  return ns;
 }

@@ -39,9 +39,7 @@ uint64_t oom_reclaim_try(uint64_t want_pages)
             continue;
         }
         uint64_t need = want_pages > done ? want_pages - done : 0;
-        if (oom_shrinkers[i].fn(need, oom_shrinkers[i].ctx)) {
-            done++;
-        }
+        done += oom_shrinkers[i].fn(need, oom_shrinkers[i].ctx);
         if (done >= want_pages) {
             break;
         }

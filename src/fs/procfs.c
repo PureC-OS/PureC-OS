@@ -7,6 +7,7 @@
 #include <io/storage/block_device.h>
 #include <io/storage/storage_types.h>
 #include <io/swap.h>
+#include <kernel/ns/nsproxy.h>
 #include <kernel/process/scheduler.h>
 #include <kernel/process/process.h>
 #include <kernel/smp/cpu.h>
@@ -14,6 +15,7 @@
 #include <lib/format.h>
 #include <lib/string.h>
 #include <mm/pmm.h>
+#include <mm/slab.h>
 
 #define PROCFS_MAX_OPEN 16
 #define PROCFS_BUFFER 4096
@@ -36,11 +38,40 @@ struct procfs_file {
   bool used;
   uint32_t length;
   uint32_t position;
+  struct ns_common *ns;
   char data[PROCFS_BUFFER];
 };
 
 static struct procfs_file files[PROCFS_MAX_OPEN];
 static struct process_monitor_info process_list[PROCFS_MAX_PROCESSES];
+static int32_t process_list_count;
+
+static int32_t snapshot_processes(void) {
+  if (!process_lock_try())
+    return process_list_count;
+  int32_t count = process_monitor_list(process_list, PROCFS_MAX_PROCESSES);
+  process_unlock();
+  if (count >= 0)
+    process_list_count =
+        count > PROCFS_MAX_PROCESSES ? PROCFS_MAX_PROCESSES : count;
+  return process_list_count;
+}
+
+static bool proc_info(uint32_t pid, struct process_proc_info *out) {
+  if (!process_lock_try())
+    return false;
+  bool ok = process_proc_info_get(pid, out);
+  process_unlock();
+  return ok;
+}
+
+static struct ns_common *proc_ns(uint32_t pid, uint32_t type) {
+  if (!process_lock_try())
+    return 0;
+  struct ns_common *ns = process_ns_get(pid, type);
+  process_unlock();
+  return ns;
+}
 
 static void emit(struct pbuf *out, const char *format, ...) {
   if (out->length >= out->capacity - 1)
@@ -58,7 +89,7 @@ static void emit(struct pbuf *out, const char *format, ...) {
 
 static void generate_version(struct pbuf *out, uint32_t pid) {
   (void)pid;
-  emit(out, "PureC OS kernel 2.0.0 (x86_64)\n");
+  emit(out, "PureC OS kernel 2.1.0 (x86_64)\n");
 }
 
 static void generate_cmdline(struct pbuf *out, uint32_t pid) {
@@ -77,9 +108,14 @@ static void generate_meminfo(struct pbuf *out, uint32_t pid) {
   (void)pid;
   uint64_t total = pmm_total_bytes() / 1024;
   uint64_t free = pmm_free_bytes() / 1024;
+  uint64_t available = pmm_available_bytes() / 1024;
+  uint64_t cached = pmm_cache_bytes() / 1024;
+  uint64_t idle = free + cached;
   emit(out, "MemTotal:    %8llu kB\n", total);
   emit(out, "MemFree:     %8llu kB\n", free);
-  emit(out, "MemUsed:     %8llu kB\n", total - free);
+  emit(out, "MemAvailable:%8llu kB\n", available);
+  emit(out, "Cached:      %8llu kB\n", cached);
+  emit(out, "MemUsed:     %8llu kB\n", total > idle ? total - idle : 0);
   struct swap_info swap;
   swap_info_get(&swap);
   uint64_t swap_total = swap.enabled ? (uint64_t)swap.total_pages * 4 : 0;
@@ -87,8 +123,26 @@ static void generate_meminfo(struct pbuf *out, uint32_t pid) {
   emit(out, "SwapTotal:   %8llu kB\n", swap_total);
   emit(out, "SwapFree:    %8llu kB\n",
        swap_total > swap_used ? swap_total - swap_used : 0);
+  emit(out, "Slab:        %8llu kB\n", (unsigned long long)kmem_pages_used() * 4);
   emit(out, "SwapIn:      %8llu pages\n", (unsigned long long)swap.pages_in);
   emit(out, "SwapOut:     %8llu pages\n", (unsigned long long)swap.pages_out);
+}
+static void slabinfo_row(const struct kmem_cache_stat *stat, void *context) {
+  emit((struct pbuf *)context, "%-16s %8llu %8llu %8llu %6llu %6llu %4llu\n",
+       stat->name, (unsigned long long)stat->objects_active,
+       (unsigned long long)stat->objects_total,
+       (unsigned long long)stat->object_size,
+       (unsigned long long)stat->slabs,
+       (unsigned long long)stat->slabs_empty,
+       (unsigned long long)stat->pages_per_slab);
+}
+static void generate_slabinfo(struct pbuf *out, uint32_t pid) {
+  (void)pid;
+  emit(out, "slabinfo - version: 1.0\n");
+  emit(out, "%-16s %8s %8s %8s %6s %6s %4s\n", "# name", "active", "objs",
+       "objsize", "slabs", "empty", "pgs");
+  kmem_cache_foreach(slabinfo_row, out);
+  emit(out, "# pages in use: %llu\n", (unsigned long long)kmem_pages_used());
 }
 static void generate_cpuinfo(struct pbuf *out, uint32_t pid) {
   (void)pid;
@@ -128,7 +182,7 @@ static void generate_stat(struct pbuf *out, uint32_t pid) {
     emit(out, "cpu%u %llu %llu %u\n", id, (unsigned long long)total,
          (unsigned long long)idle, cpu_is_online(id) ? 1u : 0u);
   }
-  int32_t processes = process_monitor_list(process_list, PROCFS_MAX_PROCESSES);
+  int32_t processes = snapshot_processes();
   uint32_t running = 0;
   for (int32_t i = 0; i < processes; i++)
     if (process_list[i].state == PROCESS_MONITOR_STATE_RUNNING)
@@ -137,12 +191,13 @@ static void generate_stat(struct pbuf *out, uint32_t pid) {
   emit(out, "ticks %llu\n", (unsigned long long)timer_ticks());
 }
 
+static void emit_mount(const char *source, const char *path, const char *type,
+                       bool read_only, void *arg) {
+  emit(arg, "%s %s %s %s 0 0\n", source, path, type, read_only ? "ro" : "rw");
+}
+
 static void generate_mounts(struct pbuf *out, uint32_t pid) {
-  (void)pid;
-  struct vfs_mount_info info;
-  for (uint32_t index = 0; vfs_mounts_info(index, &info) == 0; index++)
-    emit(out, "%s %s %s %s 0 0\n", info.source, info.path, info.type,
-         (info.flags & 1U) ? "ro" : "rw");
+  (void)vfs_mounts_visit(pid, emit_mount, out);
 }
 
 static void generate_interrupts(struct pbuf *out, uint32_t pid) {
@@ -170,11 +225,55 @@ static void generate_partitions(struct pbuf *out, uint32_t pid) {
 }
 
 static const struct process_monitor_info *find_process(uint32_t pid) {
-  int32_t count = process_monitor_list(process_list, PROCFS_MAX_PROCESSES);
+  int32_t count = snapshot_processes();
   for (int32_t i = 0; i < count; i++)
     if (process_list[i].pid == pid)
       return &process_list[i];
   return 0;
+}
+
+#define PROCFS_MAX_KTHREADS 128
+static struct kthread_info kthread_list[PROCFS_MAX_KTHREADS];
+
+static const struct kthread_info *find_kthread(uint32_t pid) {
+  if (pid < PROCESS_KTHREAD_PID_BASE)
+    return 0;
+  uint32_t count = scheduler_kthread_list(kthread_list, PROCFS_MAX_KTHREADS);
+  for (uint32_t i = 0; i < count; i++)
+    if (kthread_list[i].tid == pid - PROCESS_KTHREAD_PID_BASE)
+      return &kthread_list[i];
+  return 0;
+}
+
+static const char *kthread_state(uint8_t state) {
+  if (state == THREAD_RUNNING)
+    return "running";
+  if (state == THREAD_READY)
+    return "ready";
+  return "sleeping";
+}
+
+static void kthread_name(const struct kthread_info *k, char *out, uint32_t cap) {
+  if (k->name[0])
+    kformat(out, cap, "[%s]", k->name);
+  else
+    kformat(out, cap, "[%s%u]", k->idle ? "idle/" : "kthread/", k->idle ? (uint32_t)k->cpu : k->tid);
+}
+
+static void generate_kthread_status(struct pbuf *out, const struct kthread_info *k, uint32_t pid) {
+  char name[48];
+  kthread_name(k, name, sizeof(name));
+  emit(out, "Name:\t%s\n", name);
+  emit(out, "State:\t%s\n", kthread_state(k->state));
+  emit(out, "Pid:\t%u\n", pid);
+  emit(out, "PPid:\t0\n");
+  emit(out, "VmRSS:\t0 kB\n");
+  emit(out, "CpuTime:\t%llu ms\n", (unsigned long long)k->runtime_ms);
+  emit(out, "Uid:\t0\n");
+  emit(out, "Gid:\t0\n");
+  emit(out, "Threads:\t1\n");
+  emit(out, "Kernel:\t1\n");
+  emit(out, "Cpu:\t%d\n", (int)k->cpu);
 }
 
 static const char *state_name(uint32_t state) {
@@ -188,6 +287,11 @@ static const char *state_name(uint32_t state) {
 }
 
 static void generate_pid_status(struct pbuf *out, uint32_t pid) {
+  const struct kthread_info *k = find_kthread(pid);
+  if (k) {
+    generate_kthread_status(out, k, pid);
+    return;
+  }
   const struct process_monitor_info *process = find_process(pid);
   if (!process)
     return;
@@ -199,9 +303,10 @@ static void generate_pid_status(struct pbuf *out, uint32_t pid) {
   emit(out, "CpuTime:\t%llu ms\n", process->runtime_ms);
   emit(out, "Cpu:\t%u%%\n", process->cpu_percent);
   struct process_proc_info extra;
-  if (process_proc_info_get(pid, &extra)) {
+  if (proc_info(pid, &extra)) {
     emit(out, "Uid:\t%u\n", extra.uid);
     emit(out, "Gid:\t%u\n", extra.gid);
+    emit(out, "Threads:\t%u\n", extra.threads);
     emit(out, "VmHeap:\t%llu kB\n", (unsigned long long)(extra.heap_bytes / 1024));
     emit(out, "VmStack:\t%llu kB\n", (unsigned long long)(extra.stack_bytes / 1024));
     if (process->state == PROCESS_MONITOR_STATE_EXITED)
@@ -210,50 +315,67 @@ static void generate_pid_status(struct pbuf *out, uint32_t pid) {
 }
 
 static void generate_pid_name(struct pbuf *out, uint32_t pid) {
+  const struct kthread_info *k = find_kthread(pid);
+  if (k) {
+    char name[48];
+    kthread_name(k, name, sizeof(name));
+    emit(out, "%s\n", name);
+    return;
+  }
   const struct process_monitor_info *process = find_process(pid);
   if (process)
     emit(out, "%s\n", process->name);
 }
 
 static void generate_pid_cmdline(struct pbuf *out, uint32_t pid) {
+  if (find_kthread(pid)) {
+    generate_pid_name(out, pid);
+    return;
+  }
   const struct process_monitor_info *process = find_process(pid);
   if (!process)
     return;
   struct process_proc_info extra;
-  if (process_proc_info_get(pid, &extra) && extra.command_line[0])
+  if (proc_info(pid, &extra) && extra.command_line[0])
     emit(out, "%s %s\n", process->name, extra.command_line);
   else
     emit(out, "%s\n", process->name);
 }
 
 static void generate_pid_cwd(struct pbuf *out, uint32_t pid) {
+  if (find_kthread(pid)) {
+    emit(out, "/\n");
+    return;
+  }
   struct process_proc_info extra;
-  if (process_proc_info_get(pid, &extra))
+  if (proc_info(pid, &extra))
     emit(out, "%s\n", extra.cwd[0] ? extra.cwd : "/");
 }
 
 static const struct proc_entry root_entries[] = {
     {"version", generate_version},       {"uptime", generate_uptime},
     {"cmdline", generate_cmdline},
-    {"meminfo", generate_meminfo},       {"cpuinfo", generate_cpuinfo},
+    {"meminfo", generate_meminfo},       {"slabinfo", generate_slabinfo},       {"cpuinfo", generate_cpuinfo},
     {"stat", generate_stat},
     {"mounts", generate_mounts},         {"interrupts", generate_interrupts},
     {"filesystems", generate_filesystems},
     {"partitions", generate_partitions}};
 
 static const struct proc_entry pid_entries[] = {
-    {"status", generate_pid_status}, {"name", generate_pid_name},
+    {"mounts", generate_mounts}, {"status", generate_pid_status}, {"name", generate_pid_name},
     {"cmdline", generate_pid_cmdline}, {"cwd", generate_pid_cwd}};
 
 #define ROOT_COUNT (sizeof(root_entries) / sizeof(root_entries[0]))
 #define PID_COUNT (sizeof(pid_entries) / sizeof(pid_entries[0]))
 
-enum node_kind { NODE_NONE, NODE_ROOT, NODE_FILE, NODE_PID_DIR };
+enum node_kind { NODE_NONE, NODE_ROOT, NODE_KERNEL_DIR, NODE_FILE, NODE_PID_DIR, NODE_NS_DIR, NODE_NS_FILE };
 
 struct node {
   enum node_kind kind;
   generator_fn generate;
   uint32_t pid;
+  uint32_t ns_type;
+  bool kernel;
 };
 
 static bool parse_pid(const char *text, uint32_t *pid, uint32_t *length) {
@@ -270,8 +392,34 @@ static bool parse_pid(const char *text, uint32_t *pid, uint32_t *length) {
   return true;
 }
 
+static struct node lookup_kthread(const char *name) {
+  struct node node = {NODE_NONE, 0, 0, 0, true};
+  if (!name[0]) {
+    node.kind = NODE_KERNEL_DIR;
+    return node;
+  }
+  uint32_t pid, digits;
+  if (!parse_pid(name, &pid, &digits) || !find_kthread(pid))
+    return node;
+  node.pid = pid;
+  if (!name[digits]) {
+    node.kind = NODE_PID_DIR;
+    return node;
+  }
+  if (name[digits] != '/')
+    return node;
+  const char *rest = name + digits + 1;
+  for (uint32_t i = 0; i < PID_COUNT; i++)
+    if (strcmp(rest, pid_entries[i].name) == 0) {
+      node.kind = NODE_FILE;
+      node.generate = pid_entries[i].generate;
+      return node;
+    }
+  return node;
+}
+
 static struct node lookup(const char *path) {
-  struct node node = {NODE_NONE, 0, 0};
+  struct node node = {NODE_NONE, 0, 0, 0, false};
   if (!path || path[0] != '/')
     return node;
   if (!path[1]) {
@@ -279,8 +427,15 @@ static struct node lookup(const char *path) {
     return node;
   }
   const char *name = path + 1;
+  if (strncmp(name, "kernel", 6) == 0 && (!name[6] || name[6] == '/'))
+    return lookup_kthread(name[6] ? name + 7 : name + 6);
   uint32_t pid, digits;
-  if (parse_pid(name, &pid, &digits)) {
+  bool is_self = strncmp(name, "self", 4) == 0 && (!name[4] || name[4] == '/');
+  if (is_self) {
+    pid = (uint32_t)process_current_pid();
+    digits = 4;
+  }
+  if (is_self || parse_pid(name, &pid, &digits)) {
     if (!find_process(pid))
       return node;
     if (!name[digits]) {
@@ -290,8 +445,24 @@ static struct node lookup(const char *path) {
     }
     if (name[digits] != '/')
       return node;
+    const char *rest = name + digits + 1;
+    if (strcmp(rest, "ns") == 0) {
+      node.kind = NODE_NS_DIR;
+      node.pid = pid;
+      return node;
+    }
+    if (strncmp(rest, "ns/", 3) == 0) {
+      for (uint32_t type = 0; type < NS_TYPE_COUNT; type++)
+        if (strcmp(rest + 3, ns_type_name(type)) == 0) {
+          node.kind = NODE_NS_FILE;
+          node.pid = pid;
+          node.ns_type = type;
+          return node;
+        }
+      return node;
+    }
     for (uint32_t i = 0; i < PID_COUNT; i++)
-      if (strcmp(name + digits + 1, pid_entries[i].name) == 0) {
+      if (strcmp(rest, pid_entries[i].name) == 0) {
         node.kind = NODE_FILE;
         node.generate = pid_entries[i].generate;
         node.pid = pid;
@@ -313,19 +484,28 @@ static int32_t procfs_open(void *context, const char *path) {
   struct node node = lookup(path);
   if (node.kind == NODE_NONE)
     return FS_ERROR_NOT_FOUND;
-  if (node.kind != NODE_FILE)
+  if (node.kind != NODE_FILE && node.kind != NODE_NS_FILE)
     return FS_ERROR_NOT_FILE;
+  struct ns_common *ns = 0;
+  if (node.kind == NODE_NS_FILE) {
+    ns = proc_ns(node.pid, node.ns_type);
+    if (!ns)
+      return FS_ERROR_NOT_FOUND;
+  }
   for (int32_t i = 0; i < PROCFS_MAX_OPEN; i++) {
     if (files[i].used)
       continue;
     struct pbuf out = {files[i].data, PROCFS_BUFFER, 0};
     files[i].data[0] = '\0';
-    node.generate(&out, node.pid);
+    files[i].ns = ns;
+    if (node.kind == NODE_FILE)
+      node.generate(&out, node.pid);
     files[i].used = true;
     files[i].length = out.length;
     files[i].position = 0;
     return i;
   }
+  ns_put(ns);
   return FS_ERROR_NO_SPACE;
 }
 
@@ -373,6 +553,8 @@ static int32_t procfs_close(void *context, int32_t descriptor) {
   struct procfs_file *file = get_file(descriptor);
   if (!file)
     return FS_ERROR_INVALID;
+  ns_put(file->ns);
+  file->ns = 0;
   file->used = false;
   return 0;
 }
@@ -384,7 +566,7 @@ static int32_t procfs_stat(void *context, const char *path,
   if (node.kind == NODE_NONE)
     return FS_ERROR_NOT_FOUND;
   out->size = 0;
-  out->is_directory = node.kind != NODE_FILE;
+  out->is_directory = node.kind != NODE_FILE && node.kind != NODE_NS_FILE;
   out->reserved = FS_NODE_FILE;
   return 0;
 }
@@ -410,7 +592,7 @@ static int32_t list_node(const char *path, void *entries, uint32_t capacity,
   struct node node = lookup(path);
   if (node.kind == NODE_NONE)
     return FS_ERROR_NOT_FOUND;
-  if (node.kind == NODE_FILE)
+  if (node.kind == NODE_FILE || node.kind == NODE_NS_FILE)
     return FS_ERROR_NOT_DIR;
   uint32_t count = 0;
   char name[16];
@@ -429,14 +611,26 @@ static int32_t list_node(const char *path, void *entries, uint32_t capacity,
   if (node.kind == NODE_ROOT) {
     for (uint32_t i = 0; i < ROOT_COUNT; i++)
       ADD(root_entries[i].name, 0);
-    int32_t processes = process_monitor_list(process_list, PROCFS_MAX_PROCESSES);
+    int32_t processes = snapshot_processes();
     for (int32_t i = 0; i < processes; i++) {
       kformat(name, sizeof(name), "%u", process_list[i].pid);
       ADD(name, FS_ATTRIBUTE_DIRECTORY);
     }
+    ADD("kernel", FS_ATTRIBUTE_DIRECTORY);
+  } else if (node.kind == NODE_KERNEL_DIR) {
+    uint32_t kthreads = scheduler_kthread_list(kthread_list, PROCFS_MAX_KTHREADS);
+    for (uint32_t i = 0; i < kthreads; i++) {
+      kformat(name, sizeof(name), "%u", PROCESS_KTHREAD_PID_BASE + kthread_list[i].tid);
+      ADD(name, FS_ATTRIBUTE_DIRECTORY);
+    }
+  } else if (node.kind == NODE_NS_DIR) {
+    for (uint32_t type = 0; type < NS_TYPE_COUNT; type++)
+      ADD(ns_type_name(type), 0);
   } else {
     for (uint32_t i = 0; i < PID_COUNT; i++)
       ADD(pid_entries[i].name, 0);
+    if (!node.kernel)
+      ADD("ns", FS_ATTRIBUTE_DIRECTORY);
   }
 #undef ADD
   return (int32_t)count;
@@ -456,6 +650,30 @@ static int32_t procfs_list_long(void *context, const char *path,
   return list_node(path, entries, capacity, true);
 }
 
+static int32_t procfs_readlink(void *context, const char *path, char *out,
+                               uint32_t capacity) {
+  (void)context;
+  struct node node = lookup(path);
+  if (node.kind != NODE_NS_FILE)
+    return node.kind == NODE_NONE ? FS_ERROR_NOT_FOUND : FS_ERROR_INVALID;
+  struct ns_common *ns = proc_ns(node.pid, node.ns_type);
+  if (!ns)
+    return FS_ERROR_NOT_FOUND;
+  int32_t length = kformat(out, capacity, "%s:[%llu]", ns_type_name(node.ns_type),
+                           (unsigned long long)ns->id);
+  ns_put(ns);
+  return length;
+}
+
+static struct ns_common *procfs_ns_get(void *context, int32_t descriptor) {
+  (void)context;
+  struct procfs_file *file = get_file(descriptor);
+  if (!file || !file->ns)
+    return 0;
+  ns_get(file->ns);
+  return file->ns;
+}
+
 const struct vfs_fs_ops vfs_procfs_ops = {
     .name = "procfs",
     .open = procfs_open,
@@ -465,4 +683,6 @@ const struct vfs_fs_ops vfs_procfs_ops = {
     .stat = procfs_stat,
     .list = procfs_list,
     .list_long = procfs_list_long,
+    .readlink = procfs_readlink,
+    .ns_get = procfs_ns_get,
 };

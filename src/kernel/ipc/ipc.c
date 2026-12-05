@@ -1,13 +1,13 @@
 #include "ipc.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
-#include "../../mm/oom/oom_slab.h"
+#include "../../mm/kmalloc.h"
 #include "../process/process.h"
-#include "../process/scheduler.h"
-#include "../smp/smp.h"
 #include "../sync/spinlock.h"
+#include "../sync/waitqueue.h"
 
 static spinlock_t ipc_lock = SPINLOCK_INIT;
+static struct wait_queue ipc_waits = WAIT_QUEUE_INIT;
 
 static struct ipc_mbox *mbox_get(struct process *process, bool create)
 {
@@ -16,7 +16,7 @@ static struct ipc_mbox *mbox_get(struct process *process, bool create)
   if (!process->ipc_mailbox && create)
   {
     struct ipc_mbox *box =
-        (struct ipc_mbox *)oom_slab_alloc(sizeof(struct ipc_mbox));
+        (struct ipc_mbox *)kzalloc(sizeof(struct ipc_mbox));
     if (!box)
       return NULL;
     memset(box, 0, sizeof(struct ipc_mbox));
@@ -42,7 +42,7 @@ static int32_t recv_locked(struct process *self, uint32_t *from,
   if (!box->head)
     box->tail = NULL;
   box->count--;
-  oom_slab_free(msg, sizeof(struct ipc_msg) + msg->size);
+  kfree(msg);
   return got;
 }
 
@@ -76,7 +76,7 @@ int32_t ipc_send(uint32_t dest_pid, const void *data, uint32_t size)
     return IPC_ERR_FULL;
   }
   struct ipc_msg *msg =
-      (struct ipc_msg *)oom_slab_alloc(sizeof(struct ipc_msg) + size);
+      (struct ipc_msg *)kzalloc(sizeof(struct ipc_msg) + size);
   if (!msg)
   {
     spin_unlock_irqrestore(&ipc_lock, flags);
@@ -95,7 +95,7 @@ int32_t ipc_send(uint32_t dest_pid, const void *data, uint32_t size)
   box->count++;
   spin_unlock_irqrestore(&ipc_lock, flags);
   process_table_unlock();
-  smp_reschedule_all();
+  wait_queue_wake_all(&ipc_waits);
   return 0;
 }
 
@@ -114,15 +114,19 @@ static int32_t ipc_recv_any(uint32_t *from, void *buffer, uint32_t capacity,
   uint64_t deadline = timer_ticks() + wait_ms;
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    wait_queue_add(&ipc_waits, &entry);
     uint64_t flags = spin_lock_irqsave(&ipc_lock);
     int32_t rc = recv_locked(self, from, buffer, capacity);
     spin_unlock_irqrestore(&ipc_lock, flags);
+    if (rc == IPC_ERR_EMPTY && wait_ms != 0 && timer_ticks() < deadline)
+      (void)wait_entry_block(&entry, deadline);
+    wait_queue_remove(&ipc_waits, &entry);
     if (rc != IPC_ERR_EMPTY)
       return rc;
-    uint64_t now = timer_ticks();
-    if (wait_ms == 0 || now >= deadline)
+    if (wait_ms == 0 || timer_ticks() >= deadline)
       return IPC_ERR_EMPTY;
-    scheduler_sleep(1);
   }
 }
 
@@ -152,8 +156,8 @@ void ipc_cleanup(struct process *process)
   while (msg)
   {
     struct ipc_msg *next = msg->next;
-    oom_slab_free(msg, sizeof(struct ipc_msg) + msg->size);
+    kfree(msg);
     msg = next;
   }
-  oom_slab_free(box, sizeof(struct ipc_mbox));
+  kfree(box);
 }

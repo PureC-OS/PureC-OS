@@ -1,7 +1,7 @@
 #include "socket.h"
-#include "../../kernel/process/scheduler.h"
 #include "../../kernel/process/signal.h"
 #include "../../kernel/sync/mutex.h"
+#include "../../kernel/sync/waitqueue.h"
 #include "../../kernel/syscall/syscall.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
@@ -236,23 +236,42 @@ static uint32_t timeout_or_forever(uint32_t value)
     return value ? value : TCP_TIMEOUT_FOREVER;
 }
 
+static struct wait_queue *sock_queue(const struct sock *s)
+{
+    return s->dgram ? udpe_wait_queue(s->udp) : tcp_wait_queue(s->tcp);
+}
+
 static int32_t wait_for(int32_t tcp, uint32_t mask, bool nonblock,
                         uint32_t timeout_ms)
 {
     uint64_t started = timer_ticks();
+    uint64_t deadline = timeout_ms == TCP_TIMEOUT_FOREVER
+                            ? WAIT_FOREVER
+                            : started + timeout_ms;
+    struct wait_queue *queue = tcp_wait_queue(tcp);
     for (;;)
     {
+        struct wait_entry entry;
+        wait_entry_init(&entry);
+        if (queue)
+            wait_queue_add(queue, &entry);
+        int32_t result = 1;
         uint32_t ready = tcp_readiness(tcp);
         if (ready & mask)
-            return 0;
-        if (nonblock)
-            return -KERR_AGAIN;
-        if (timeout_ms != TCP_TIMEOUT_FOREVER &&
-            timer_ticks() - started >= timeout_ms)
-            return -KERR_AGAIN;
-        if (signal_pending_current())
-            return -KERR_INTR;
-        scheduler_sleep(1);
+            result = 0;
+        else if (nonblock)
+            result = -KERR_AGAIN;
+        else if (timeout_ms != TCP_TIMEOUT_FOREVER &&
+                 timer_ticks() - started >= timeout_ms)
+            result = -KERR_AGAIN;
+        else if (signal_pending_current())
+            result = -KERR_INTR;
+        else
+            (void)wait_entry_block(&entry, deadline);
+        if (queue)
+            wait_queue_remove(queue, &entry);
+        if (result != 1)
+            return result;
     }
 }
 
@@ -468,6 +487,9 @@ int32_t sock_shutdown(int32_t id, int32_t how)
         if (how == 1 || how == 2)
             table[id].shut_write = true;
         mutex_unlock(&table_mutex);
+        struct wait_queue *queue = sock_queue(&s);
+        if (queue)
+            wait_queue_wake_all(queue);
         return 0;
     }
     struct tcp_socket_info info;
@@ -484,7 +506,17 @@ int32_t sock_shutdown(int32_t id, int32_t how)
     mutex_unlock(&table_mutex);
     if (how == 1 || how == 2)
         (void)tcp_shutdown_write(s.tcp);
+    struct wait_queue *queue = sock_queue(&s);
+    if (queue)
+        wait_queue_wake_all(queue);
     return 0;
+}
+
+void sock_poll_register(int32_t id, struct wait_set *set)
+{
+    struct sock s;
+    if (lookup(id, &s))
+        wait_set_add(set, sock_queue(&s));
 }
 
 int32_t sock_poll(int32_t id)

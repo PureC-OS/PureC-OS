@@ -4,12 +4,12 @@
 #include "../../io/swap.h"
 #include "../../kernel/process/process.h"
 #include "../pmm.h"
+#include "../slab.h"
 #include "../vmm.h"
 #include "oom.h"
 #include "oom_account.h"
 #include "oom_pressure.h"
 #include "oom_reclaim.h"
-#include "oom_slab.h"
 #include "oom_victim.h"
 
 #define OOM_KILL_COOLDOWN_MS 1500
@@ -18,16 +18,15 @@
 static uint32_t oom_last_victim;
 static uint64_t oom_last_kill_tick;
 
-static bool oom_gate_slab_shrinker(uint64_t want_pages, void *ctx) {
+static uint64_t oom_gate_slab_shrinker(uint64_t want_pages, void *ctx) {
   (void)want_pages;
   (void)ctx;
-  return oom_slab_reclaim_empty() > 0;
+  return kmem_reclaim();
 }
 void oom_gate_init(void) {
   oom_init();
   oom_account_init();
   oom_victim_init();
-  oom_slab_init();
   oom_reclaim_register(oom_gate_slab_shrinker, NULL);
 }
 #define OOM_SWAP_BATCH_MAX 16384ULL
@@ -38,7 +37,7 @@ static bool oom_gate_swap_reclaim(uint64_t pages) {
   if (!info.enabled || info.used_pages >= info.total_pages) {
     return false;
   }
-  uint64_t free_pages = pmm_free_bytes() / 4096ULL;
+  uint64_t free_pages = pmm_available_bytes() / 4096ULL;
   uint64_t target = oom_kernel_reserve_pages() * 2 + pages;
   if (free_pages >= target) {
     return true;
@@ -75,9 +74,9 @@ bool oom_gate_try_charge_user(uint32_t pid, uint64_t pages) {
     return false;
   }
   if (!oom_pressure_user_can_alloc(pages)) {
-    (void)oom_gate_swap_reclaim(pages);
+    (void)oom_reclaim_try(pages);
     if (!oom_pressure_user_can_alloc(pages)) {
-      (void)oom_reclaim_try(pages);
+      (void)oom_gate_swap_reclaim(pages);
     }
     if (!oom_pressure_user_can_alloc(pages)) {
       oom_gate_kill_for(pid);

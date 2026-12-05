@@ -14,6 +14,8 @@ uint32_t wallclock_unix_seconds(void);
 struct node {
   bool used;
   bool directory;
+  bool orphan;
+  bool symlink;
   int16_t parent;
   char name[TMPFS_NAME_MAX + 1];
   uint8_t *data;
@@ -54,6 +56,19 @@ void *vfs_tmpfs_create(void) {
   if (fs->page_limit < 16)
     fs->page_limit = 16;
   return fs;
+}
+
+static void release_data(struct tmpfs *fs, struct node *node);
+
+void vfs_tmpfs_destroy(void *instance) {
+  struct tmpfs *fs = instance;
+  if (!fs)
+    return;
+  for (int32_t i = 0; i < TMPFS_MAX_NODES; i++)
+    if (fs->nodes[i].used && fs->nodes[i].physical)
+      release_data(fs, &fs->nodes[i]);
+  uint64_t pages = (sizeof(struct tmpfs) + TMPFS_PAGE - 1) / TMPFS_PAGE;
+  pmm_free_contiguous(pmm_virtual_to_physical((uint64_t)(uintptr_t)fs), pages);
 }
 
 static int32_t find_child(struct tmpfs *fs, int32_t parent, const char *name, uint32_t length) {
@@ -242,7 +257,67 @@ static int32_t tmpfs_close(void *context, int32_t descriptor) {
   struct handle *handle = get_handle(fs, descriptor);
   if (!handle)
     return FS_ERROR_INVALID;
+  int32_t node = handle->node;
   handle->used = false;
+  if (fs->nodes[node].orphan && !is_open(fs, node)) {
+    release_data(fs, &fs->nodes[node]);
+    memset(&fs->nodes[node], 0, sizeof(fs->nodes[node]));
+  }
+  return 0;
+}
+
+static int32_t tmpfs_pwrite(void *context, int32_t descriptor, uint64_t offset,
+                            const void *buffer, uint32_t count) {
+  struct tmpfs *fs = context;
+  struct handle *handle = get_handle(fs, descriptor);
+  if (!handle || (!buffer && count))
+    return FS_ERROR_INVALID;
+  if (!count)
+    return 0;
+  if (offset + count > TMPFS_MAX_FILE)
+    return FS_ERROR_NO_SPACE;
+  struct node *node = &fs->nodes[handle->node];
+  uint32_t end = (uint32_t)offset + count;
+  int32_t status = reserve(fs, node, end > node->size ? end : node->size);
+  if (status < 0)
+    return status;
+  if (offset > node->size)
+    memset(node->data + node->size, 0, (size_t)(offset - node->size));
+  memcpy(node->data + offset, buffer, count);
+  if (end > node->size)
+    node->size = end;
+  node->mtime = node->ctime = wallclock_unix_seconds();
+  return (int32_t)count;
+}
+
+static int32_t tmpfs_ftruncate(void *context, int32_t descriptor,
+                               uint64_t length) {
+  struct tmpfs *fs = context;
+  struct handle *handle = get_handle(fs, descriptor);
+  if (!handle)
+    return FS_ERROR_INVALID;
+  if (length > TMPFS_MAX_FILE)
+    return FS_ERROR_NO_SPACE;
+  struct node *node = &fs->nodes[handle->node];
+  if (length > node->size) {
+    int32_t status = reserve(fs, node, (uint32_t)length);
+    if (status < 0)
+      return status;
+    memset(node->data + node->size, 0, (size_t)(length - node->size));
+  } else if (node->data && length < node->size) {
+    memset(node->data + length, 0, (size_t)(node->size - length));
+  }
+  node->size = (uint32_t)length;
+  node->mtime = node->ctime = wallclock_unix_seconds();
+  return 0;
+}
+
+static int32_t tmpfs_fsize(void *context, int32_t descriptor, uint64_t *size) {
+  struct tmpfs *fs = context;
+  struct handle *handle = get_handle(fs, descriptor);
+  if (!handle || !size)
+    return FS_ERROR_INVALID;
+  *size = fs->nodes[handle->node].size;
   return 0;
 }
 
@@ -298,6 +373,7 @@ static int32_t tmpfs_stat_ex(void *context, const char *path,
   memset(out, 0, sizeof(*out));
   out->size = fs->nodes[node].size;
   out->is_directory = fs->nodes[node].directory ? 1 : 0;
+  out->flags = fs->nodes[node].symlink ? FILE_STAT_FLAG_SYMLINK : 0;
   out->atime = fs->nodes[node].atime;
   out->mtime = fs->nodes[node].mtime;
   out->ctime = fs->nodes[node].ctime;
@@ -342,6 +418,88 @@ static int32_t create_entry(struct tmpfs *fs, const char *path, bool directory) 
   return status < 0 ? status : 0;
 }
 
+static int32_t tmpfs_symlink(void *context, const char *path,
+                             const char *target) {
+  struct tmpfs *fs = context;
+  uint32_t length = target ? (uint32_t)strlen(target) : 0;
+  if (!length || length > 4095)
+    return FS_ERROR_INVALID;
+  int32_t parent;
+  const char *leaf;
+  uint32_t leaf_length;
+  int32_t status = split_parent(fs, path, &parent, &leaf, &leaf_length);
+  if (status < 0)
+    return status;
+  if (find_child(fs, parent, leaf, leaf_length) >= 0)
+    return FS_ERROR_EXISTS;
+  int32_t node = allocate_node(fs, parent, leaf, leaf_length, false);
+  if (node < 0)
+    return node;
+  status = reserve(fs, &fs->nodes[node], length);
+  if (status < 0) {
+    memset(&fs->nodes[node], 0, sizeof(fs->nodes[node]));
+    return status;
+  }
+  memcpy(fs->nodes[node].data, target, length);
+  fs->nodes[node].size = length;
+  fs->nodes[node].symlink = true;
+  return 0;
+}
+
+static int32_t tmpfs_readlink(void *context, const char *path, char *out,
+                              uint32_t capacity) {
+  struct tmpfs *fs = context;
+  int32_t node = lookup(fs, path);
+  if (node < 0)
+    return node;
+  if (!fs->nodes[node].symlink)
+    return FS_ERROR_INVALID;
+  uint32_t length = fs->nodes[node].size;
+  if (length + 1 > capacity)
+    return FS_ERROR_INVALID;
+  memcpy(out, fs->nodes[node].data, length);
+  out[length] = '\0';
+  return (int32_t)length;
+}
+
+static int32_t tmpfs_link_walk(void *context, const char *path,
+                               bool follow_last, char *target,
+                               uint32_t capacity, uint32_t *consumed) {
+  struct tmpfs *fs = context;
+  if (!path || path[0] != '/')
+    return 0;
+  int32_t current = TMPFS_ROOT;
+  const char *cursor = path;
+  while (*cursor) {
+    while (*cursor == '/')
+      cursor++;
+    if (!*cursor)
+      return 0;
+    const char *start = cursor;
+    while (*cursor && *cursor != '/')
+      cursor++;
+    if (!fs->nodes[current].directory)
+      return 0;
+    current = find_child(fs, current, start, (uint32_t)(cursor - start));
+    if (current < 0)
+      return 0;
+    const char *rest = cursor;
+    while (*rest == '/')
+      rest++;
+    bool last = !*rest;
+    struct node *node = &fs->nodes[current];
+    if (node->symlink && (!last || follow_last)) {
+      if (node->size + 1 > capacity)
+        return FS_ERROR_INVALID;
+      memcpy(target, node->data, node->size);
+      target[node->size] = '\0';
+      *consumed = (uint32_t)(cursor - path);
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int32_t tmpfs_create_file(void *context, const char *path) {
   struct tmpfs *fs = context;
   return create_entry(fs, path, false);
@@ -368,8 +526,12 @@ static int32_t tmpfs_unlink(void *context, const char *path) {
     return FS_ERROR_BUSY;
   if (fs->nodes[node].directory && has_children(fs, node))
     return FS_ERROR_NOT_BLANK;
-  if (is_open(fs, node))
-    return FS_ERROR_BUSY;
+  if (!fs->nodes[node].directory && is_open(fs, node)) {
+    fs->nodes[node].orphan = true;
+    fs->nodes[node].parent = -1;
+    fs->nodes[node].name[0] = '\0';
+    return 0;
+  }
   release_data(fs, &fs->nodes[node]);
   memset(&fs->nodes[node], 0, sizeof(fs->nodes[node]));
   return 0;
@@ -454,8 +616,6 @@ static int32_t tmpfs_write_file(void *context, const char *path, const void *buf
   int32_t status = obtain_file(fs, path, &node);
   if (status < 0)
     return status;
-  if (is_open(fs, node))
-    return FS_ERROR_BUSY;
   status = reserve(fs, &fs->nodes[node], count);
   if (status < 0)
     return status;
@@ -503,4 +663,10 @@ const struct vfs_fs_ops vfs_tmpfs_ops = {
     .move = tmpfs_move,
     .write_file = tmpfs_write_file,
     .append_file = tmpfs_append_file,
+    .pwrite = tmpfs_pwrite,
+    .symlink = tmpfs_symlink,
+    .readlink = tmpfs_readlink,
+    .link_walk = tmpfs_link_walk,
+    .ftruncate = tmpfs_ftruncate,
+    .fsize = tmpfs_fsize,
 };

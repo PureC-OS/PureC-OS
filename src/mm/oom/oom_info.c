@@ -3,8 +3,8 @@
 #include "oom_account.h"
 #include "oom_pressure.h"
 #include "oom_reclaim.h"
-#include "oom_slab.h"
 #include "../pmm.h"
+#include "../slab.h"
 #include <stddef.h>
 void oom_info_get(struct oom_info *out)
 {
@@ -19,6 +19,6 @@ void oom_info_get(struct oom_info *out)
     out->total_user_pages = oom_account_total_user_pages();
     out->tracked_processes = oom_account_tracked_count();
     out->pressure = (uint32_t)oom_pressure_get();
-    out->slab_pages = oom_slab_pages_used();
+    out->slab_pages = kmem_pages_used();
     out->shrinkers = oom_reclaim_count();
 }

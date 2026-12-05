@@ -17,3 +17,4 @@ bool arch_cpu_has_nx(void);
 bool arch_local_timer_start(void);
 void arch_interrupts_early_init(void);
 uint32_t arch_cpu_freq_mhz(void);
+bool arch_in_irq(void);

@@ -4,15 +4,14 @@
 #include "../../mm/pmm.h"
 #include "../process/ofd.h"
 #include "../process/process.h"
-#include "../process/scheduler.h"
 #include "../process/signal.h"
 #include "../sync/mutex.h"
+#include "../sync/waitqueue.h"
 #include "../syscall/syscall.h"
 
 #define UNIX_MAX 128
 #define UNIX_PAGES 4
 #define UNIX_CAPACITY (UNIX_PAGES * 4096U)
-#define UNIX_WAITERS 8
 #define UNIX_BACKLOG 16
 #define UNIX_FDQ 8
 
@@ -51,62 +50,26 @@ struct usock
   uint32_t fdq_count;
   struct fd_entry fdq[UNIX_FDQ];
   struct unix_cred creator;
-  int32_t read_waiters[UNIX_WAITERS];
-  int32_t write_waiters[UNIX_WAITERS];
 };
 
 static mutex_t unix_mutex;
 static struct usock socks[UNIX_MAX];
+static struct wait_queue unix_waits[UNIX_MAX];
 static uint32_t autobind_counter;
-
-static void waiters_clear(int32_t *list, int32_t tid)
-{
-  for (uint32_t i = 0; i < UNIX_WAITERS; i++)
-    if (list[i] == tid)
-      list[i] = 0;
-}
-
-static bool waiters_add(int32_t *list, int32_t tid)
-{
-  for (uint32_t i = 0; i < UNIX_WAITERS; i++)
-    if (list[i] == tid)
-      return true;
-  for (uint32_t i = 0; i < UNIX_WAITERS; i++)
-  {
-    if (!list[i])
-    {
-      list[i] = tid;
-      return true;
-    }
-  }
-  return false;
-}
-
-static uint32_t waiters_take(int32_t *list, int32_t *out)
-{
-  uint32_t n = 0;
-  for (uint32_t i = 0; i < UNIX_WAITERS; i++)
-  {
-    if (list[i])
-    {
-      out[n++] = list[i];
-      list[i] = 0;
-    }
-  }
-  return n;
-}
-
-static void wake_all(const int32_t *tids, uint32_t count)
-{
-  for (uint32_t i = 0; i < count; i++)
-    scheduler_unblock(tids[i]);
-}
 
 static struct usock *sock_get(int32_t id)
 {
   if (id < 0 || id >= UNIX_MAX || !socks[id].used)
     return 0;
   return &socks[id];
+}
+
+static void unix_wake(int32_t id)
+{
+  wait_queue_wake_all(&unix_waits[id]);
+  struct usock *s = sock_get(id);
+  if (s && s->peer >= 0 && s->peer < UNIX_MAX)
+    wait_queue_wake_all(&unix_waits[s->peer]);
 }
 
 static void creator_fill(struct unix_cred *cred)
@@ -176,8 +139,6 @@ int32_t unix_pair(int32_t type, int32_t ids[2])
 
 void unix_release(int32_t id)
 {
-  int32_t wake[UNIX_WAITERS * 4];
-  uint32_t wake_count = 0;
   int32_t dropped[UNIX_FDQ * UNIX_FDS_PER_MESSAGE];
   uint32_t dropped_count = 0;
   int32_t orphans[UNIX_BACKLOG];
@@ -196,10 +157,9 @@ void unix_release(int32_t id)
     {
       p->peer = -1;
       p->peer_gone = true;
-      wake_count += waiters_take(p->read_waiters, wake + wake_count);
-      wake_count += waiters_take(p->write_waiters, wake + wake_count);
     }
   }
+  unix_wake(id);
   for (uint32_t i = 0; i < s->pending_count; i++)
     orphans[orphan_count++] = s->pending[i];
   for (uint32_t e = 0; e < s->fdq_count; e++)
@@ -208,7 +168,6 @@ void unix_release(int32_t id)
   pmm_free_contiguous(s->phys, UNIX_PAGES);
   memset(s, 0, sizeof(*s));
   mutex_unlock(&unix_mutex);
-  wake_all(wake, wake_count);
   for (uint32_t i = 0; i < orphan_count; i++)
     unix_release(orphans[i]);
   for (uint32_t i = 0; i < dropped_count; i++)
@@ -382,11 +341,10 @@ int32_t unix_connect(int32_t id, const uint8_t *name, uint32_t length,
     file_present = vfs_stat((const char *)key, &info) == 0;
     filesystem_syscall_unlock();
   }
-  int32_t self_tid = scheduler_current_tid();
   for (;;)
   {
-    int32_t wake[UNIX_WAITERS];
-    uint32_t wake_count = 0;
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     mutex_lock(&unix_mutex);
     struct usock *client = sock_get(id);
     if (!client)
@@ -426,12 +384,11 @@ int32_t unix_connect(int32_t id, const uint8_t *name, uint32_t length,
         mutex_unlock(&unix_mutex);
         return -KERR_INTR;
       }
-      bool registered = waiters_add(listener->write_waiters, self_tid);
+      struct wait_queue *queue = &unix_waits[listener - socks];
+      wait_queue_add(queue, &entry);
       mutex_unlock(&unix_mutex);
-      if (registered)
-        scheduler_block();
-      else
-        scheduler_sleep(1);
+      (void)wait_entry_block(&entry, WAIT_FOREVER);
+      wait_queue_remove(queue, &entry);
       continue;
     }
     int32_t server_id = allocate_locked(UNIX_TYPE_STREAM);
@@ -452,20 +409,18 @@ int32_t unix_connect(int32_t id, const uint8_t *name, uint32_t length,
     client->connected = true;
     client->peer = server_id;
     listener->pending[listener->pending_count++] = server_id;
-    wake_count = waiters_take(listener->read_waiters, wake);
+    unix_wake((int32_t)(listener - socks));
     mutex_unlock(&unix_mutex);
-    wake_all(wake, wake_count);
     return 0;
   }
 }
 
 int32_t unix_accept(int32_t id, bool nonblock, int32_t *new_id)
 {
-  int32_t self_tid = scheduler_current_tid();
   for (;;)
   {
-    int32_t wake[UNIX_WAITERS];
-    uint32_t wake_count = 0;
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     mutex_lock(&unix_mutex);
     struct usock *s = sock_get(id);
     if (!s)
@@ -478,16 +433,14 @@ int32_t unix_accept(int32_t id, bool nonblock, int32_t *new_id)
       mutex_unlock(&unix_mutex);
       return -KERR_INVAL;
     }
-    waiters_clear(s->read_waiters, self_tid);
     if (s->pending_count)
     {
       *new_id = s->pending[0];
       for (uint32_t i = 1; i < s->pending_count; i++)
         s->pending[i - 1] = s->pending[i];
       s->pending_count--;
-      wake_count = waiters_take(s->write_waiters, wake);
+      unix_wake(id);
       mutex_unlock(&unix_mutex);
-      wake_all(wake, wake_count);
       return 0;
     }
     if (nonblock)
@@ -500,12 +453,10 @@ int32_t unix_accept(int32_t id, bool nonblock, int32_t *new_id)
       mutex_unlock(&unix_mutex);
       return -KERR_INTR;
     }
-    bool registered = waiters_add(s->read_waiters, self_tid);
+    wait_queue_add(&unix_waits[id], &entry);
     mutex_unlock(&unix_mutex);
-    if (registered)
-      scheduler_block();
-    else
-      scheduler_sleep(1);
+    (void)wait_entry_block(&entry, WAIT_FOREVER);
+    wait_queue_remove(&unix_waits[id], &entry);
   }
 }
 
@@ -545,8 +496,6 @@ int32_t unix_name(int32_t id, bool peer, uint8_t *out, uint32_t capacity)
 
 int32_t unix_shutdown(int32_t id, int32_t how)
 {
-  int32_t wake[UNIX_WAITERS * 4];
-  uint32_t wake_count = 0;
   if (how < 0 || how > 2)
     return -KERR_INVAL;
   mutex_lock(&unix_mutex);
@@ -565,21 +514,15 @@ int32_t unix_shutdown(int32_t id, int32_t how)
   if (how == 0 || how == 2)
   {
     s->shut_rd = true;
-    wake_count += waiters_take(s->read_waiters, wake + wake_count);
-    if (p)
-      wake_count += waiters_take(p->write_waiters, wake + wake_count);
   }
   if (how == 1 || how == 2)
   {
     s->shut_wr = true;
     if (p)
-    {
       p->eof_in = true;
-      wake_count += waiters_take(p->read_waiters, wake + wake_count);
-    }
   }
+  unix_wake(id);
   mutex_unlock(&unix_mutex);
-  wake_all(wake, wake_count);
   return 0;
 }
 
@@ -607,7 +550,6 @@ int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
     total += iov[i].length;
   if (ofd_count > UNIX_FDS_PER_MESSAGE || (ofd_count && !total))
     return -KERR_INVAL;
-  int32_t self_tid = scheduler_current_tid();
   bool attach = ofd_count != 0;
   uint64_t written = 0;
   uint32_t segment = 0;
@@ -619,8 +561,8 @@ int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
       segment++;
       offset = 0;
     }
-    int32_t wake[UNIX_WAITERS];
-    uint32_t wake_count = 0;
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     mutex_lock(&unix_mutex);
     struct usock *s = sock_get(id);
     if (!s)
@@ -641,7 +583,6 @@ int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
         signal_raise_current(SIGPIPE);
       return written ? (int32_t)written : -KERR_PIPE;
     }
-    waiters_clear(p->write_waiters, self_tid);
     uint32_t space = UNIX_CAPACITY - p->count;
     bool slot_ready = !attach || p->fdq_count < UNIX_FDQ;
     if (space && slot_ready)
@@ -669,9 +610,8 @@ int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
       p->in_total += amount;
       written += amount;
       offset += amount;
-      wake_count = waiters_take(p->read_waiters, wake);
+      unix_wake(s->peer);
       mutex_unlock(&unix_mutex);
-      wake_all(wake, wake_count);
       continue;
     }
     if (nonblock || (flags & UNIX_MSG_DONTWAIT))
@@ -684,12 +624,11 @@ int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
       mutex_unlock(&unix_mutex);
       return written ? (int32_t)written : -KERR_INTR;
     }
-    bool registered = waiters_add(p->write_waiters, self_tid);
+    struct wait_queue *queue = &unix_waits[s->peer];
+    wait_queue_add(queue, &entry);
     mutex_unlock(&unix_mutex);
-    if (registered)
-      scheduler_block();
-    else
-      scheduler_sleep(1);
+    (void)wait_entry_block(&entry, WAIT_FOREVER);
+    wait_queue_remove(queue, &entry);
   }
   return (int32_t)written;
 }
@@ -707,11 +646,10 @@ int32_t unix_recv(int32_t id, const struct unix_iov *iov, uint32_t count,
     *truncated = false;
   if (!capacity)
     return 0;
-  int32_t self_tid = scheduler_current_tid();
   for (;;)
   {
-    int32_t wake[UNIX_WAITERS];
-    uint32_t wake_count = 0;
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     mutex_lock(&unix_mutex);
     struct usock *s = sock_get(id);
     if (!s)
@@ -724,7 +662,6 @@ int32_t unix_recv(int32_t id, const struct unix_iov *iov, uint32_t count,
       mutex_unlock(&unix_mutex);
       return -KERR_NOTCONN;
     }
-    waiters_clear(s->read_waiters, self_tid);
     if (s->shut_rd)
     {
       mutex_unlock(&unix_mutex);
@@ -788,10 +725,9 @@ int32_t unix_recv(int32_t id, const struct unix_iov *iov, uint32_t count,
             s->fdq[i - 1] = s->fdq[i];
           s->fdq_count--;
         }
-        wake_count = waiters_take(s->write_waiters, wake);
+        unix_wake(id);
       }
       mutex_unlock(&unix_mutex);
-      wake_all(wake, wake_count);
       return (int32_t)copied;
     }
     if (s->peer_gone || s->eof_in)
@@ -809,12 +745,10 @@ int32_t unix_recv(int32_t id, const struct unix_iov *iov, uint32_t count,
       mutex_unlock(&unix_mutex);
       return -KERR_INTR;
     }
-    bool registered = waiters_add(s->read_waiters, self_tid);
+    wait_queue_add(&unix_waits[id], &entry);
     mutex_unlock(&unix_mutex);
-    if (registered)
-      scheduler_block();
-    else
-      scheduler_sleep(1);
+    (void)wait_entry_block(&entry, WAIT_FOREVER);
+    wait_queue_remove(&unix_waits[id], &entry);
   }
 }
 
@@ -854,4 +788,10 @@ uint64_t unix_generation(int32_t id)
   uint64_t value = s ? s->in_total : 0;
   mutex_unlock(&unix_mutex);
   return value;
+}
+
+void unix_poll_register(int32_t id, struct wait_set *set)
+{
+  if (id >= 0 && id < UNIX_MAX)
+    wait_set_add(set, &unix_waits[id]);
 }

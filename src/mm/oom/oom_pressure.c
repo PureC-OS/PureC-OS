@@ -4,7 +4,7 @@
 enum oom_pressure oom_pressure_get(void)
 {
     uint64_t reserve = oom_kernel_reserve_pages();
-    uint64_t free_pages = pmm_free_bytes() / 4096ULL;
+    uint64_t free_pages = pmm_available_bytes() / 4096ULL;
     if (free_pages <= reserve) {
         return OOM_PRESSURE_CRITICAL;
     }

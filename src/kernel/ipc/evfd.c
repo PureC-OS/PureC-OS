@@ -3,9 +3,9 @@
 #include "../../lib/string.h"
 #include "../process/fdtable.h"
 #include "../process/ofd.h"
-#include "../process/scheduler.h"
 #include "../process/signal.h"
 #include "../sync/mutex.h"
+#include "../sync/waitqueue.h"
 #include "../syscall/syscall.h"
 
 #define EVOBJ_MAX 512
@@ -49,9 +49,15 @@ struct evobj
 
 static mutex_t ev_mutex;
 static struct evobj objects[EVOBJ_MAX];
+static struct wait_queue ev_waits[EVOBJ_MAX];
 static struct epoll_watch epoll_watches[EPOLL_MAX][EPOLL_WATCH_MAX];
 static bool epoll_slot_used[EPOLL_MAX];
 static uint32_t epoll_depth;
+
+static void ev_wake(int32_t id)
+{
+  wait_queue_wake_all(&ev_waits[id]);
+}
 
 static struct evobj *object_get(int32_t id, uint8_t type)
 {
@@ -149,6 +155,7 @@ void evfd_release(int32_t id)
     if (objects[id].type == EVOBJ_EPOLL)
       epoll_slot_used[objects[id].slot] = false;
     memset(&objects[id], 0, sizeof(objects[id]));
+    ev_wake(id);
   }
   mutex_unlock(&ev_mutex);
 }
@@ -175,25 +182,14 @@ static void timer_update(struct evobj *timer)
   }
 }
 
-static bool wait_interrupted(int64_t deadline_ms, bool *timed_out)
-{
-  if (signal_pending_current())
-    return true;
-  if (deadline_ms >= 0 && (int64_t)timer_ticks() >= deadline_ms)
-  {
-    *timed_out = true;
-    return false;
-  }
-  scheduler_sleep(1);
-  return false;
-}
-
 int32_t evfd_read(int32_t id, void *buffer, uint32_t count, bool nonblock)
 {
   if (count < sizeof(uint64_t))
     return -KERR_INVAL;
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     mutex_lock(&ev_mutex);
     struct evobj *object = id >= 0 && id < EVOBJ_MAX ? &objects[id] : 0;
     if (!object || (object->type != EVOBJ_EVENT && object->type != EVOBJ_TIMER))
@@ -224,17 +220,30 @@ int32_t evfd_read(int32_t id, void *buffer, uint32_t count, bool nonblock)
       value = object->pending;
       object->pending = 0;
     }
-    mutex_unlock(&ev_mutex);
     if (value)
     {
+      ev_wake(id);
+      mutex_unlock(&ev_mutex);
       memcpy(buffer, &value, sizeof(value));
       return (int32_t)sizeof(value);
     }
     if (nonblock)
+    {
+      mutex_unlock(&ev_mutex);
       return -KERR_AGAIN;
-    bool timed_out = false;
-    if (wait_interrupted(-1, &timed_out))
+    }
+    if (signal_pending_current())
+    {
+      mutex_unlock(&ev_mutex);
       return -KERR_INTR;
+    }
+    uint64_t limit = object->type == EVOBJ_TIMER && object->armed
+                         ? object->expire_ms
+                         : WAIT_FOREVER;
+    wait_queue_add(&ev_waits[id], &entry);
+    mutex_unlock(&ev_mutex);
+    (void)wait_entry_block(&entry, limit);
+    wait_queue_remove(&ev_waits[id], &entry);
   }
 }
 
@@ -249,6 +258,8 @@ int32_t evfd_write(int32_t id, const void *buffer, uint32_t count,
     return -KERR_INVAL;
   for (;;)
   {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
     mutex_lock(&ev_mutex);
     struct evobj *object = object_get(id, EVOBJ_EVENT);
     if (!object)
@@ -260,15 +271,24 @@ int32_t evfd_write(int32_t id, const void *buffer, uint32_t count,
     {
       object->counter += value;
       object->generation++;
+      ev_wake(id);
       mutex_unlock(&ev_mutex);
       return (int32_t)sizeof(value);
     }
-    mutex_unlock(&ev_mutex);
     if (nonblock)
+    {
+      mutex_unlock(&ev_mutex);
       return -KERR_AGAIN;
-    bool timed_out = false;
-    if (wait_interrupted(-1, &timed_out))
+    }
+    if (signal_pending_current())
+    {
+      mutex_unlock(&ev_mutex);
       return -KERR_INTR;
+    }
+    wait_queue_add(&ev_waits[id], &entry);
+    mutex_unlock(&ev_mutex);
+    (void)wait_entry_block(&entry, WAIT_FOREVER);
+    wait_queue_remove(&ev_waits[id], &entry);
   }
 }
 
@@ -367,6 +387,7 @@ int32_t evfd_timerfd_settime(int32_t id, uint32_t flags,
     else
       timer->expire_ms = now + (first ? first : 1);
   }
+  ev_wake(id);
   mutex_unlock(&ev_mutex);
   return 0;
 }
@@ -463,6 +484,7 @@ int32_t evfd_epoll_ctl(int32_t id, int32_t op, int32_t fd,
   default:
     result = -KERR_INVAL;
   }
+  ev_wake(id);
   mutex_unlock(&ev_mutex);
   return result;
 }
@@ -572,18 +594,58 @@ int32_t evfd_epoll_wait(int32_t id, struct kernel_epoll_event *events,
     return -KERR_INVAL;
   if (max_events > EPOLL_WATCH_MAX)
     max_events = EPOLL_WATCH_MAX;
-  int64_t deadline = timeout_ms < 0 ? -1 : (int64_t)timer_ticks() + timeout_ms;
+  uint64_t deadline = timeout_ms < 0 ? WAIT_FOREVER
+                                     : wait_deadline((uint64_t)timeout_ms);
+  struct wait_set set;
+  wait_set_init(&set);
+  int32_t result;
   for (;;)
   {
+    wait_set_begin(&set);
+    if (timeout_ms != 0)
+      evfd_poll_register(id, &set);
     int32_t count = epoll_scan(id, events, max_events, true);
-    if (count != 0)
-      return count;
-    if (timeout_ms == 0)
-      return 0;
-    bool timed_out = false;
-    if (wait_interrupted(deadline, &timed_out))
-      return -KERR_INTR;
-    if (timed_out)
-      return 0;
+    if (count != 0 || timeout_ms == 0)
+    {
+      result = count;
+      break;
+    }
+    if (signal_pending_current())
+    {
+      result = -KERR_INTR;
+      break;
+    }
+    if (wait_deadline_passed(deadline))
+    {
+      result = 0;
+      break;
+    }
+    (void)wait_set_block(&set, deadline);
   }
+  wait_set_destroy(&set);
+  return result;
+}
+
+void evfd_poll_register(int32_t id, struct wait_set *set)
+{
+  if (id < 0 || id >= EVOBJ_MAX)
+    return;
+  wait_set_add(set, &ev_waits[id]);
+  mutex_lock(&ev_mutex);
+  struct evobj *object = &objects[id];
+  if (object->type == EVOBJ_TIMER && object->armed)
+    wait_set_wake_at(set, object->expire_ms);
+  if (object->type != EVOBJ_EPOLL || set->depth >= EPOLL_DEPTH_MAX)
+  {
+    mutex_unlock(&ev_mutex);
+    return;
+  }
+  struct epoll_watch snapshot[EPOLL_WATCH_MAX];
+  memcpy(snapshot, epoll_watches[object->slot], sizeof(snapshot));
+  mutex_unlock(&ev_mutex);
+  set->depth++;
+  for (int32_t i = 0; i < EPOLL_WATCH_MAX; i++)
+    if (snapshot[i].used && !snapshot[i].disabled)
+      ofd_poll_register(snapshot[i].ofd, set);
+  set->depth--;
 }

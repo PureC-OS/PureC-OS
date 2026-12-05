@@ -23,6 +23,7 @@ void oom_init(void)
     }
     oom_reserve_pages = reserve;
     oom_proc_limit_pages = per_proc;
+    pmm_set_watermarks(reserve, reserve + reserve / 2, reserve * 2);
     oom_ready = true;
 }
 bool oom_is_ready(void)
@@ -47,7 +48,7 @@ uint64_t oom_user_process_limit_bytes(void)
 }
 uint64_t oom_user_budget_pages(void)
 {
-    uint64_t free_pages = pmm_free_bytes() / OOM_PAGE_SIZE;
+    uint64_t free_pages = pmm_available_bytes() / OOM_PAGE_SIZE;
     if (!oom_ready) {
         return free_pages;
     }
@@ -61,7 +62,7 @@ bool oom_kernel_allowed(uint64_t page_count)
     if (!page_count) {
         return true;
     }
-    return pmm_free_bytes() / OOM_PAGE_SIZE >= page_count;
+    return pmm_available_bytes() / OOM_PAGE_SIZE >= page_count;
 }
 bool oom_user_allowed(uint64_t page_count)
 {
@@ -69,9 +70,9 @@ bool oom_user_allowed(uint64_t page_count)
         return true;
     }
     if (!oom_ready) {
-        return pmm_free_bytes() / OOM_PAGE_SIZE >= page_count;
+        return pmm_available_bytes() / OOM_PAGE_SIZE >= page_count;
     }
-    uint64_t free_pages = pmm_free_bytes() / OOM_PAGE_SIZE;
+    uint64_t free_pages = pmm_available_bytes() / OOM_PAGE_SIZE;
     if (page_count > free_pages) {
         return false;
     }

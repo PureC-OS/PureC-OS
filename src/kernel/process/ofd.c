@@ -56,6 +56,8 @@ int32_t kerr_from_vfs(int32_t code)
     return -KERR_ACCES;
   case FS_ERROR_UNSUPPORTED:
     return -KERR_BADF;
+  case FS_ERROR_LOOP:
+    return -KERR_LOOP;
   default:
     return -KERR_IO;
   }
@@ -467,6 +469,39 @@ int32_t ofd_poll(int32_t index)
     return KPOLLIN | KPOLLOUT;
   default:
     return KPOLLNVAL;
+  }
+}
+
+void ofd_poll_register(int32_t index, struct wait_set *set)
+{
+  struct ofd o;
+  if (!snapshot(index, &o))
+    return;
+  switch (o.kind)
+  {
+  case OFD_CONSOLE_IN:
+    tty_poll_register(set);
+    break;
+  case OFD_PTY:
+    pty_poll_register(o.object, set);
+    break;
+  case OFD_INPUT:
+    inputdev_poll_register(set);
+    break;
+  case OFD_PIPE:
+    pipe_poll_register(o.object, set);
+    break;
+  case OFD_SOCKET:
+    sock_poll_register(o.object, set);
+    break;
+  case OFD_EVENT:
+    evfd_poll_register(o.object, set);
+    break;
+  case OFD_UNIX:
+    unix_poll_register(o.object, set);
+    break;
+  default:
+    break;
   }
 }
 

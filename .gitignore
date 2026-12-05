@@ -26,3 +26,7 @@ cxx-libs/llvm-project
 /ladybird-src/
 *netsurf-libs/*
 /git/
+/nasm/
+/binutils/
+/gcc/
+/openssl/

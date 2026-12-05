@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct wait_queue;
+
 #define UDPE_LOOPBACK_ADDRESS 0x7F000001U
 
 int32_t udpe_create(void);
@@ -16,6 +18,7 @@ int32_t udpe_recvfrom(int32_t id, void *buffer, uint32_t length, bool nonblock,
                       uint32_t timeout_ms, bool peek, uint32_t *address,
                       uint16_t *port);
 int32_t udpe_poll(int32_t id);
+struct wait_queue *udpe_wait_queue(int32_t id);
 int32_t udpe_set_broadcast(int32_t id, bool enabled);
 int32_t udpe_bind_device(int32_t id, const char *name);
 int32_t udpe_name(int32_t id, bool peer, uint32_t *address, uint16_t *port);
