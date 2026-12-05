@@ -39,7 +39,7 @@
 - Аудио: `audio/audio_hda.c`.
 - Дисплей: `display/vbe.c`, `display/svga.c`.
 - Ввод: `input/i2c_hid_touchpad`.
-- Прочее: `kernel/devices/device_manager.c`, `fs/`, `net/tests`.
+- Прочее: `kernel/devices/device_manager.c`, `fs/`, `src/net/tests/qemu_network_test.c`.
 
 ## Внутреннее устройство
 

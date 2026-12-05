@@ -22,9 +22,9 @@ the build system.
 
 | Software | Upstream version | Upstream license | In-tree location | Kernel / Userspace | Ships in rootfs | Status |
 |---|---|---|---|---|---|---|
-| Lua | 5.4.8 | MIT | `src/programs/lua/` | Userspace | pkg `lua` (Trusted registry) | Working (REPL); `math` lib planned |
+| Lua | 5.4.8 | MIT | `programs/PureC-OS-Core-Programs/lua/` | Userspace | pkg `lua` (Trusted registry) | Working (REPL); `math` lib planned |
 | Vim | 9.2 (patch 1252) | Vim license | `vim/` (external checkout), `mk/vim/` | Userspace | pkg `vim` (Trusted registry) | Working in VirtualBox and on real hardware (tiny features); input echo lags behind fast typing |
-| MicroPython | ~1.30-preview | MIT | `src/programs/micropython/` | Userspace | pkg `micropython` (Trusted registry) | Working (REPL); no floats |
+| MicroPython | ~1.30-preview | MIT | `programs/PureC-OS-Core-Programs/micropython/` | Userspace | pkg `micropython` (Trusted registry) | Working (REPL); no floats |
 | TinyCC (PureC-TCC) | 0.9.28rc | LGPL-2.1 | `tcc/` | Userspace | pkg `tcc` (Trusted registry) | Working (compile & run); self-hosting: rebuilds itself inside the OS from sources fetched with curl |
 | Git | 2.56.1 (`mk/git/versions.txt`, `v2.56.1-493-g9354c5f040`) | GPL-2.0 | `git/` (fetched checkout, see `mk/git/fetch.sh`), `mk/git/` | Userspace | pkg `git` (Trusted registry) | Builds; HTTPS clone reported working in the VM |
 | Qt 6 (qtbase) | 6.12.0 (`mk/qt/versions.txt`) | LGPL-3.0 / commercial | `mk/qt/`, `programs/PureC-OS-QT-Terminal`, `programs/PureC-OS-QT-Login` | Userspace (static) | inside pkg `terminal` and `login` | Static build for the Terminal and Login packages; guest run not verified |
@@ -34,25 +34,27 @@ the build system.
 | GNU Make | 4.4.1 | GPL-3.0-or-later | `gnumake/`, `src/make/` | Userspace | pkg `make` (Trusted registry) | Working in VirtualBox: real Makefiles with `tcc`, rebuild by mtime; `-j1` only |
 | NASM | 3.02 | BSD-2-Clause | `nasm/` (fetched tarball, see `mk/nasm/fetch.sh`), `mk/nasm/` | Userspace | pkg `nasm` (Trusted registry) | Working in VirtualBox: kernel `smp.asm` assembled in the OS is byte-identical to the host build; first step of the self-hosting toolchain |
 | GNU binutils | 2.47 | GPL-3.0-or-later | `binutils/` (fetched tarball, see `mk/binutils/fetch.sh`), `mk/binutils/`, `mk/cross/x86_64-purec-gcc` | Userspace | pkg `binutils` | Working in VirtualBox: `as` + `ld` build and run programs, `ld` links C objects against `libpurec.a`, `objdump -d` works |
-| GCC | 16.2.0 (with GMP 6.3.0, MPFR 4.2.2, MPC 1.4.1) | GPL-3.0-or-later (runtime exception for libgcc) | `gcc/` (fetched tarballs, see `mk/gcc/fetch.sh`), `mk/gcc/`, `mk/cross/x86_64-purec-g++` | Userspace | pkg `gcc` | Working in VirtualBox: `gcc hello.c -o hello && ./hello` compiles, links and runs inside the OS; C only |
+| GCC | 16.2.0 (with GMP 6.3.0, MPFR 4.2.2, MPC 1.4.1) | GPL-3.0-or-later (runtime exception for libgcc) | `gcc/` (fetched tarballs, see `mk/gcc/fetch.sh`), `mk/gcc/`, `mk/cross/x86_64-purec-g++` | Userspace | pkg `gcc` | Working in VirtualBox: `gcc hello.c -o hello && ./hello` compiles, links and runs inside the OS; C and C++ (`g++` on libc++); the kernel is built inside the OS with it |
 | Freedoom | 0.13.0 | BSD-3-Clause (assets) | `freedoom/`, `assets/doom/` | Data only | inside pkg `doom` | Working (Phase 1) |
 | doomgeneric | unspecified | GPL-2.0 | `src/doom/` (+ external clone) | Userspace | Not shipped | Fallback driver; build skipped without sources |
+| OpenSSL | 4.1.1 | Apache-2.0 | `openssl/` (fetched, see `mk/openssl/fetch.sh`), `mk/openssl/` | Userspace (static libs + tool) | pkg `openssl` 4.1.1-1 (Trusted registry) | Working in VirtualBox: `openssl version`, `rand`, `dgst`, `speed`, TLS 1.3 `s_client` with certificate verification; x86_64 assembler enabled, AVX variants off |
+| libc-dev (PureC libc headers and static libraries) | 2.1.0 | in-house | `programs/PureC-OS-Core-Programs/libc/` | Userspace (headers + static libs) | pkg `libc-dev` 2.1.0-1 (Trusted registry) | Working: hosted headers, `libpurec.a`, `libpurefs.a` and `crt0.o` that `gcc`/`g++` need inside the OS |
 | wolfSSL | 5.9.4 | GPLv2/3 or commercial | `wolfssl/` | Kernel module + lib | `/lib/modules/wolf.*` | Userspace TLS in use by `httpsget`, curl and NetSurf (verified in the VM); kernel module buildable, no kernel consumer |
-| curl | 8.23.1-DEV | curl (MIT-style) | `curl/`, `mk/curl/` | Userspace | `/usr/bin/curl` (base manifest) | Working: HTTP and HTTPS (wolfSSL), gzip; IPv4 only |
+| curl | 8.24.0-DEV | curl (MIT-style) | `curl/`, `mk/curl/` | Userspace | `/usr/bin/curl` (base manifest) | Working: HTTP and HTTPS (wolfSSL), gzip; IPv4 only |
 | NetSurf | submodule `netsurf/` (no release tag) | GPL-2.0 | `netsurf/`, `mk/netsurf/` | Userspace | Not shipped | Working: framebuffer frontend in a PureC window, HTTPS, images, Cyrillic; no JavaScript, no SVG |
-| NetSurf libraries (libcss, libdom, libhubbub, libparserutils, libwapcaplet, libnsgif, libnsbmp, libnsutils, libnslog, libnsfb, libutf8proc) | pinned in `mk/netsurf/versions.txt` | MIT | `netsurf-libs/` (fetched, git-ignored) | Userspace (static libs) | linked into `/usr/bin/netsurf` | Working (built by their own buildsystem into `bin/ns-stage`) |
-| zlib | 1.3.1 | zlib | `netsurf-libs/zlib/` | Userspace (static lib) | linked into curl and NetSurf | Working |
+| NetSurf libraries (libcss, libdom, libhubbub, libparserutils, libwapcaplet, libnsgif, libnsbmp, libnsutils, libnslog, libnsfb, libutf8proc) | pinned in `mk/netsurf/versions.txt` | MIT | `netsurf-libs/` (fetched, git-ignored) | Userspace (static libs) | Static libs for the NetSurf build; not shipped | Working (built by their own buildsystem into `bin/ns-stage`) |
+| zlib | 1.3.1 | zlib | `netsurf-libs/zlib/` | Userspace (static lib) | linked into curl (and NetSurf when built) | Working |
 | libpng | 1.6.47 | libpng | `netsurf-libs/libpng/` | Userspace (static lib) | linked into NetSurf | Working |
 | libjpeg-turbo | 2.1.5.1 (no SIMD) | BSD / IJG / zlib | `netsurf-libs/libjpeg-turbo/`, `mk/netsurf/jpeg/` | Userspace (static lib) | linked into NetSurf | Working |
 | expat | 2.6.4 | MIT | `netsurf-libs/libexpat/`, `mk/netsurf/expat/` | Userspace (static lib) | linked into NetSurf (libdom XML binding) | Working |
-| GNU Unifont (glyph data only) | 16.0.01 | GPL-2.0+ with font exception / OFL-1.1 | `netsurf-libs/unifont.hex` | Data (compiled into NetSurf) | inside `/usr/bin/netsurf` | Cyrillic block U+0400–U+04FF of the NetSurf built-in font |
+| GNU Unifont (glyph data only) | 16.0.01 | GPL-2.0+ with font exception / OFL-1.1 | `netsurf-libs/unifont.hex` | Data (compiled into NetSurf) | inside the `netsurf` binary (not shipped) | Cyrillic block U+0400–U+04FF of the NetSurf built-in font |
 | uACPI (via PureC-OS-ACPI) | 6.1.0 (interpreter) | Apache-2.0 / MIT-class | `acpi/AML/uACPI/` | Kernel (`acpi.ko`) | `/lib/modules/acpi.*` | Interpreter integrated; AML executor path WIP |
 
 ---
 
 ## Lua 5.4
 
-- **Location**: `src/programs/lua/` (complete vendored tree, only such location
+- **Location**: `programs/PureC-OS-Core-Programs/lua/` (complete vendored tree, only such location
   in the repo).
 - **Upstream**: Lua 5.4.8, <https://www.lua.org/ftp/lua-5.4.8.tar.gz> (MIT).
   Version is cross-checked in `lua.h`
@@ -64,14 +66,14 @@ the build system.
   - `linit-purec.c` — custom library initialization.
   - `purec_lua_readline.[ch]` — REPL line-editing shim; the PureC terminal
     echoes input itself, so the stock readline behavior is adapted via a
-    `-include` override in `src/programs/Makefile`.
+    `-include` override in `programs/PureC-OS-Core-Programs/Makefile`.
 - **Deliberate limitations**: the `math` library (`lmathlib.c`) is excluded in
   v1 because it requires a complete libm. libm has since landed
   (`src/libc/libm.c`, x87 implementation); re-enabling `math` is the next step
-  (see v2 roadmap in `src/programs/lua/README.md`).
+  (see v2 roadmap in `programs/PureC-OS-Core-Programs/lua/README.md`).
 - **Graceful degradation**: `io.popen`, `io.tmpfile`, `os.execute`, and
   `os.tmpname` return errors instead of performing the operation.
-- **Build**: `mk/main.mk` → `programs` → `src/programs/Makefile`
+- **Build**: `mk/main.mk` → `programs` → `programs/PureC-OS-Core-Programs/Makefile`
   (`LUA_SOURCES` / `LUA_OBJECTS`). Built with `-DLUA_ANSI`, without
   `LUA_USE_POSIX`/`LUA_USE_DLOPEN`. Linked as a static Ring-3 ELF
   (`crt0.o + libpurec.a`, `linker-userspace.ld`) → `bin/programs/lua`.
@@ -88,7 +90,7 @@ the build system.
 - **Scope**: `FEAT_TINY` with the builtin `xterm` termcap (no terminfo or
   curses library: `HAVE_TGETENT` is not defined). `TERM=xterm` is set by
   `terminal` and `sh`.
-- **Build**: `src/programs/Makefile` (`VIM_SOURCES`), enabled when
+- **Build**: `programs/PureC-OS-Core-Programs/Makefile` (`VIM_SOURCES`), enabled when
   `vim/src/vim.h` exists; compiled without `-g` (~1.8 MB ELF) → `bin/programs/vim`.
 - **Needs from the OS**: ANSI/VT console parser (`src/drivers/display/console_vt.c`),
   kernel tty (`src/kernel/tty/`, `SYS_TTY_READ/IOCTL`, `SYS_POLL`), libc
@@ -107,7 +109,7 @@ the build system.
 
 ## MicroPython
 
-- **Location**: `src/programs/micropython/` — vendored MicroPython core
+- **Location**: `programs/PureC-OS-Core-Programs/micropython/` — vendored MicroPython core
   (`py/`, ~211 files including `vm.c`, `compile.c`, `emitnative.c`),
   `shared/runtime/pyexec.c`, `shared/readline`, and minimal `extmod` headers.
 - **Upstream**: MicroPython, roughly **1.30-preview**
@@ -117,7 +119,7 @@ the build system.
   `mpconfigport.h` (256 KiB heap, **no floating point** — same posture as Lua
   v1), `mphalport.[ch]`, `main.c`, own Makefile with the upstream qstr
   generation pipeline preserved.
-- **Build**: `mk/main.mk` → `programs` → `make -C src/programs/micropython`
+- **Build**: `mk/main.mk` → `programs` → `make -C programs/PureC-OS-Core-Programs/micropython`
   (cross toolchain `x86_64-elf-gcc`); links `crt0.o + libpurec.a` via
   `linker-userspace.ld`.
 - **Ships as**: package `micropython` from the Trusted registry (not in the base manifest); installs to `/usr/bin/micropython`.
@@ -140,7 +142,7 @@ the build system.
     has no INTERP/PLT/GOT support.
   The `libtcc1.a` runtime (7 objects from `tcc/lib`) is built into `/lib/tcc`.
   `tcc/libtcc.c.orig` preserves the pre-patch source for diffing.
-- **Build**: compiled by `src/programs/Makefile` into `bin/programs/tcc`;
+- **Build**: compiled by `programs/PureC-OS-Core-Programs/Makefile` into `bin/programs/tcc`;
   fetched as one of the setup-time subprojects (`tcc-fetch` via `purec.py`,
   see root `README.md`).
 - **Ships as**: package `tcc` from the Trusted registry (not in the base manifest), providing `/usr/bin/tcc` plus `/lib/tcc/libtcc1.a` and run-time
@@ -280,7 +282,7 @@ the build system.
 
 - **Location**: `curl/` (git submodule, `https://curl.se/` tree); PureC build
   configuration in `mk/curl/` (`curl_config.h`, `list.mk`).
-- **Upstream**: curl **8.23.1-DEV** (`curl/include/curl/curlver.h`), curl
+- **Upstream**: curl **8.24.0-DEV** (`curl/include/curl/curlver.h`), curl
   license (MIT-style).
 - **Scope**: the full `curl` tool and `libcurl` for HTTP, HTTPS and `file:`
   with proxy support, cookies, MIME/form API, IPv4 only. TLS backend:
@@ -288,7 +290,7 @@ the build system.
   POP3, LDAP, DICT, GOPHER, TELNET, TFTP, RTSP, SMB, MQTT, NTLM, Kerberos and
   HTTP/3 are disabled in `curl_config.h`. gzip decoding uses zlib
   (`-DHAVE_LIBZ`) when `netsurf-libs/zlib` has been fetched.
-- **Build**: `src/programs/Makefile` builds `bin/programs/curl` (skipped when
+- **Build**: `programs/PureC-OS-Core-Programs/Makefile` builds `bin/programs/curl` (skipped when
   `curl/lib/curl_setup.h` is absent). Source lists come from curl's own
   `Makefile.inc` through `mk/curl/list.mk`, minus the Windows/OpenSSL/other-
   backend files. The library objects are also archived as
@@ -496,8 +498,8 @@ the build system.
   with it. Port build hooks in `mk/gcc/Makefile` and `mk/gcc/specs`.
 - **Upstream**: GCC **16.2.0**, GMP **6.3.0**, MPFR **4.2.2**, MPC **1.4.1**
   from ftp.gnu.org.
-- **Scope**: C only. The driver (`gcc`, also `cc`), `cpp`, `cc1` and `collect2`
-  (`all-gcc`). No LTO, plugins, isl, zstd or NLS; no target libraries are
+- **Scope**: C and C++ (`--enable-languages=c,c++`). The drivers (`gcc`, also `cc`, and `g++`), `cpp`, `cc1`, `cc1plus` and `collect2`
+  (`all-gcc`). The C++ standard library is libc++ (`-lc++ -lc++abi -lunwind`; `libstdc++.a` is a linker group pointing at them), headers in `/usr/include/c++/v1`; libstdc++ is not built. No LTO, plugins, isl, zstd or NLS; no target libraries are
   built, `libgcc.a` comes from the `x86_64-elf-gcc` cross toolchain.
 - **Build**: canadian cross, build = host Linux, host = target =
   `x86_64-elf`. C parts are compiled by `mk/cross/x86_64-purec-gcc`; the C++
@@ -510,13 +512,45 @@ the build system.
 - **Target integration**: `mk/gcc/specs` makes the driver link with the PureC
   `crt0.o`, `/usr/lib/purec/userspace.ld`, `-static`, `-lpurefs -lpurec` and
   `-lgcc`; `as` and `ld` come from the `binutils` package.
-- **Ships as**: package `gcc` (depends on `binutils`).
+- **Ships as**: package `gcc` 16.2.0-3 (C and C++, depends on `binutils` and `libc-dev`).
 - **Verification**: tested on VirtualBox: `gcc --version` reports 16.2.0, and
   `gcc hello.c -o hello && ./hello` (malloc, strcpy, printf, `__GNUC__`)
   compiles, links and runs inside the OS.
-- **Limits**: C only; no `g++`; the base image ships a subset of the libc
-  headers in `/usr/include`; self-hosting GCC itself needs a native C++
-  compiler and is not attempted yet.
+- **Limits**: libc headers, `libpurec.a`, `libpurefs.a` and `crt0.o` come from the `libc-dev` package, not from the base image; no LTO or plugins; rebuilding GCC itself inside the OS is not attempted.
+
+## OpenSSL
+
+- **Location**: upstream tree cloned into `openssl/` (git-ignored) by
+  `mk/openssl/fetch.sh` at tag `openssl-4.1.1`; port build hooks in
+  `mk/openssl/Makefile`, target description in `mk/openssl/purec.conf`.
+- **Upstream**: OpenSSL **4.1.1** (`openssl/VERSION.dat`), Apache-2.0.
+- **Scope**: the `openssl` command, static `libssl.a` and `libcrypto.a` and the
+  headers. Configured with `no-shared no-module no-dso no-async no-ktls
+  no-tests no-docs`, prefix `/usr`, `openssldir=/etc/ssl`. TLS 1.3 works.
+  x86_64 assembler (perlasm, ELF) is enabled: AES-NI, SHA-NI, PCLMUL,
+  `bn_mul_mont`, X25519. OpenSSL turns AVX, AVX2 and AVX-512 off by itself
+  because the kernel saves the FPU with `fxsave` and does not enable OSXSAVE
+  (no XSAVE support yet).
+- **Code changes**: none in the upstream sources; the `purec-x86_64` target is
+  supplied through `Configure --config=mk/openssl/purec.conf`, so a version
+  bump is a tag change. The libc gained real `alarm`/`setitimer`/`getitimer`
+  (kernel syscalls 238 and 239) for `openssl speed`.
+- **Build**: `./mk/openssl/fetch.sh`, then `make -C mk/openssl` (also part of
+  `make ports` when the clone exists); out-of-tree directory
+  `bin/openssl-build`; libraries and headers are staged in `bin/ns-stage`,
+  the tool in `bin/programs/openssl`.
+- **Ships as**: package `openssl` 4.1.1-1 in the Trusted registry (tool,
+  static libraries, headers, `/etc/ssl/openssl.cnf`).
+- **Verification**: tested on VirtualBox: `openssl version`, `rand`, `dgst`,
+  `speed`, and `s_client` to an HTTPS host negotiates TLSv1.3 and verifies the
+  certificate against `/etc/ssl/cert.pem`.
+
+## libc-dev
+
+- **Location**: sources are the in-house libc, `programs/PureC-OS-Core-Programs/libc/`.
+- **Scope**: package `libc-dev` 2.1.0-1 carries the full hosted headers,
+  `libpurec.a`, `libpurefs.a` and `crt0.o` so that `gcc` and `g++` can compile
+  and link programs inside the OS. The `gcc` package depends on it.
 
 ## Build and Fetch Map
 
@@ -528,13 +562,14 @@ The top-level `Makefile` includes `mk/main.mk`. Relevant targets:
 | NASM | `./mk/nasm/fetch.sh`, then `make -C mk/nasm` (or `make ports`) | `nasm/configure` absent |
 | GNU binutils | `./mk/binutils/fetch.sh`, then `make -C mk/binutils` (or `make ports`) | `binutils/configure` absent |
 | GCC | `./mk/gcc/fetch.sh`, then `make -C mk/gcc` (or `make ports`; needs `bin/cxx-stage`) | `gcc/configure` absent |
+| OpenSSL | `./mk/openssl/fetch.sh`, then `make -C mk/openssl` (or `make ports`) | `openssl/Configure` absent |
 | SDL2 | `make sdl2` | `SDL/src/SDL.c` absent |
 | doomgeneric | `make doomgeneric` | `doomgeneric/` (external clone) absent |
 | wolfSSL | `make wolf` / `kernel` | `wolfssl/` absent |
-| curl | `make programs` (`src/programs/Makefile`) | `curl/lib/curl_setup.h` absent |
+| curl | `make programs` (`programs/PureC-OS-Core-Programs/Makefile`) | `curl/lib/curl_setup.h` absent |
 | NetSurf and its libraries | `./mk/netsurf/fetch.sh`, then `make -C mk/netsurf browser` | `netsurf-libs/` not fetched (not part of `make all`) |
 | ACPI | `kernel` | Subproject absent |
-| Host tests | `test-wolfcrypt`, `test-accounts`, `test-hdrbg` | — |
+| Host tests | none working: `tests/` was removed, so the `test-*` targets in `mk/main.mk` (including `test-accounts`, `test-hdrbg`) point at missing files and fail; only `test-wolfcrypt` builds from `wolfssl/` | — |
 
 Sources fetched by `./purec.py setup` (see `purec.py`, `REPOS` list):
 wolfssl, libxcrypt, PureC-OS-ACPI, uACPI, PureC-TCC and PureC-OS-Userspace
@@ -570,8 +605,8 @@ Two channels deliver software to a PureC OS system:
      seed data (`rootfs/etc/`)
 2. **Packages** `pkg` from the registry in `Trusted/` (`registry.conf` lists
    the repositories, `repository.conf` lists the packages). Packages of
-   third-party ports listed there: `git`, `lua`, `make`, `micropython`, `tcc`,
-   `vim`, `wolfssl` (development files), `doom` (Chocolate Doom + Freedoom).
+   third-party ports listed there: `binutils`, `gcc` (C and C++), `git`, `lua`, `make`, `micropython`, `nasm`, `openssl`, `tcc`,
+   `vim`, `wolfssl` (development files), `doom` (Chocolate Doom + Freedoom); `libc-dev` carries the PureC libc headers and static libraries.
 
 Not shipped by either channel at the moment: SDL2 (`sdltest`; it is linked
 statically into `doom`), NetSurf, doomgeneric.
@@ -593,7 +628,7 @@ adjacent to them and frequently mistaken for them:
   (`src/kernel/Makefile`, with `-mgeneral-regs-only`) and additionally as the
   relocatable module `crypt.{elf,ko}` plus the static library
   `bin/lib/libpurecrypt.a`. Consumers: `/etc` passwd hashing via
-  `src/programs/accounts`, and the entropy driver `src/drivers/random`
+  `programs/PureC-OS-Core-Programs/accounts`, and the entropy driver `src/drivers/random`
   (HDRBG test). Ships as `/lib/modules/crypt.*`.
 - `purec-notepad-os/` (not present in this checkout) — in-house C++20 Ring-3 GUI text editor (own syscall
   layer and mini GUI toolkit, no third-party code); ships as
@@ -604,4 +639,4 @@ adjacent to them and frequently mistaken for them:
   software.
 
 Historical status notes for each port live in `CHANGELOG.md` (see the
-V1.2.27 and V1.2.28 sections) and in `src/programs/lua/README.md`.
+V1.2.27 and V1.2.28 sections) and in `programs/PureC-OS-Core-Programs/lua/README.md`.

@@ -25,7 +25,7 @@ because the thread can migrate in between.
 
 All interrupts and exceptions enter through `isr_common`
 (`src/arch/x86_64/idt/asm/idt.asm`). System calls enter through
-`arch_syscall_entry` (`src/arch/x86_64/syscall_entry.asm`): it always comes
+`arch_syscall_entry` (`src/arch/x86_64/entry/entry_64.asm`): it always comes
 from ring 3, so it always does `swapgs`, saves the user `rsp` in
 `percpu.user_rsp` (offset 32) and switches to `percpu.kstack_top` (offset 24),
 which the scheduler keeps equal to `TSS.rsp0`.
