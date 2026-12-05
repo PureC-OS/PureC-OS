@@ -1,3 +1,13 @@
 # Changelog
 
-## V2.1.0 [] ()
+Изменения PureC OS разложены по версиям в папке [`CHANGELOG/`](CHANGELOG/). Новые версии сверху.
+
+| Версия | Главное |
+|---|---|
+| [V2.1.0](CHANGELOG/V2.1.0.md) | Самый большой релиз: `syscall`/`sysret` и таблица вызовов, namespaces и `mount`, `sudo` через setuid, `kmalloc`, page cache, очереди ожидания, динамическая линковка, GCC 16.2 с g++, binutils и NASM внутри ОС (ядро собирается в самой системе), OpenSSL 4.1.1, WPA2 на Intel AX201 |
+| [V2.0.0](CHANGELOG/V2.0.0.md) | Сетевой стек и время в userspace, userland вынесен из ядра, ISO из пакетов, x86_64-код в `src/arch`, pkg 1.3.0, порты пакетами в Trusted |
+| [V1.2.29](CHANGELOG/V1.2.29.md) | Новые драйверы, улучшенный аллокатор, утилиты для сети и времени |
+| [V1.2.28](CHANGELOG/V1.2.28.md) | Права доступа и аккаунты, новый установщик, драйвер RNG, ext2 без заглушек, VFS на таблице монтирования, процессная модель и GNU Make, SDL2 и Chocolate Doom, libm |
+| [V1.2.27](CHANGELOG/V1.2.27.md) | Lua 5.4 и MicroPython, hosted libc |
+| [V1.2.24–V1.2.26](CHANGELOG/V1.2.24-V1.2.26.md) | Формат `.so` (ET_DYN): userspace, модули ядра, рантайм tcc |
+| [V1.2.22–V1.2.26](CHANGELOG/V1.2.22-V1.2.26.md) | OOM, планировщик, SMP, консоли, тесты |
