@@ -66,6 +66,11 @@ BINUTILS_TOOLS = ["as", "ld", "ar", "ranlib", "nm", "objdump", "objcopy", "strip
                   "size", "strings", "addr2line", "c++filt"]
 
 
+def openssl_version():
+    v = dict(re.findall(r"^(MAJOR|MINOR|PATCH)=(\d+)", read("openssl/VERSION.dat"), re.M))
+    return "%s.%s.%s" % (v.get("MAJOR", "0"), v.get("MINOR", "0"), v.get("PATCH", "0"))
+
+
 def gcc_version():
     try:
         return read("gcc/gcc/BASE-VER").strip()
@@ -180,6 +185,11 @@ PORTS = [
     {"name": "gcc", "version": gcc_version, "rel": 3,
      "desc": "GNU C and C++ compiler (target x86_64-elf, C++ on libc++)", "depend": ["binutils", "libc-dev"],
      "files": gcc_files()},
+    {"name": "openssl", "version": openssl_version, "rel": 1,
+     "desc": "OpenSSL TLS toolkit: openssl command, libssl and libcrypto (static)",
+     "files": [("usr/bin/openssl", "bin/programs/openssl"), ("usr/lib/libssl.a", "bin/ns-stage/lib/libssl.a"),
+               ("usr/lib/libcrypto.a", "bin/ns-stage/lib/libcrypto.a"), ("etc/ssl/openssl.cnf", "openssl/apps/openssl.cnf")]
+     + header_files("bin/ns-stage/include/openssl", "usr/include/openssl", r".*\.h$"), "backup": ["etc/ssl/openssl.cnf"]},
     {"name": "tcc", "version": tcc_version, "rel": 1, "desc": "Tiny C compiler",
      "files": [("usr/bin/tcc", "bin/programs/tcc"), ("lib/tcc/libtcc1.a", "bin/lib/tcc/libtcc1.a")]
      + header_files("tcc/include", "lib/tcc/include", r".*\.h$")},
