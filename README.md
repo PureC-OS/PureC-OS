@@ -2,14 +2,15 @@
 
 <img src="/docs/logo/purec-01-catppuccin-dark.svg" alt="PureC OS Logo" width="256" height="256" style="display: block; margin: 0 auto;" />
 
-PureC OS is a simple 64-bit operating system written in C and x86_64 assembly language and a bit of C++20. It includes
+PureC OS is a 64-bit operating system written from scratch in C and x86-64 assembly (NASM): SMP kernel, its own libc and dynamic linker, TCP/IP and Wi-Fi, ext2/FAT32, the pkg package manager, and a toolchain (GCC, binutils, NASM) that builds the kernel inside the OS itself.
 
 - Ring-3 user programs (ELF64, dynamic `.so` loading), the PureC shell `sh`, and init with units (`init`, `initctl`, `systemctl`)
 - Network: TCP/UDP stack, DHCP client, DNS resolver, NTP client, ICMP ping, network drivers for Intel 82540EM, Intel 82543GC and AMD PCnet-PCI II (Wi-Fi drivers are in development, see [Network Support](#network-support))
 - File systems: VFS with ext2, FAT32, tmpfs, devfs, procfs and sysfs; initramfs at boot
 - Drivers: VGA text, GOP / VBE / VMware SVGA II framebuffers, PS/2 and USB keyboards and mice, AHCI and ATA PIO storage, Intel HDA audio, ACPI
 - USB host controllers: xHCI and EHCI
-- About 190 system calls, see [Syscall Reference](docs/syscalls-reference.md)
+- 214 working system calls (240 numbered slots, 26 of them removed and empty), see [Syscall Reference](docs/syscalls-reference.md)
+- Self-hosting toolchain inside the OS (V2.1.0): GCC 16.2.0 with `g++` on libc++, binutils, NASM, TinyCC, GNU make and git; the kernel itself compiles inside PureC OS. OpenSSL 4.1.1 (TLS 1.3) and curl are available too, see [Porting Guide](ported-software.md)
 - Text virtual consoles tty1-tty6 (`vtcon`) with `getty` and login. The desktop, graphical login, terminal, settings, LibGUI and the display server (`videod`) are separate packages installed with `pkg` from the registry in `Trusted/`
 
 ---
@@ -38,8 +39,8 @@ Wi-Fi (in development):
 
 ## Toolschain PureC OS
 
-- gcc (GCC) 16.2.1 20260810
-- g++ 16.2.1 20260810
+- Host gcc (GCC) 16.2.1 20260810
+- Host g++ 16.2.1 20260810
 - nasm 3.02 compiled on Jun 30 2026
 - Limine 12.8.0
 - VirtualBox Version 7.2.16 r174877
@@ -107,23 +108,23 @@ sudo apt install build-essential bison flex libgmp-dev libmpc-dev libmpfr-dev te
 
 # Download sources
 
-wget https://ftp.gnu.org/gnu/binutils/binutils-2.42.tar.gz
-wget https://ftp.gnu.org/gnu/gcc/gcc-14.1.0/gcc-14.1.0.tar.gz
+wget https://ftp.gnu.org/gnu/binutils/binutils-2.45.tar.gz
+wget https://ftp.gnu.org/gnu/gcc/gcc-15.2.0/gcc-15.2.0.tar.gz
 
-tar -xf binutils-2.42.tar.gz
-tar -xf gcc-14.1.0.tar.gz
+tar -xf binutils-2.45.tar.gz
+tar -xf gcc-15.2.0.tar.gz
 
 # Build binutils
 
 mkdir build-binutils && cd build-binutils
-../binutils-2.42/configure --target=x86_64-elf --prefix=/usr/local --with-sysroot --disable-nls --disable-werror
+../binutils-2.45/configure --target=x86_64-elf --prefix=/usr/local --with-sysroot --disable-nls --disable-werror
 make -j$(nproc) && sudo make install
 cd ..
 
 # Build GCC
 
 mkdir build-gcc && cd build-gcc
-../gcc-14.1.0/configure --target=x86_64-elf --prefix=/usr/local --disable-nls --enable-languages=c,c++ --without-headers
+../gcc-15.2.0/configure --target=x86_64-elf --prefix=/usr/local --disable-nls --enable-languages=c,c++ --without-headers
 make all-gcc -j$(nproc) && sudo make install-gcc
 make all-target-libgcc -j$(nproc) && sudo make install-target-libgcc
 ```
@@ -152,21 +153,21 @@ cd limine && make
 sudo dnf install gcc gcc-c++ make bison flex gmp-devel libmpc-devel mpfr-devel texinfo
 
 # Download sources
-wget https://ftp.gnu.org/gnu/binutils/binutils-2.42.tar.gz
-wget https://ftp.gnu.org/gnu/gcc/gcc-14.1.0/gcc-14.1.0.tar.gz
+wget https://ftp.gnu.org/gnu/binutils/binutils-2.45.tar.gz
+wget https://ftp.gnu.org/gnu/gcc/gcc-15.2.0/gcc-15.2.0.tar.gz
 
-tar -xf binutils-2.42.tar.gz
-tar -xf gcc-14.1.0.tar.gz
+tar -xf binutils-2.45.tar.gz
+tar -xf gcc-15.2.0.tar.gz
 
 # Build binutils
 mkdir build-binutils && cd build-binutils
-../binutils-2.42/configure --target=x86_64-elf --prefix=/usr/local --with-sysroot --disable-nls --disable-werror
+../binutils-2.45/configure --target=x86_64-elf --prefix=/usr/local --with-sysroot --disable-nls --disable-werror
 make -j$(nproc) && sudo make install
 cd ..
 
 # Build GCC
 mkdir build-gcc && cd build-gcc
-../gcc-14.1.0/configure --target=x86_64-elf --prefix=/usr/local --disable-nls --enable-languages=c,c++ --without-headers
+../gcc-15.2.0/configure --target=x86_64-elf --prefix=/usr/local --disable-nls --enable-languages=c,c++ --without-headers
 make all-gcc -j$(nproc) && sudo make install-gcc
 make all-target-libgcc -j$(nproc) && sudo make install-target-libgcc
 ```
@@ -266,8 +267,8 @@ python purec.py
 
 ## Project layout
 
-- `src/`: kernel (`src/kernel`), drivers (`src/drivers`), storage and file systems (`src/io`, `src/fs`), network stack (`src/net`), C library (`programs/PureC-OS-Core-Programs/libc`), and Ring-3 programs (`src/programs`: `init`, `getty`, `sh`, `installer`, `netd`, `dhcpc`, `resolved`, `ntpd`, the `utils` set, and others)
-- `mk/`: build fragments for ports (`git`, `curl`, `vim`, `qt`, `netsurf`, `cxx`, `tcc`, `sysroot`), asset generation (`gen_assets.py`) and the package tools (`pkg`)
+- `src/`: kernel (`src/kernel`), drivers (`src/drivers`), storage and file systems (`src/io`, `src/fs`), network stack (`src/net`), C library (`programs/PureC-OS-Core-Programs/libc`), and Ring-3 core programs (`programs/PureC-OS-Core-Programs`: `init`, `getty`, `sh`, `installer`, `netd`, `dhcpc`, `resolved`, `ntpd`, the `utils` set, and others)
+- `mk/`: build fragments for ports (`git`, `curl`, `vim`, `qt`, `netsurf`, `cxx`, `tcc`, `gcc`, `binutils`, `nasm`, `openssl`, `sysroot`), asset generation (`gen_assets.py`) and the package tools (`pkg`)
 - `rootfs/`: `/etc` seed files installed by the installer
 - `assets/`: install manifest (`manifest.txt`), man pages and fonts
 - `programs/`: `purec-os-pkg` (package manager) and the Terminal, Login and Settings packages
