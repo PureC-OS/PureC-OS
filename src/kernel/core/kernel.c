@@ -1,5 +1,6 @@
 /*
-  PureC OS Kernel Main 
+  PureC OS Kernel Main 2026
+  And so the kernel and all moduler are configured here.
 */
 
 #include "../../arch/x86_64/fpu/include/fpu.h"
@@ -36,18 +37,21 @@
 #include <stdint.h>
 #include "init.h"
 
-extern struct limine_memmap_response *memmap_response_ptr;
-extern struct limine_smp_response *smp_response_ptr;
-extern uint64_t hhdm_offset_global;
-static uint16_t g_vbe_probe_id = 0xFFFFu;
+extern struct limine_memmap_response *memmap_response_ptr; // Pointer to the Limine memory map response
+extern struct limine_smp_response *smp_response_ptr; // Pointer to the Limine SMP response
+extern uint64_t hhdm_offset_global; // Offset of the higher half direct mapping
+static uint16_t g_vbe_probe_id = 0xFFFFu; // VBE probe ID
 
+// Make a syscall
 static inline int64_t do_syscall(uint64_t n, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) { 
-  return syscall_kernel_invoke(n, a1, a2, a3, a4, a5);
+  return syscall_kernel_invoke(n, a1, a2, a3, a4, a5); // Invoke the kernel's syscall handler
 }
 
-void kernel_main(struct limine_framebuffer *fb)
+void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
 {
-  (void)fb;
+
+  // Here we are working with a framebuffer
+  (void)fb; // Create a void pointer to the framebuffer
   klog(KLOG_INFO, "Entering kernel_main...");
   klog(KLOG_INFO, "Kernel: 64-bit long mode, GOP active");
 
