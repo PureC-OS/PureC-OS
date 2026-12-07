@@ -380,6 +380,8 @@ uint64_t pmm_release_range(uint64_t physical_base, uint64_t size) {
       uint64_t frame = address / PMM_PAGE_SIZE;
       if (frame == 0 || frame >= frame_limit || !frame_is_used(frame))
         continue;
+      if (frame_refs)
+        frame_refs[frame] = 0;
       clear_frame(frame);
       free_frames++;
       released++;
