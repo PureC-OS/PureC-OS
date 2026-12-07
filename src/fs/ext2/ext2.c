@@ -11,7 +11,7 @@
 #include "../../io/storage/block_device.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../lib/string.h"
-#include "../../boot/boot_options.h"
+#include "../fs_registry.h"
 
 bool ext2_mount_specific(const char *device)
 {
@@ -135,54 +135,6 @@ bool ext2_init(void)
     return false;
 }
 
-static int hex_value(char c)
-{
-    if (c >= '0' && c <= '9')
-        return c - '0';
-    if (c >= 'a' && c <= 'f')
-        return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F')
-        return c - 'A' + 10;
-    return -1;
-}
-
-static bool parse_uuid(const char *text, uint8_t out[16])
-{
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < 36; i++)
-    {
-        char c = text[i];
-        if (i == 8 || i == 13 || i == 18 || i == 23)
-        {
-            if (c != '-')
-                return false;
-            continue;
-        }
-        int hi = hex_value(c);
-        int lo = hex_value(text[i + 1]);
-        if (hi < 0 || lo < 0)
-            return false;
-        out[n++] = (uint8_t)((hi << 4) | lo);
-        i++;
-    }
-    char end = text[36];
-    return n == 16 && (end == '\0' || end == ' ' || end == '\t');
-}
-
-static bool cmdline_root_uuid(uint8_t out[16])
-{
-    const char *cmd = boot_cmdline();
-    static const char key[] = "root=UUID=";
-    if (!cmd)
-        return false;
-    for (const char *p = cmd; *p; p++)
-    {
-        if ((p == cmd || p[-1] == ' ' || p[-1] == '\t') && strncmp(p, key, sizeof(key) - 1) == 0)
-            return parse_uuid(p + sizeof(key) - 1, out);
-    }
-    return false;
-}
-
 static bool superblock_uuid_matches(uint32_t partition_lba, const uint8_t uuid[16])
 {
     uint8_t *sec = ext2_scratch_sector();
@@ -246,21 +198,15 @@ static bool mount_by_uuid(const uint8_t uuid[16])
     return false;
 }
 
-bool ext2_init_root(void)
+bool ext2_probe_root(const uint8_t uuid[16])
 {
     struct ext2_volume *vol = ext2_volume();
     if (vol->mounted)
         return true;
-    uint8_t uuid[16];
-    if (!cmdline_root_uuid(uuid))
-        return false;
     if (!block_device_init())
         return false;
     ext2_bcache_reset(true);
-    if (mount_by_uuid(uuid))
-        return true;
-    klog(KLOG_WARN, "ext2: root=UUID not found, staying on initramfs");
-    return false;
+    return mount_by_uuid(uuid);
 }
 
 bool ext2_is_mounted(void)
@@ -363,7 +309,7 @@ int32_t ext2_format_device(const char *device_name, const char *serial_confirmat
     bool had_root = ext2_volume()->mounted;
     int32_t r = ext2_format_device_impl(device_name, serial_confirmation, erase_confirmation);
     if (r == 0 && !had_root)
-        (void)ext2_init_root();
+        (void)fs_driver_probe_root();
     return r;
 }
 
@@ -373,32 +319,11 @@ int32_t ext2_format_partition_device(const char *device_name, uint32_t number,
     bool had_root = ext2_volume()->mounted;
     int32_t r = ext2_format_partition(device_name, number, serial_confirmation, erase_confirmation);
     if (r == 0 && !had_root)
-        (void)ext2_init_root();
+        (void)fs_driver_probe_root();
     return r;
 }
 
 int32_t ext2_format_device_force(const char *device_name, const char *serial_confirmation)
 {
     return ext2_format_device(device_name, serial_confirmation, "ERASE");
-}
-
-static const struct ext2_module_ops g_ops = {
-    1,
-    ext2_init,
-    ext2_is_mounted,
-    ext2_device_name,
-    ext2_open,
-    ext2_read,
-    ext2_close,
-    ext2_list,
-    ext2_create_file,
-    ext2_write_file,
-    ext2_create_directory,
-    ext2_format_device,
-    ext2_mount_specific,
-};
-
-const struct ext2_module_ops *ext2_get_ops(void)
-{
-    return &g_ops;
 }

@@ -14,9 +14,8 @@ kernel-package: iso
 	rm -f "$(KERNEL_PKG_OUT)"/kernel-*.pkg.tar.gz*
 	$(CROSS)strip --strip-debug -o "$(KERNEL_PKG_OUT)/stage/kernel.elf" "$(KERNEL_DIR)/kernel-limine.elf"
 	python3 "$(ROOT_DIR)/mk/pkg/mkpkg.py" --name kernel --version $(KERNEL_PKG_FULL) \
-		--desc "PureC OS kernel, its modules and initramfs" -o "$(KERNEL_PKG_OUT)" \
+		--desc "PureC OS kernel and its modules" -o "$(KERNEL_PKG_OUT)" \
 		--file $(KERNEL_PKG_DIR)/kernel.elf="$(KERNEL_PKG_OUT)/stage/kernel.elf" \
-		--file $(KERNEL_PKG_DIR)/initramfs.cpio="$(BIN_DIR)/staged/initramfs.cpio" \
 		--file $(KERNEL_PKG_DIR)/kconfig="$(KCONFIG)" \
 		--file $(KERNEL_PKG_DIR)/mkinitcpio="$(PROGRAM_DIR)/mkinitcpio" \
 		--tree $(KERNEL_PKG_DIR)/modules="$(BIN_DIR)/modules" \
