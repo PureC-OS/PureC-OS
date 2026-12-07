@@ -239,24 +239,58 @@ static struct fs_driver *install_fs(void)
     return fs_driver_request("ext2");
 }
 
+static struct fs_instance *install_target;
+
+static void install_target_release(void)
+{
+    fs_instance_put(install_target);
+    install_target = 0;
+}
+
+static bool install_target_mount(struct fs_driver *fs, const struct fs_source *source)
+{
+    install_target_release();
+    install_target = fs_instance_get(fs, source, 0);
+    if (!install_target)
+        return false;
+    return vfs_root_adopt(install_target);
+}
+
+static int32_t install_format(struct fs_driver *fs, uint32_t index, uint32_t lba, uint32_t sectors)
+{
+    struct storage_device_info info;
+    if (!block_device_get_info(index, &info))
+        return FS_ERROR_INVALID;
+    struct fs_source source;
+    memset(&source, 0, sizeof(source));
+    strncpy(source.device, info.name, sizeof(source.device) - 1);
+    source.index = index;
+    source.lba = lba;
+    source.sectors = sectors;
+    (void)vfs_root_release_device(source.device);
+    if (fs_driver_format_source(fs, &source) != 0)
+        return FS_ERROR_IO;
+    return 0;
+}
+
 static int32_t install_fs_meta_set(const char *path, int32_t mode, uint32_t uid, uint32_t gid)
 {
-    struct fs_driver *fs = install_fs();
-    if (!fs || !fs->set_meta)
+    if (!install_target || !install_target->driver->set_meta)
         return FS_ERROR_UNSUPPORTED;
-    return fs->set_meta(path, mode, uid, gid);
+    return install_target->driver->set_meta(install_target->context, path, mode, uid, gid);
 }
 
 static int32_t payload_mkdir(const char *path)
 {
-    struct fs_driver *fs = install_fs();
-    if (!fs || !fs->ops->create_directory)
+    if (!install_target || !install_target->driver->ops->create_directory)
         return FS_ERROR_UNSUPPORTED;
-    int32_t status = fs->ops->create_directory(0, path);
+    const struct vfs_fs_ops *ops = install_target->driver->ops;
+    void *context = install_target->context;
+    int32_t status = ops->create_directory(context, path);
     if (status == -5)
     {
         struct file_stat_info info;
-        if (fs->ops->stat(0, path, &info) < 0)
+        if (ops->stat(context, path, &info) < 0)
             return FS_ERROR_NOT_DIR;
         return info.is_directory ? 0 : FS_ERROR_NOT_DIR;
     }
@@ -265,10 +299,9 @@ static int32_t payload_mkdir(const char *path)
 
 static int32_t payload_write_file(const char *path, const void *data, uint32_t size)
 {
-    struct fs_driver *fs = install_fs();
-    if (!fs || !fs->ops->write_file)
+    if (!install_target || !install_target->driver->ops->write_file)
         return FS_ERROR_UNSUPPORTED;
-    return fs->ops->write_file(0, path, data, size);
+    return install_target->driver->ops->write_file(install_target->context, path, data, size);
 }
 
 static int32_t payload_write_named(const char *directory, const char *name,
@@ -289,9 +322,8 @@ static int32_t payload_write_named(const char *directory, const char *name,
 
 static int32_t payload_verify_file(const char *path, uint32_t expected_size)
 {
-    struct fs_driver *fs = install_fs();
     struct file_stat_info info;
-    if (!fs || fs->ops->stat(0, path, &info) < 0)
+    if (!install_target || install_target->driver->ops->stat(install_target->context, path, &info) < 0)
         return FS_ERROR_IO;
     return info.size == expected_size ? 0 : FS_ERROR_IO;
 }
@@ -842,9 +874,22 @@ static int32_t install_write_esp_image(const void *image, uint64_t image_size,
     return 0;
 }
 
+static int32_t install_device_run(const char *device_name,
+                                  const char *serial_confirmation,
+                                  install_progress_callback callback);
+
 int32_t installer_install_device(const char *device_name,
                                  const char *serial_confirmation,
                                  install_progress_callback callback)
+{
+    int32_t result = install_device_run(device_name, serial_confirmation, callback);
+    install_target_release();
+    return result;
+}
+
+static int32_t install_device_run(const char *device_name,
+                                  const char *serial_confirmation,
+                                  install_progress_callback callback)
 {
     if (callback)
         callback(2, "Validating target disk");
@@ -911,25 +956,29 @@ int32_t installer_install_device(const char *device_name,
     if (callback)
         callback(70, "Formatting PureC system partition as ext2");
     struct fs_driver *fs = install_fs();
-    if (!fs || !fs->format_at || !fs->mount_at)
+    if (!fs || !fs->format || !fs->mount)
     {
         klog(KLOG_ERROR, "install: ext2 filesystem driver unavailable");
         return FS_ERROR_UNSUPPORTED;
     }
-    if (fs->format_at(data_start, data_sectors) != 0)
+    if (install_format(fs, (uint32_t)idx, data_start, data_sectors) != 0)
     {
         klog(KLOG_ERROR, "install: ext2 system partition format failed");
         return FS_ERROR_IO;
     }
     if (!block_device_flush())
         return FS_ERROR_IO;
-    fs->unmount();
-    if (!fs->mount_at(data_start))
+    struct fs_source data_source;
+    memset(&data_source, 0, sizeof(data_source));
+    strncpy(data_source.device, info.name, sizeof(data_source.device) - 1);
+    data_source.index = (uint32_t)idx;
+    data_source.lba = data_start;
+    data_source.sectors = data_sectors;
+    if (!install_target_mount(fs, &data_source))
     {
         klog(KLOG_ERROR, "install: ext2 system partition mount failed");
         return FS_ERROR_IO;
     }
-    vfs_set_active_fs(VFS_FS_EXT2);
     if (callback)
         callback(PAYLOAD_PROGRESS_START, "Copying programs and libraries");
     int32_t status = install_program_payload(callback);
@@ -1039,21 +1088,25 @@ int32_t installer_format_custom_device(const char *device, uint32_t partition_co
             return FS_ERROR_IO;
     }
     struct fs_driver *fs = install_fs();
-    if (!fs || !fs->format_at || !fs->mount_at)
+    if (!fs || !fs->format || !fs->mount)
         return FS_ERROR_UNSUPPORTED;
     for (uint32_t i = 0; i < partition_count; i++)
     {
-        if (fs->format_at(part_starts[i], part_sectors_arr[i]) != 0)
+        if (install_format(fs, (uint32_t)idx, part_starts[i], part_sectors_arr[i]) != 0)
             return FS_ERROR_IO;
     }
     if (!block_device_flush())
         return FS_ERROR_IO;
     block_device_select((uint32_t)idx);
-    fs->unmount();
-    if (fs->mount_at(part_starts[0]))
-        vfs_set_active_fs(VFS_FS_EXT2);
-    else
+    struct fs_source first_source;
+    memset(&first_source, 0, sizeof(first_source));
+    strncpy(first_source.device, info.name, sizeof(first_source.device) - 1);
+    first_source.index = (uint32_t)idx;
+    first_source.lba = part_starts[0];
+    first_source.sectors = part_sectors_arr[0];
+    if (!install_target_mount(fs, &first_source))
         vfs_mount_root();
+    install_target_release();
     klogf(KLOG_OK, "install_custom: device %s formatted %u ext2 partitions", device, partition_count);
     for (uint32_t i = 0; i < partition_count; i++)
         klogf(KLOG_INFO, " install_custom: part%u start %u sectors %u (%llu GB)", i, part_starts[i], part_sectors_arr[i], sizes_gb[i]);

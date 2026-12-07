@@ -1,4 +1,5 @@
 #include "include/ext2.h"
+#include "include/ext2_super.h"
 #include "include/ext2_block.h"
 #include "include/ext2_dir.h"
 #include "include/ext2_file.h"
@@ -10,41 +11,41 @@
 #include "../../lib/string.h"
 
 static bool ext2_ready(void *context) {
-  (void)context;
-  return ext2_is_mounted();
+  struct ext2_volume *vol = context;
+  return vol && vol->mounted;
 }
 
 static int32_t ext2_op_open(void *context, const char *path) {
-  (void)context;
-  return ext2_open(path);
+  struct ext2_volume *vol = context;
+  return ext2_file_open(vol, path);
 }
 
 static int32_t ext2_op_read(void *context, int32_t descriptor, void *buffer,
                             uint32_t count) {
-  (void)context;
-  return ext2_read(descriptor, buffer, count);
+  struct ext2_volume *vol = context;
+  return ext2_file_read(vol, descriptor, buffer, count);
 }
 
 static int64_t ext2_op_seek(void *context, int32_t descriptor, int64_t offset,
                             uint32_t whence) {
-  (void)context;
-  return ext2_seek(descriptor, offset, whence);
+  struct ext2_volume *vol = context;
+  return ext2_file_seek(vol, descriptor, offset, whence);
 }
 
 static int32_t ext2_op_close(void *context, int32_t descriptor) {
-  (void)context;
-  return ext2_close(descriptor);
+  struct ext2_volume *vol = context;
+  return ext2_file_close(vol, descriptor);
 }
 
 static int32_t ext2_op_stat(void *context, const char *path,
                             struct file_stat_info *out) {
-  (void)context;
+  struct ext2_volume *vol = context;
   uint32_t ino;
-  int32_t status = ext2_dir_resolve(path, &ino);
+  int32_t status = ext2_dir_resolve(vol, path, &ino);
   if (status < 0)
     return status;
   uint8_t inode[256];
-  if (!ext2_inode_read(ino, inode))
+  if (!ext2_inode_read(vol, ino, inode))
     return FS_ERROR_IO;
   out->size = ext2_read_u32(inode + 4);
   out->is_directory = ((ext2_read_u16(inode) & 0xF000) == EXT2_S_IFDIR) ? 1 : 0;
@@ -55,61 +56,61 @@ static int32_t ext2_op_stat(void *context, const char *path,
 static int32_t ext2_op_list(void *context, const char *path,
                             struct fs_directory_entry *entries,
                             uint32_t capacity) {
-  (void)context;
-  return ext2_list(path, entries, capacity);
+  struct ext2_volume *vol = context;
+  return ext2_list(vol, path, entries, capacity);
 }
 
 static int32_t ext2_op_list_long(void *context, const char *path,
                                  struct fs_directory_entry_long *entries,
                                  uint32_t capacity) {
-  (void)context;
-  return ext2_list_long(path, entries, capacity);
+  struct ext2_volume *vol = context;
+  return ext2_list_long(vol, path, entries, capacity);
 }
 
 static int32_t ext2_op_create_file(void *context, const char *path) {
-  (void)context;
-  return ext2_create_file(path);
+  struct ext2_volume *vol = context;
+  return ext2_file_create(vol, path);
 }
 
 static int32_t ext2_op_create_directory(void *context, const char *path) {
-  (void)context;
-  return ext2_create_directory(path);
+  struct ext2_volume *vol = context;
+  return ext2_file_create_dir(vol, path);
 }
 
 static int32_t ext2_op_unlink(void *context, const char *path) {
-  (void)context;
-  return ext2_delete(path);
+  struct ext2_volume *vol = context;
+  return ext2_unlink_path(vol, path);
 }
 
 static int32_t ext2_op_rename(void *context, const char *path,
                               const char *new_name) {
-  (void)context;
-  return ext2_rename(path, new_name);
+  struct ext2_volume *vol = context;
+  return ext2_rename_path(vol, path, new_name);
 }
 
 static int32_t ext2_op_move(void *context, const char *path,
                             const char *destination) {
-  (void)context;
-  return ext2_move(path, destination);
+  struct ext2_volume *vol = context;
+  return ext2_move_path(vol, path, destination);
 }
 
 static int32_t ext2_op_write_file(void *context, const char *path,
                                   const void *buffer, uint32_t count) {
-  (void)context;
-  return ext2_write_file(path, buffer, count);
+  struct ext2_volume *vol = context;
+  return ext2_file_write(vol, path, buffer, count);
 }
 
 static int32_t ext2_op_append_file(void *context, const char *path,
                                    const void *buffer, uint32_t count) {
-  (void)context;
-  return ext2_append_file(path, buffer, count);
+  struct ext2_volume *vol = context;
+  return ext2_file_append(vol, path, buffer, count);
 }
 
 static int32_t ext2_op_stat_ex(void *context, const char *path,
                                struct file_stat_ex *out) {
-  (void)context;
+  struct ext2_volume *vol = context;
   struct ext2_meta meta;
-  int32_t status = ext2_meta_get(path, &meta);
+  int32_t status = ext2_meta_get(vol, path, &meta);
   if (status < 0)
     return status;
   memset(out, 0, sizeof(*out));
@@ -128,46 +129,46 @@ static int32_t ext2_op_stat_ex(void *context, const char *path,
 static int32_t ext2_op_link_walk(void *context, const char *path,
                                  bool follow_last, char *target,
                                  uint32_t capacity, uint32_t *consumed) {
-  (void)context;
-  return ext2_link_walk(path, follow_last, target, capacity, consumed);
+  struct ext2_volume *vol = context;
+  return ext2_link_walk(vol, path, follow_last, target, capacity, consumed);
 }
 
 static int32_t ext2_op_readlink(void *context, const char *path, char *out,
                                 uint32_t capacity) {
-  (void)context;
-  return ext2_readlink_path(path, out, capacity);
+  struct ext2_volume *vol = context;
+  return ext2_readlink_path(vol, path, out, capacity);
 }
 
 static int32_t ext2_op_symlink(void *context, const char *path,
                                const char *target) {
-  (void)context;
-  return ext2_symlink_path(path, target);
+  struct ext2_volume *vol = context;
+  return ext2_symlink_path(vol, path, target);
 }
 
 static int32_t ext2_op_pwrite(void *context, int32_t descriptor,
                               uint64_t offset, const void *buffer,
                               uint32_t count) {
-  (void)context;
-  return ext2_file_pwrite(descriptor, offset, buffer, count);
+  struct ext2_volume *vol = context;
+  return ext2_file_pwrite(vol, descriptor, offset, buffer, count);
 }
 
 static int32_t ext2_op_ftruncate(void *context, int32_t descriptor,
                                  uint64_t length) {
-  (void)context;
-  return ext2_file_truncate(descriptor, length);
+  struct ext2_volume *vol = context;
+  return ext2_file_truncate(vol, descriptor, length);
 }
 
 static int32_t ext2_op_fsize(void *context, int32_t descriptor,
                              uint64_t *size) {
-  (void)context;
-  return ext2_file_size(descriptor, size);
+  struct ext2_volume *vol = context;
+  return ext2_file_size(vol, descriptor, size);
 }
 
 static int32_t ext2_op_get_meta(void *context, const char *path,
                                 struct vfs_perm_meta *out) {
-  (void)context;
+  struct ext2_volume *vol = context;
   struct ext2_meta meta;
-  int32_t status = ext2_meta_get(path, &meta);
+  int32_t status = ext2_meta_get(vol, path, &meta);
   if (status < 0)
     return status;
   out->mode = meta.mode;
@@ -178,14 +179,14 @@ static int32_t ext2_op_get_meta(void *context, const char *path,
 
 static int32_t ext2_op_set_meta(void *context, const char *path,
                                 const struct vfs_perm_meta *meta) {
-  (void)context;
-  return ext2_meta_set(path, meta->mode, meta->uid, meta->gid);
+  struct ext2_volume *vol = context;
+  return ext2_meta_set(vol, path, meta->mode, meta->uid, meta->gid);
 }
 
 static int32_t ext2_op_set_times(void *context, const char *path,
                                  uint32_t atime, uint32_t mtime) {
-  (void)context;
-  return ext2_meta_set_times(path, atime, mtime);
+  struct ext2_volume *vol = context;
+  return ext2_meta_set_times(vol, path, atime, mtime);
 }
 
 const struct vfs_fs_ops ext2_vfs_ops = {

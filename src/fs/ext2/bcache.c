@@ -370,8 +370,7 @@ static bool setup(struct ext2_bcache *c) {
     limit = UINT32_MAX;
   c->dirty_limit = (uint32_t)limit;
   global_dirty_limit_bytes = pmm_total_bytes() / 100u * BCACHE_DIRTY_PERCENT;
-  if (!hooks_registered) {
-    hooks_registered = true;
+  if (!__atomic_exchange_n(&hooks_registered, true, __ATOMIC_ACQ_REL)) {
     pmm_set_reclaim_hook(bcache_reclaim);
     (void)oom_reclaim_register(bcache_shrinker, NULL);
   }
@@ -456,11 +455,12 @@ static bool checkpoint_body(struct ext2_bcache *c) {
     e = next;
     c->stat_runs++;
   }
+  total_dirty_sub(c, c->dirty_count);
   c->dirty_count = 0;
   c->first_dirty_ms = 0;
   c->stat_checkpoints++;
   publish(c);
-  (void)block_device_flush();
+  (void)fs_source_flush(&c->vol->source);
   if (!ok)
     klog(KLOG_ERROR, "ext2: checkpoint write failed");
   return ok;
@@ -469,27 +469,7 @@ static bool checkpoint_body(struct ext2_bcache *c) {
 static bool checkpoint_locked(struct ext2_bcache *c) {
   if (!c->ready || !c->dirty_count)
     return true;
-  if (device_matches())
-    return checkpoint_body(c);
-  return false;
-}
-
-static bool checkpoint_forced(struct ext2_bcache *c) {
-  if (!c->ready || !c->dirty_count)
-    return true;
-  if (device_matches())
-    return checkpoint_body(c);
-  int32_t previous = block_device_find(block_device_name());
-  int32_t bound = block_device_find(bound_device);
-  if (bound < 0 || !block_device_select((uint32_t)bound)) {
-    klogf(KLOG_ERROR, "ext2: cannot reach %s, %u dirty blocks lost", bound_device,
-          c->dirty_count);
-    return false;
-  }
-  bool ok = checkpoint_body(c);
-  if (previous >= 0)
-    (void)block_device_select((uint32_t)previous);
-  return ok;
+  return checkpoint_body(c);
 }
 
 static uint64_t shrink_locked(struct ext2_bcache *c, uint64_t want) {
@@ -525,11 +505,18 @@ static uint64_t shrink_locked(struct ext2_bcache *c, uint64_t want) {
   return freed;
 }
 
-static uint64_t bcache_reclaim(struct ext2_bcache *c, uint64_t want_pages) {
-  if (!mutex_trylock(&bcache_mutex))
+static uint64_t bcache_reclaim(uint64_t want_pages) {
+  if (!mutex_trylock(&caches_lock))
     return 0;
-  uint64_t freed = c->ready ? shrink_locked(c, want_pages) : 0;
-  mutex_unlock(&bcache_mutex);
+  uint64_t freed = 0;
+  for (struct ext2_bcache *c = caches; c && freed < want_pages; c = c->next) {
+    if (!mutex_trylock(&c->mutex))
+      continue;
+    if (c->ready)
+      freed += shrink_locked(c, want_pages - freed);
+    mutex_unlock(&c->mutex);
+  }
+  mutex_unlock(&caches_lock);
   return freed;
 }
 
@@ -547,7 +534,7 @@ static struct bentry *take_entry(struct ext2_bcache *c) {
     return slot_take(c, c->partial_head);
   struct bentry *victim = clean_tail(c);
   if (!victim) {
-    checkpoint_forced(c);
+    checkpoint_locked(c);
     victim = clean_tail(c);
   }
   if (!victim)
@@ -588,15 +575,20 @@ static void mark_dirty(struct ext2_bcache *c, struct bentry *e) {
       c->clean_pages--;
       publish(c);
     }
+    (void)__atomic_add_fetch(&total_dirty_bytes, c->block_size,
+                             __ATOMIC_RELAXED);
     if (!c->first_dirty_ms)
       c->first_dirty_ms = timer_ticks();
   }
-  if (c->dirty_count >= c->dirty_limit)
+  if (c->dirty_count >= c->dirty_limit ||
+      __atomic_load_n(&total_dirty_bytes, __ATOMIC_RELAXED) >=
+          global_dirty_limit_bytes)
     checkpoint_locked(c);
 }
 
-bool ext2_bcache_read(uint32_t block, void *out) {
-  MUTEX_SCOPE(&bcache_mutex);
+bool ext2_bcache_read(struct ext2_volume *vol, uint32_t block, void *out) {
+  struct ext2_bcache *c = vol->cache;
+  MUTEX_SCOPE(&c->mutex);
   if (!setup(c))
     return disk_io(c, false, block, out, 1);
   struct bentry *e = lookup(c, block);
@@ -618,8 +610,10 @@ bool ext2_bcache_read(uint32_t block, void *out) {
   return true;
 }
 
-bool ext2_bcache_write(uint32_t block, const void *in, uint32_t count) {
-  MUTEX_SCOPE(&bcache_mutex);
+bool ext2_bcache_write(struct ext2_volume *vol, uint32_t block, const void *in,
+                       uint32_t count) {
+  struct ext2_bcache *c = vol->cache;
+  MUTEX_SCOPE(&c->mutex);
   if (!setup(c))
     return disk_io(c, true, block, (void *)in, count);
   const uint8_t *bytes = (const uint8_t *)in;
@@ -640,38 +634,75 @@ bool ext2_bcache_write(uint32_t block, const void *in, uint32_t count) {
   return true;
 }
 
-bool ext2_bcache_checkpoint(void) {
-  MUTEX_SCOPE(&bcache_mutex);
-  return checkpoint_forced(c);
+bool ext2_bcache_checkpoint(struct ext2_volume *vol) {
+  struct ext2_bcache *c = vol->cache;
+  MUTEX_SCOPE(&c->mutex);
+  return checkpoint_locked(c);
 }
 
-void ext2_bcache_tick(void) {
-  MUTEX_SCOPE(&bcache_mutex);
-  if (!c->ready)
+void ext2_bcache_tick(struct ext2_volume *vol) {
+  struct ext2_bcache *c = vol->cache;
+  MUTEX_SCOPE(&c->mutex);
+  if (!c->ready || !c->dirty_count)
     return;
-  if (c->dirty_count) {
-    uint64_t age = timer_ticks() - c->first_dirty_ms;
-    if (age >= EXT2_BCACHE_MAX_AGE_MS || c->dirty_count >= c->dirty_limit / 2)
-      checkpoint_locked(c);
-  }
+  uint64_t age = timer_ticks() - c->first_dirty_ms;
+  if (age >= EXT2_BCACHE_MAX_AGE_MS || c->dirty_count >= c->dirty_limit / 2)
+    checkpoint_locked(c);
+}
+
+void ext2_bcache_tick_global(void) {
+  MUTEX_SCOPE(&caches_lock);
   uint64_t target = pmm_cache_shrink_target();
-  if (target)
-    (void)shrink_locked(c, target);
-  trim_spares(c, BCACHE_SPARE_KEEP);
+  for (struct ext2_bcache *c = caches; c; c = c->next) {
+    MUTEX_SCOPE(&c->mutex);
+    if (!c->ready)
+      continue;
+    if (target) {
+      uint64_t freed = shrink_locked(c, target);
+      target = freed < target ? target - freed : 0;
+    }
+    trim_spares(c, BCACHE_SPARE_KEEP);
+  }
 }
 
-void ext2_bcache_reset(bool write_back) {
-  MUTEX_SCOPE(&bcache_mutex);
-  if (!c->ready)
+bool ext2_bcache_create(struct ext2_volume *vol) {
+  struct ext2_bcache *c = kzalloc(sizeof(*c));
+  if (!c)
+    return false;
+  c->vol = vol;
+  vol->cache = c;
+  MUTEX_SCOPE(&caches_lock);
+  c->next = caches;
+  caches = c;
+  return true;
+}
+
+void ext2_bcache_destroy(struct ext2_volume *vol, bool write_back) {
+  struct ext2_bcache *c = vol->cache;
+  if (!c)
     return;
-  if (write_back)
-    checkpoint_forced(c);
-  release_all(c);
-  c->ready = false;
+  {
+    MUTEX_SCOPE(&c->mutex);
+    if (write_back)
+      (void)checkpoint_locked(c);
+    release_all(c);
+    c->ready = false;
+  }
+  {
+    MUTEX_SCOPE(&caches_lock);
+    for (struct ext2_bcache **link = &caches; *link; link = &(*link)->next)
+      if (*link == c) {
+        *link = c->next;
+        break;
+      }
+  }
+  vol->cache = NULL;
+  kfree(c);
 }
 
-void ext2_bcache_stats(struct ext2_bcache_stats *out) {
-  MUTEX_SCOPE(&bcache_mutex);
+void ext2_bcache_stats(struct ext2_volume *vol, struct ext2_bcache_stats *out) {
+  struct ext2_bcache *c = vol->cache;
+  MUTEX_SCOPE(&c->mutex);
   out->capacity = c->entry_count;
   out->dirty = c->dirty_count;
   out->hits = c->stat_hits;

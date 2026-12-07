@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "../../../io/storage/block_device.h"
+#include "../../fs_registry.h"
 
 #define EXT2_MAGIC 0xEF53
 #define EXT2_ROOT_INO 2
@@ -18,8 +19,12 @@
 #define EXT2_DESCRIPTOR_BASE 3
 #define EXT2_NAME_MAX 255
 
+struct ext2_bcache;
+struct ext2_handle;
+
 struct ext2_volume
 {
+    struct fs_source source;
     uint32_t partition_lba;
     uint32_t block_size;
     uint32_t blocks_per_group;
@@ -31,6 +36,12 @@ struct ext2_volume
     uint32_t inodes_per_block;
     uint16_t inode_size;
     bool mounted;
+    uint8_t uuid[16];
+    uint8_t *scratch;
+    struct ext2_handle *handles;
+    uint32_t handles_capacity;
+    uint32_t open_count;
+    struct ext2_bcache *cache;
 };
 
 struct ext2_handle

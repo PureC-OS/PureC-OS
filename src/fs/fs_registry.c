@@ -149,8 +149,21 @@ static void source_set_device(struct fs_source *source, const char *name,
   source->index = index;
 }
 
-static bool source_whole_disk(const char *name, struct fs_source *out) {
+static int32_t find_disk(const char *name) {
   int32_t index = block_device_find(name);
+  if (index >= 0 || strncmp(name, "/dev/", 5) == 0)
+    return index;
+  char full[STORAGE_DEVICE_NAME_CAPACITY + 8];
+  uint32_t length = (uint32_t)strlen(name);
+  if (length + 6 > sizeof(full))
+    return -1;
+  memcpy(full, "/dev/", 5);
+  memcpy(full + 5, name, length + 1);
+  return block_device_find(full);
+}
+
+static bool source_whole_disk(const char *name, struct fs_source *out) {
+  int32_t index = find_disk(name);
   struct storage_device_info info;
   if (index < 0 || !block_device_get_info((uint32_t)index, &info))
     return false;
@@ -475,7 +488,7 @@ static int32_t check_target(const char *device, const char *serial,
                             const char *erase, struct fs_source *out) {
   if (!device || !serial || !erase)
     return -3;
-  int32_t index = block_device_find(device);
+  int32_t index = find_disk(device);
   if (index < 0)
     return -2;
   struct storage_device_info info;

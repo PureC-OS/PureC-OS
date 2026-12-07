@@ -533,39 +533,39 @@ bool block_device_raw_run(uint32_t device_index, bool write, uint32_t lba,
         active_index = saved_index;
         usb_rescan_unlock();
         if (ok)
+        {
             io_account(write, count);
+            io_throttle(count);
+        }
         return ok;
     }
-    bool held = io_dev_lock();
-    saved_driver = active_driver;
-    saved_index = active_index;
-    ok = select_in(driver, local);
-    if (ok)
+    uint32_t limit = driver->max_run_sectors ? driver->max_run_sectors
+                                             : IO_LOCK_CHUNK_SECTORS;
+    uint32_t done = 0;
+    ok = true;
+    while (done < count && ok)
     {
-        uint32_t limit = driver->max_run_sectors ? driver->max_run_sectors
-                                                 : IO_LOCK_CHUNK_SECTORS;
-        uint32_t done = 0;
-        while (done < count && ok)
-        {
-            uint32_t chunk = count - done > limit ? limit : count - done;
-            ok = write ? driver->write_sectors(lba + done,
-                                               (uint8_t *)buffer +
-                                                   (uint64_t)done * BLOCK_SECTOR_SIZE,
-                                               chunk)
-                       : driver->read_sectors(lba + done,
-                                              (uint8_t *)buffer +
-                                                  (uint64_t)done * BLOCK_SECTOR_SIZE,
-                                              chunk);
-            done += chunk;
-        }
+        uint32_t chunk = count - done > limit ? limit : count - done;
+        uint8_t *at = (uint8_t *)buffer + (uint64_t)done * BLOCK_SECTOR_SIZE;
+        bool held = io_dev_lock();
+        saved_driver = active_driver;
+        saved_index = active_index;
+        ok = select_in(driver, local);
+        if (ok)
+            ok = write ? driver->write_sectors(lba + done, at, chunk)
+                       : driver->read_sectors(lba + done, at, chunk);
         active_driver = saved_driver;
         active_index = saved_index;
         if (saved_driver && !driver_usb(saved_driver))
             (void)select_in(saved_driver, saved_index);
+        io_dev_unlock(held);
+        if (ok)
+        {
+            io_account(write, chunk);
+            io_throttle(chunk);
+        }
+        done += chunk;
     }
-    io_dev_unlock(held);
-    if (ok)
-        io_account(write, count);
     return ok;
 }
 

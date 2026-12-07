@@ -3,6 +3,7 @@
 #include "include/ext2_inode.h"
 #include "include/ext2_debug.h"
 #include "include/ext2_dir.h"
+#include "include/ext2_super.h"
 #include "../../lib/string.h"
 
 static void fill_stat_from_inode(uint32_t ino, const uint8_t *ib, struct ext2_stat_info *out)
@@ -84,12 +85,9 @@ int32_t ext2_super_info(struct ext2_volume *vol, struct ext2_super_info *out)
     }
     out->free_blocks = free_blocks;
     out->free_inodes = free_inodes;
-    uint8_t *sec = ext2_scratch_sector(vol);
-    uint32_t sb_lba = vol->partition_lba + 1024 / BLOCK_SECTOR_SIZE;
-    if (block_device_read(sb_lba, sec))
+    uint8_t sb[EXT2_SUPER_BYTES];
+    if (ext2_super_read_raw(&vol->source, sb))
     {
-        uint32_t off = 1024 % BLOCK_SECTOR_SIZE;
-        uint8_t *sb = sec + off;
         out->state = ext2_read_u16(sb + 58);
         out->errors = ext2_read_u16(sb + 60);
     }

@@ -12,7 +12,6 @@ int32_t ext2_file_create(struct ext2_volume *vol, const char *path);
 int32_t ext2_file_write(struct ext2_volume *vol, const char *path, const void *buffer, uint32_t count);
 int32_t ext2_file_append(struct ext2_volume *vol, const char *path, const void *buffer, uint32_t count);
 int32_t ext2_file_create_dir(struct ext2_volume *vol, const char *path);
-void ext2_file_handles_reset(void);
 bool ext2_file_inode_open(struct ext2_volume *vol, uint32_t ino);
 int32_t ext2_file_pwrite(struct ext2_volume *vol, int32_t descriptor, uint64_t offset, const void *buffer, uint32_t count);
 int32_t ext2_file_truncate(struct ext2_volume *vol, int32_t descriptor, uint64_t length);

@@ -1,134 +1,31 @@
 #include "include/ext2_types.h"
-#include "include/ext2_bcache.h"
 #include "include/ext2_block.h"
-#include "include/ext2_super.h"
 #include "include/ext2_format.h"
-#include "../../io/storage/block_device.h"
 #include "../../lib/string.h"
 #include "../../kernel/random/krandom.h"
 
-int32_t ext2_format_at(uint32_t part_lba, uint32_t part_sectors);
+static const uint8_t zero_chunk[32 * 512];
 
-static uint8_t zero_chunk[32 * 512];
-
-static bool write_zero_sectors(uint32_t lba, uint32_t count)
+static bool write_zero_sectors(struct fs_source *target, uint32_t sector, uint32_t count)
 {
     while (count)
     {
         uint32_t n = count > 32 ? 32 : count;
-        if (!block_device_write_sectors(lba, zero_chunk, n))
+        if (!fs_source_write(target, sector, zero_chunk, n))
             return false;
-        lba += n;
+        sector += n;
         count -= n;
     }
     return true;
 }
-static int32_t check_target(const char *device_name, const char *serial_confirmation,
-                            const char *erase_confirmation, int32_t *index)
-{
-    if (!device_name || !serial_confirmation || !erase_confirmation)
-        return -3;
-    int32_t idx = block_device_find(device_name);
-    if (idx < 0)
-        return -2;
-    struct storage_device_info info;
-    if (!block_device_get_info((uint32_t)idx, &info))
-        return -3;
-    if (!info.operational || !info.writable)
-        return -10;
-    if (!info.serial[0] || strcmp(info.serial, serial_confirmation) != 0 ||
-        strcmp(erase_confirmation, "ERASE") != 0)
-        return -11;
-    if (info.sector_size != BLOCK_SECTOR_SIZE)
-        return -8;
-    *index = idx;
-    return 0;
-}
 
-static bool root_on(const char *device_name)
+int32_t ext2_format_source(const struct fs_source *source)
 {
-    struct ext2_volume *vol = ext2_volume();
-    return vol->mounted && strcmp(block_device_name(), device_name) == 0;
-}
-
-static int32_t format_selected(int32_t idx, uint32_t lba, uint32_t sectors)
-{
-    int32_t previous = block_device_find(block_device_name());
-    ext2_bcache_reset(true);
-    if (!block_device_select((uint32_t)idx))
-        return -3;
-    int32_t result = ext2_format_at(lba, sectors);
-    if (previous >= 0)
-        (void)block_device_select((uint32_t)previous);
-    return result;
-}
-
-int32_t ext2_format_device_impl(const char *device_name, const char *serial_confirmation, const char *erase_confirmation)
-{
-    int32_t idx;
-    int32_t rc = check_target(device_name, serial_confirmation, erase_confirmation, &idx);
-    if (rc < 0)
-        return rc;
-    if (root_on(device_name))
-        return -12;
-    struct storage_device_info info;
-    if (!block_device_get_info((uint32_t)idx, &info))
-        return -3;
-    if (info.sector_count / (1024 / BLOCK_SECTOR_SIZE) < 1024)
-        return -13;
-    return format_selected(idx, 0, (uint32_t)(info.sector_count > 0xFFFFFFFFULL ? 0xFFFFFFFFULL : info.sector_count));
-}
-
-static uint64_t le64(const uint8_t *p)
-{
-    uint64_t v = 0;
-    for (int i = 7; i >= 0; i--)
-        v = (v << 8) | p[i];
-    return v;
-}
-
-static uint32_t le32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-int32_t ext2_format_partition(const char *device_name, uint32_t number, const char *serial_confirmation,
-                              const char *erase_confirmation)
-{
-    int32_t idx;
-    int32_t rc = check_target(device_name, serial_confirmation, erase_confirmation, &idx);
-    if (rc < 0)
-        return rc;
-    static uint8_t sec[BLOCK_SECTOR_SIZE];
-    if (!block_device_raw_run((uint32_t)idx, false, 1, sec, 1) || memcmp(sec, "EFI PART", 8) != 0)
-        return -14;
-    uint64_t entries_lba = le64(sec + 72);
-    uint32_t entry_count = le32(sec + 80);
-    uint32_t entry_size = le32(sec + 84);
-    if (entry_size != 128 || !number || number > entry_count || entries_lba > 0xFFFFFFFFULL)
-        return -15;
-    uint32_t per = BLOCK_SECTOR_SIZE / 128;
-    if (!block_device_raw_run((uint32_t)idx, false, (uint32_t)entries_lba + (number - 1) / per, sec, 1))
-        return -3;
-    const uint8_t *entry = sec + ((number - 1) % per) * 128;
-    bool used = false;
-    for (int i = 0; i < 16; i++)
-        if (entry[i])
-            used = true;
-    if (!used)
-        return -15;
-    uint64_t first = le64(entry + 32), last = le64(entry + 40);
-    if (last < first || last > 0xFFFFFFFFULL)
-        return -16;
-    if (root_on(device_name) && ext2_volume()->partition_lba == (uint32_t)first)
-        return -12;
-    return format_selected(idx, (uint32_t)first, (uint32_t)(last - first + 1));
-}
-
-int32_t ext2_format_at(uint32_t part_lba, uint32_t part_sectors)
-{
+    struct fs_source target = *source;
+    uint32_t part_sectors = source->sectors;
     if (part_sectors > 0xFFFFFF00)
         part_sectors = 0xFFFFFF00;
+    target.sectors = part_sectors;
     uint32_t total_blocks = part_sectors / (1024 / BLOCK_SECTOR_SIZE);
     if (total_blocks < 128)
         return -13;
@@ -193,10 +90,9 @@ int32_t ext2_format_at(uint32_t part_lba, uint32_t part_sectors)
     sb[104 + 6] = (uint8_t)((sb[104 + 6] & 0x0F) | 0x40);
     sb[104 + 8] = (uint8_t)((sb[104 + 8] & 0x3F) | 0x80);
 
-    uint8_t *blk = ext2_scratch_block();
+    uint8_t blk[1024];
 
-    uint32_t sb_lba = part_lba + 2;
-    if (!block_device_write_sectors(sb_lba, sb, 2))
+    if (!fs_source_write(&target, 2, sb, 2))
         return -1;
 
     uint32_t current_g = 0;
@@ -239,8 +135,8 @@ int32_t ext2_format_at(uint32_t part_lba, uint32_t part_sectors)
             if (current_g == 0)
                 ext2_write_u16(entry + 16, 2);
         }
-        uint32_t gd_lba = part_lba + 4 + b * 2;
-        if (!block_device_write_sectors(gd_lba, blk, 2))
+        uint32_t gd_sector = 4 + b * 2;
+        if (!fs_source_write(&target, gd_sector, blk, 2))
             return -1;
     }
     memset(blk, 0, 1024);
@@ -248,16 +144,14 @@ int32_t ext2_format_at(uint32_t part_lba, uint32_t part_sectors)
     {
         blk[bit / 8] |= (uint8_t)(1 << (bit % 8));
     }
-    uint32_t bm0_lba = part_lba + bmb0 * 2;
-    if (!block_device_write_sectors(bm0_lba, blk, 2))
+    if (!fs_source_write(&target, bmb0 * 2, blk, 2))
         return -1;
     memset(blk, 0, 1024);
     for (int i = 0; i < 11; i++)
     {
         blk[i / 8] |= (uint8_t)(1 << (i % 8));
     }
-    uint32_t ibm0_lba = part_lba + imb0 * 2;
-    if (!block_device_write_sectors(ibm0_lba, blk, 2))
+    if (!fs_source_write(&target, imb0 * 2, blk, 2))
         return -1;
     for (uint32_t b = 0; b < 128; b++)
     {
@@ -270,12 +164,11 @@ int32_t ext2_format_at(uint32_t part_lba, uint32_t part_sectors)
             ext2_write_u32(ino2 + 28, 2);
             ext2_write_u32(ino2 + 40, root_data_block);
             ext2_write_u16(ino2 + 26, 2);
-            uint32_t lba = part_lba + (itb0 + b) * 2;
-            if (!block_device_write_sectors(lba, blk, 2))
+            if (!fs_source_write(&target, (itb0 + b) * 2, blk, 2))
                 return -1;
         }
     }
-    if (!write_zero_sectors(part_lba + (itb0 + 1) * 2, 127 * 2))
+    if (!write_zero_sectors(&target, (itb0 + 1) * 2, 127 * 2))
         return -1;
 
     memset(blk, 0, 1024);
@@ -290,8 +183,7 @@ int32_t ext2_format_at(uint32_t part_lba, uint32_t part_sectors)
     blk[19] = 2;
     blk[20] = '.';
     blk[21] = '.';
-    uint32_t root_lba = part_lba + root_data_block * 2;
-    if (!block_device_write_sectors(root_lba, blk, 2))
+    if (!fs_source_write(&target, root_data_block * 2, blk, 2))
         return -1;
 
     for (uint32_t g = 1; g < groups; g++)
@@ -303,17 +195,16 @@ int32_t ext2_format_at(uint32_t part_lba, uint32_t part_sectors)
         memset(blk, 0, 1024);
         for (uint32_t b = 0; b < meta_blocks_other; b++)
             blk[b / 8] |= (uint8_t)(1 << (b % 8));
-        if (!block_device_write_sectors(part_lba + bmb * 2, blk, 2))
+        if (!fs_source_write(&target, bmb * 2, blk, 2))
             return -1;
 
-        if (!write_zero_sectors(part_lba + imb * 2, (1 + 128) * 2))
+        if (!write_zero_sectors(&target, imb * 2, (1 + 128) * 2))
             return -1;
     }
 
-    if (!block_device_flush())
+    if (!fs_source_flush(&target))
     {
         return -1;
     }
-    memset(ext2_volume(), 0, sizeof(struct ext2_volume));
     return 0;
 }

@@ -8,43 +8,26 @@
 #include "include/ext2_meta.h"
 #include "../../lib/string.h"
 #include "../../kernel/diagnostics/klog.h"
+#include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"
-
-static struct ext2_handle *g_handles;
-static uint32_t g_handles_capacity;
-static uint64_t g_handles_phys;
-static uint64_t g_handles_pages;
 
 static bool ext2_handles_ensure(struct ext2_volume *vol, uint32_t want)
 {
-    if (want < g_handles_capacity)
+    if (want < vol->handles_capacity)
         return true;
-    uint32_t grown = g_handles_capacity ? g_handles_capacity * 2 : EXT2_HANDLES_INITIAL;
+    uint32_t grown = vol->handles_capacity ? vol->handles_capacity * 2 : EXT2_HANDLES_INITIAL;
     if (grown < want)
         grown = want;
-    if (grown > (1u << 20))
+    if (grown > UINT32_MAX / sizeof(struct ext2_handle))
         return false;
-    uint64_t pages = ((uint64_t)grown * sizeof(struct ext2_handle) + 4095) / 4096;
-    uint64_t phys = pmm_allocate_contiguous(pages);
-    if (!phys)
+    struct ext2_handle *tab = krealloc(vol->handles, (size_t)grown * sizeof(struct ext2_handle));
+    if (!tab)
         return false;
-    struct ext2_handle *tab = (struct ext2_handle *)pmm_physical_to_virtual(phys);
-    memset(tab, 0, (size_t)(pages * 4096));
-    if (g_handles && g_handles_capacity)
-        memcpy(tab, g_handles, (size_t)g_handles_capacity * sizeof(struct ext2_handle));
-    if (g_handles_phys)
-        pmm_free_contiguous(g_handles_phys, g_handles_pages);
-    g_handles = tab;
-    g_handles_capacity = (uint32_t)((pages * 4096) / sizeof(struct ext2_handle));
-    g_handles_phys = phys;
-    g_handles_pages = pages;
+    memset(tab + vol->handles_capacity, 0,
+           (size_t)(grown - vol->handles_capacity) * sizeof(struct ext2_handle));
+    vol->handles = tab;
+    vol->handles_capacity = grown;
     return true;
-}
-
-void ext2_file_handles_reset(void)
-{
-    if (g_handles && g_handles_capacity)
-        memset(g_handles, 0, (size_t)g_handles_capacity * sizeof(struct ext2_handle));
 }
 
 int32_t ext2_file_open(struct ext2_volume *vol, const char *path)
@@ -67,14 +50,15 @@ int32_t ext2_file_open(struct ext2_volume *vol, const char *path)
     }
     for (int i = 0;; i++)
     {
-        if ((uint32_t)i >= g_handles_capacity && !ext2_handles_ensure(vol, (uint32_t)i + 1))
+        if ((uint32_t)i >= vol->handles_capacity && !ext2_handles_ensure(vol, (uint32_t)i + 1))
             return -4;
-        if (!g_handles[i].used)
+        if (!vol->handles[i].used)
         {
-            g_handles[i].used = true;
-            g_handles[i].inode = ino;
-            g_handles[i].size = ext2_read_u32(ib + 4);
-            g_handles[i].position = 0;
+            vol->handles[i].used = true;
+            vol->handles[i].inode = ino;
+            vol->handles[i].size = ext2_read_u32(ib + 4);
+            vol->handles[i].position = 0;
+            vol->open_count++;
             return EXT2_DESCRIPTOR_BASE + i;
         }
     }
@@ -84,7 +68,7 @@ int32_t ext2_file_open(struct ext2_volume *vol, const char *path)
 int32_t ext2_file_read(struct ext2_volume *vol, int32_t descriptor, void *buffer, uint32_t count)
 {
     int idx = descriptor - EXT2_DESCRIPTOR_BASE;
-    if (idx < 0 || (uint32_t)idx >= g_handles_capacity || !g_handles || !g_handles[idx].used)
+    if (idx < 0 || (uint32_t)idx >= vol->handles_capacity || !vol->handles || !vol->handles[idx].used)
     {
         return -3;
     }
@@ -92,7 +76,7 @@ int32_t ext2_file_read(struct ext2_volume *vol, int32_t descriptor, void *buffer
     {
         return -3;
     }
-    struct ext2_handle *h = &g_handles[idx];
+    struct ext2_handle *h = &vol->handles[idx];
     uint8_t ib[256];
     if (!ext2_inode_read(vol, h->inode, ib))
     {
@@ -118,7 +102,7 @@ int32_t ext2_file_read(struct ext2_volume *vol, int32_t descriptor, void *buffer
 int64_t ext2_file_seek(struct ext2_volume *vol, int32_t descriptor, int64_t offset, uint32_t whence)
 {
     int idx = descriptor - EXT2_DESCRIPTOR_BASE;
-    if (idx < 0 || (uint32_t)idx >= g_handles_capacity || !g_handles || !g_handles[idx].used)
+    if (idx < 0 || (uint32_t)idx >= vol->handles_capacity || !vol->handles || !vol->handles[idx].used)
     {
         return -3;
     }
@@ -126,7 +110,7 @@ int64_t ext2_file_seek(struct ext2_volume *vol, int32_t descriptor, int64_t offs
     {
         return -3;
     }
-    struct ext2_handle *h = &g_handles[idx];
+    struct ext2_handle *h = &vol->handles[idx];
     uint8_t seek_ib[256];
     if (whence == SEEK_END && ext2_inode_read(vol, h->inode, seek_ib))
         h->size = ext2_read_u32(seek_ib + 4);
@@ -157,14 +141,10 @@ static int32_t ext2_write_data(struct ext2_volume *vol, uint32_t ino, const uint
     memcpy(old_ib, ib, 256);
     uint32_t bcnt = (size + bsz - 1) / bsz;
     memset(ib + 40, 0, 60);
-    static uint8_t single_buf[4096];
-    static uint8_t dind_buf_s[4096];
-    static uint8_t tind_buf_s[4096];
-    static uint8_t cur_ind_buf[4096];
-    uint8_t *single = single_buf;
-    uint8_t *dind_buf = dind_buf_s;
-    uint8_t *tind_buf = tind_buf_s;
-    uint8_t *cur_ind = cur_ind_buf;
+    uint8_t *single = ext2_scratch_single(vol);
+    uint8_t *dind_buf = ext2_scratch_dind(vol);
+    uint8_t *tind_buf = ext2_scratch_tind(vol);
+    uint8_t *cur_ind = ext2_scratch_indirect(vol);
     memset(single, 0, bsz);
     memset(dind_buf, 0, bsz);
     memset(tind_buf, 0, bsz);
@@ -532,12 +512,13 @@ static int32_t ext2_create_file_internal(struct ext2_volume *vol, const char *pa
 int32_t ext2_file_close(struct ext2_volume *vol, int32_t d)
 {
     int idx = d - EXT2_DESCRIPTOR_BASE;
-    if (idx < 0 || (uint32_t)idx >= g_handles_capacity || !g_handles || !g_handles[idx].used)
+    if (idx < 0 || (uint32_t)idx >= vol->handles_capacity || !vol->handles || !vol->handles[idx].used)
     {
         return -3;
     }
-    uint32_t ino = g_handles[idx].inode;
-    g_handles[idx].used = false;
+    uint32_t ino = vol->handles[idx].inode;
+    vol->handles[idx].used = false;
+    vol->open_count--;
     ext2_inode_release_if_orphan(vol, ino);
     return 0;
 }
@@ -601,7 +582,7 @@ static bool ext2_set_block_ptr(struct ext2_volume *vol, uint8_t *ib, uint32_t lo
         levels = 3;
         root_slot = 14;
     }
-    static uint8_t table[4096];
+    uint8_t *table = ext2_scratch_table(vol);
     uint32_t current = ext2_read_u32(pointers + root_slot * 4);
     if (!current)
     {
@@ -651,7 +632,7 @@ static int32_t ext2_append_data(struct ext2_volume *vol, uint32_t ino, uint8_t *
     uint32_t old = ext2_read_u32(ib + 4);
     if (count > UINT32_MAX - old)
         return -4;
-    static uint8_t block_data[4096];
+    uint8_t *block_data = ext2_scratch_data(vol);
     uint32_t done = 0, position = old, data_blocks = 0, metadata_blocks = 0;
     int32_t status = 0;
     while (done < count)
@@ -773,10 +754,10 @@ int32_t ext2_file_create_dir(struct ext2_volume *vol, const char *path)
 
 bool ext2_file_inode_open(struct ext2_volume *vol, uint32_t ino)
 {
-    if (!g_handles)
+    if (!vol->handles)
         return false;
-    for (uint32_t i = 0; i < g_handles_capacity; i++)
-        if (g_handles[i].used && g_handles[i].inode == ino)
+    for (uint32_t i = 0; i < vol->handles_capacity; i++)
+        if (vol->handles[i].used && vol->handles[i].inode == ino)
             return true;
     return false;
 }
@@ -784,9 +765,9 @@ bool ext2_file_inode_open(struct ext2_volume *vol, uint32_t ino)
 static struct ext2_handle *handle_of(struct ext2_volume *vol, int32_t descriptor)
 {
     int idx = descriptor - EXT2_DESCRIPTOR_BASE;
-    if (idx < 0 || (uint32_t)idx >= g_handles_capacity || !g_handles || !g_handles[idx].used)
+    if (idx < 0 || (uint32_t)idx >= vol->handles_capacity || !vol->handles || !vol->handles[idx].used)
         return 0;
-    return &g_handles[idx];
+    return &vol->handles[idx];
 }
 
 int32_t ext2_file_size(struct ext2_volume *vol, int32_t descriptor, uint64_t *size)
@@ -825,7 +806,7 @@ int32_t ext2_file_pwrite(struct ext2_volume *vol, int32_t descriptor, uint64_t o
             h->size = count;
         return written < 0 ? written : (int32_t)count;
     }
-    static uint8_t block_data[4096];
+    uint8_t *block_data = ext2_scratch_data(vol);
     const uint8_t *data = (const uint8_t *)buffer;
     uint32_t done = 0, position = (uint32_t)offset, data_blocks = 0, metadata_blocks = 0;
     int32_t status = 0;

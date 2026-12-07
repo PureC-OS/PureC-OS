@@ -1,11 +1,13 @@
-#include "fat32_abi.h"
-#include "../vfs_ops.h"
-#include "../../io/storage/block_device.h"
+#include "fat32.h"
+#include "../fs_registry.h"
+#include "../../kernel/diagnostics/klog.h"
+#include "../../kernel/sync/mutex.h"
 #include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 
 #define SECTOR 512u
 #define BURST 32u
-#define MAX_HANDLES 8
+#define HANDLE_GROW 8u
 #define CLUSTER_END 0x0FFFFFF8u
 #define ATTR_VOLUME 0x08
 #define ATTR_DIRECTORY 0x10
@@ -21,10 +23,24 @@ struct handle {
   uint32_t current_index;
 };
 
-struct volume {
+struct fat_geometry {
+  uint32_t sectors_per_cluster;
+  uint32_t fat_lba;
+  uint32_t data_lba;
+  uint32_t root_cluster;
+  uint32_t cluster_count;
+  uint32_t fat_count;
+  uint32_t fat_size;
+  uint32_t total_sectors;
+  uint32_t fsinfo_lba;
+  uint32_t serial;
+  bool has_serial;
+};
+
+struct fat_volume {
+  mutex_t lock;
   bool ready;
-  uint32_t device;
-  uint32_t partition;
+  struct fs_source source;
   uint32_t sectors_per_cluster;
   uint32_t fat_lba;
   uint32_t data_lba;
@@ -42,6 +58,9 @@ struct volume {
   bool scan_valid;
   uint32_t scan_lba_cached;
   uint8_t scan_sector[SECTOR];
+  struct handle *handles;
+  uint32_t handle_count;
+  uint32_t open_count;
 };
 
 struct entry {
@@ -63,8 +82,6 @@ struct dir_iter {
   char long_name[NAME_MAX_LEN + 1];
 };
 
-static struct volume volume;
-static struct handle handles[MAX_HANDLES];
 
 static uint16_t le16(const uint8_t *p) {
   return (uint16_t)(p[0] | (p[1] << 8));
@@ -75,11 +92,12 @@ static uint32_t le32(const uint8_t *p) {
          ((uint32_t)p[3] << 24);
 }
 
-static bool read_run(uint32_t lba, void *buffer, uint32_t count) {
+static bool read_run(struct fat_volume *vol, uint32_t lba, void *buffer,
+                     uint32_t count) {
   uint8_t *out = buffer;
   while (count) {
     uint32_t now = count > BURST ? BURST : count;
-    if (!block_device_raw_run(volume.device, false, lba, out, now))
+    if (!fs_source_read(&vol->source, lba, out, now))
       return false;
     lba += now;
     out += now * SECTOR;
@@ -88,19 +106,19 @@ static bool read_run(uint32_t lba, void *buffer, uint32_t count) {
   return true;
 }
 
-static bool lba_allowed(uint32_t lba, uint32_t count) {
-  return lba >= volume.partition &&
-         (uint64_t)lba + count <= (uint64_t)volume.partition + volume.total_sectors;
+static bool lba_allowed(struct fat_volume *vol, uint32_t lba, uint32_t count) {
+  return (uint64_t)lba + count <= vol->total_sectors;
 }
 
-static bool write_run(uint32_t lba, const void *buffer, uint32_t count) {
+static bool write_run(struct fat_volume *vol, uint32_t lba, const void *buffer,
+                      uint32_t count) {
   const uint8_t *in = buffer;
-  if (!lba_allowed(lba, count))
+  if (!lba_allowed(vol, lba, count))
     return false;
-  volume.scan_valid = false;
+  vol->scan_valid = false;
   while (count) {
     uint32_t now = count > BURST ? BURST : count;
-    if (!block_device_raw_run(volume.device, true, lba, (void *)in, now))
+    if (!fs_source_write(&vol->source, lba, in, now))
       return false;
     lba += now;
     in += now * SECTOR;
@@ -109,46 +127,46 @@ static bool write_run(uint32_t lba, const void *buffer, uint32_t count) {
   return true;
 }
 
-static const uint8_t *scan_sector(uint32_t lba) {
-  if (!volume.scan_valid || volume.scan_lba_cached != lba) {
-    if (!read_run(lba, volume.scan_sector, 1)) {
-      volume.scan_valid = false;
+static const uint8_t *scan_sector(struct fat_volume *vol, uint32_t lba) {
+  if (!vol->scan_valid || vol->scan_lba_cached != lba) {
+    if (!read_run(vol, lba, vol->scan_sector, 1)) {
+      vol->scan_valid = false;
       return 0;
     }
-    volume.scan_valid = true;
-    volume.scan_lba_cached = lba;
+    vol->scan_valid = true;
+    vol->scan_lba_cached = lba;
   }
-  return volume.scan_sector;
+  return vol->scan_sector;
 }
 
-static bool cluster_valid(uint32_t cluster) {
-  return cluster >= 2 && cluster < volume.cluster_count + 2;
+static bool cluster_valid(struct fat_volume *vol, uint32_t cluster) {
+  return cluster >= 2 && cluster < vol->cluster_count + 2;
 }
 
-static uint32_t cluster_lba(uint32_t cluster) {
-  return volume.data_lba + (cluster - 2) * volume.sectors_per_cluster;
+static uint32_t cluster_lba(struct fat_volume *vol, uint32_t cluster) {
+  return vol->data_lba + (cluster - 2) * vol->sectors_per_cluster;
 }
 
-static bool fat_load(uint32_t relative) {
-  uint32_t lba = volume.fat_lba + relative;
-  if (volume.fat_valid && volume.fat_lba_cached == lba)
+static bool fat_load(struct fat_volume *vol, uint32_t relative) {
+  uint32_t lba = vol->fat_lba + relative;
+  if (vol->fat_valid && vol->fat_lba_cached == lba)
     return true;
-  if (!read_run(lba, volume.fat_sector, 1)) {
-    volume.fat_valid = false;
+  if (!read_run(vol, lba, vol->fat_sector, 1)) {
+    vol->fat_valid = false;
     return false;
   }
-  volume.fat_valid = true;
-  volume.fat_lba_cached = lba;
+  vol->fat_valid = true;
+  vol->fat_lba_cached = lba;
   return true;
 }
 
-static uint32_t fat_next(uint32_t cluster) {
-  if (!cluster_valid(cluster))
+static uint32_t fat_next(struct fat_volume *vol, uint32_t cluster) {
+  if (!cluster_valid(vol, cluster))
     return CLUSTER_END;
   uint32_t offset = cluster * 4;
-  if (!fat_load(offset / SECTOR))
+  if (!fat_load(vol, offset / SECTOR))
     return CLUSTER_END;
-  return le32(volume.fat_sector + offset % SECTOR) & 0x0FFFFFFFu;
+  return le32(vol->fat_sector + offset % SECTOR) & 0x0FFFFFFFu;
 }
 
 static char lower(char c) {
@@ -220,9 +238,9 @@ static void store_long_part(struct dir_iter *it, const uint8_t *raw) {
   }
 }
 
-static bool dir_next(struct dir_iter *it, struct entry *out) {
-  while (cluster_valid(it->cluster)) {
-    const uint8_t *sector = scan_sector(cluster_lba(it->cluster) + it->sector);
+static bool dir_next(struct fat_volume *vol, struct dir_iter *it, struct entry *out) {
+  while (cluster_valid(vol, it->cluster)) {
+    const uint8_t *sector = scan_sector(vol, cluster_lba(vol, it->cluster) + it->sector);
     if (!sector) {
       it->cluster = CLUSTER_END;
       return false;
@@ -235,16 +253,16 @@ static bool dir_next(struct dir_iter *it, struct entry *out) {
     if (it->index == SECTOR / 32) {
       it->index = 0;
       it->sector++;
-      if (it->sector == volume.sectors_per_cluster) {
+      if (it->sector == vol->sectors_per_cluster) {
         it->sector = 0;
-        it->cluster = fat_next(it->cluster);
+        it->cluster = fat_next(vol, it->cluster);
       }
     }
     if (raw[0] == 0x00) {
       it->cluster = CLUSTER_END;
       return false;
     }
-    uint32_t here_lba = cluster_lba(previous_cluster) + previous_sector;
+    uint32_t here_lba = cluster_lba(vol, previous_cluster) + previous_sector;
     uint32_t here_offset = previous_index * 32;
     if (raw[0] == 0xE5) {
       it->long_valid = false;
@@ -286,11 +304,11 @@ static void iter_start(struct dir_iter *it, uint32_t cluster) {
   it->cluster = cluster;
 }
 
-static int32_t find_child(uint32_t dir_cluster, const char *name,
+static int32_t find_child(struct fat_volume *vol, uint32_t dir_cluster, const char *name,
                           struct entry *out) {
   struct dir_iter it;
   iter_start(&it, dir_cluster);
-  while (dir_next(&it, out)) {
+  while (dir_next(vol, &it, out)) {
     if (is_dot(out))
       continue;
     if (equal_nocase(out->name, name) || equal_nocase(out->alias, name))
@@ -299,10 +317,10 @@ static int32_t find_child(uint32_t dir_cluster, const char *name,
   return FS_ERROR_NOT_FOUND;
 }
 
-static int32_t resolve(const char *path, struct entry *out) {
+static int32_t resolve(struct fat_volume *vol, const char *path, struct entry *out) {
   memset(out, 0, sizeof(*out));
   out->attributes = ATTR_DIRECTORY;
-  out->cluster = volume.root_cluster;
+  out->cluster = vol->root_cluster;
   while (*path) {
     while (*path == '/')
       path++;
@@ -321,89 +339,102 @@ static int32_t resolve(const char *path, struct entry *out) {
     if (!(out->attributes & ATTR_DIRECTORY))
       return FS_ERROR_NOT_DIR;
     struct entry next;
-    int32_t status = find_child(out->cluster ? out->cluster : volume.root_cluster,
+    int32_t status = find_child(vol, out->cluster ? out->cluster : vol->root_cluster,
                                 part, &next);
     if (status < 0)
       return status;
     *out = next;
     if ((out->attributes & ATTR_DIRECTORY) && out->cluster == 0)
-      out->cluster = volume.root_cluster;
+      out->cluster = vol->root_cluster;
   }
   return 0;
 }
 
-static struct handle *handle_of(int32_t descriptor) {
-  if (descriptor < 0 || descriptor >= MAX_HANDLES || !handles[descriptor].used)
+static struct handle *handle_of(struct fat_volume *vol, int32_t descriptor) {
+  if (descriptor < 0 || (uint32_t)descriptor >= vol->handle_count ||
+      !vol->handles[descriptor].used)
     return 0;
-  return &handles[descriptor];
+  return &vol->handles[descriptor];
 }
 
 static int32_t fat32_open(void *context, const char *path) {
-  (void)context;
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
   struct entry found;
-  int32_t status = resolve(path, &found);
+  int32_t status = resolve(vol, path, &found);
   if (status < 0)
     return status;
   if (found.attributes & ATTR_DIRECTORY)
     return FS_ERROR_NOT_FILE;
-  for (int i = 0; i < MAX_HANDLES; i++) {
-    if (handles[i].used)
-      continue;
-    handles[i].used = true;
-    handles[i].first = found.cluster;
-    handles[i].size = found.size;
-    handles[i].position = 0;
-    handles[i].current = found.cluster;
-    handles[i].current_index = 0;
-    return i;
+  uint32_t slot = 0;
+  while (slot < vol->handle_count && vol->handles[slot].used)
+    slot++;
+  if (slot == vol->handle_count) {
+    uint32_t grown = vol->handle_count + HANDLE_GROW;
+    struct handle *table = krealloc(vol->handles, grown * sizeof(*table));
+    if (!table)
+      return FS_ERROR_NO_SPACE;
+    memset(table + vol->handle_count, 0,
+           (grown - vol->handle_count) * sizeof(*table));
+    vol->handles = table;
+    vol->handle_count = grown;
   }
-  return FS_ERROR_BUSY;
+  struct handle *h = &vol->handles[slot];
+  h->used = true;
+  h->first = found.cluster;
+  h->size = found.size;
+  h->position = 0;
+  h->current = found.cluster;
+  h->current_index = 0;
+  vol->open_count++;
+  return (int32_t)slot;
 }
 
 static int32_t fat32_read(void *context, int32_t descriptor, void *buffer,
                           uint32_t count) {
-  (void)context;
-  struct handle *h = handle_of(descriptor);
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
+  struct handle *h = handle_of(vol, descriptor);
   if (!h || !buffer)
     return FS_ERROR_INVALID;
   if (h->position >= h->size)
     return 0;
   if (count > h->size - h->position)
     count = h->size - h->position;
-  uint32_t cluster_bytes = volume.sectors_per_cluster * SECTOR;
+  uint32_t cluster_bytes = vol->sectors_per_cluster * SECTOR;
   uint8_t *out = buffer;
   uint32_t done = 0;
   while (done < count) {
     uint32_t index = h->position / cluster_bytes;
-    if (index < h->current_index || !cluster_valid(h->current)) {
+    if (index < h->current_index || !cluster_valid(vol, h->current)) {
       h->current = h->first;
       h->current_index = 0;
     }
-    while (h->current_index < index && cluster_valid(h->current)) {
-      h->current = fat_next(h->current);
+    while (h->current_index < index && cluster_valid(vol, h->current)) {
+      h->current = fat_next(vol, h->current);
       h->current_index++;
     }
-    if (!cluster_valid(h->current))
+    if (!cluster_valid(vol, h->current))
       break;
     uint32_t within = h->position % cluster_bytes;
     uint32_t sector_in_cluster = within / SECTOR;
     uint32_t offset = within % SECTOR;
-    uint32_t lba = cluster_lba(h->current) + sector_in_cluster;
+    uint32_t lba = cluster_lba(vol, h->current) + sector_in_cluster;
     uint32_t left = count - done;
     if (offset == 0 && left >= SECTOR) {
       uint32_t sectors = left / SECTOR;
-      uint32_t room = volume.sectors_per_cluster - sector_in_cluster;
+      uint32_t room = vol->sectors_per_cluster - sector_in_cluster;
       if (sectors > room)
         sectors = room;
       if (sectors > BURST)
         sectors = BURST;
-      if (!read_run(lba, out + done, sectors))
+      if (!read_run(vol, lba, out + done, sectors))
         return done ? (int32_t)done : FS_ERROR_IO;
       done += sectors * SECTOR;
       h->position += sectors * SECTOR;
       continue;
     }
-    const uint8_t *sector = scan_sector(lba);
+    const uint8_t *sector = scan_sector(vol, lba);
     if (!sector)
       return done ? (int32_t)done : FS_ERROR_IO;
     uint32_t chunk = SECTOR - offset;
@@ -418,8 +449,9 @@ static int32_t fat32_read(void *context, int32_t descriptor, void *buffer,
 
 static int64_t fat32_seek(void *context, int32_t descriptor, int64_t offset,
                           uint32_t whence) {
-  (void)context;
-  struct handle *h = handle_of(descriptor);
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
+  struct handle *h = handle_of(vol, descriptor);
   if (!h)
     return FS_ERROR_INVALID;
   int64_t base = whence == SEEK_SET   ? 0
@@ -436,19 +468,22 @@ static int64_t fat32_seek(void *context, int32_t descriptor, int64_t offset,
 }
 
 static int32_t fat32_close(void *context, int32_t descriptor) {
-  (void)context;
-  struct handle *h = handle_of(descriptor);
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
+  struct handle *h = handle_of(vol, descriptor);
   if (!h)
     return FS_ERROR_INVALID;
   h->used = false;
+  vol->open_count--;
   return 0;
 }
 
 static int32_t fat32_stat(void *context, const char *path,
                           struct file_stat_info *out) {
-  (void)context;
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
   struct entry found;
-  int32_t status = resolve(path, &found);
+  int32_t status = resolve(vol, path, &found);
   if (status < 0)
     return status;
   out->size = (found.attributes & ATTR_DIRECTORY) ? 0 : found.size;
@@ -457,19 +492,19 @@ static int32_t fat32_stat(void *context, const char *path,
   return 0;
 }
 
-static int32_t list_names(const char *path, void *entries, uint32_t capacity,
+static int32_t list_names(struct fat_volume *vol, const char *path, void *entries, uint32_t capacity,
                           bool long_names) {
   struct entry dir;
-  int32_t status = resolve(path, &dir);
+  int32_t status = resolve(vol, path, &dir);
   if (status < 0)
     return status;
   if (!(dir.attributes & ATTR_DIRECTORY))
     return FS_ERROR_NOT_DIR;
   struct dir_iter it;
-  iter_start(&it, dir.cluster ? dir.cluster : volume.root_cluster);
+  iter_start(&it, dir.cluster ? dir.cluster : vol->root_cluster);
   struct entry e;
   uint32_t count = 0;
-  while (count < capacity && dir_next(&it, &e)) {
+  while (count < capacity && dir_next(vol, &it, &e)) {
     if (is_dot(&e))
       continue;
     uint8_t attributes = (e.attributes & ATTR_DIRECTORY) ? FS_ATTRIBUTE_DIRECTORY : 0;
@@ -496,15 +531,17 @@ static int32_t list_names(const char *path, void *entries, uint32_t capacity,
 
 static int32_t fat32_list(void *context, const char *path,
                           struct fs_directory_entry *entries, uint32_t capacity) {
-  (void)context;
-  return list_names(path, entries, capacity, false);
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
+  return list_names(vol, path, entries, capacity, false);
 }
 
 static int32_t fat32_list_long(void *context, const char *path,
                                struct fs_directory_entry_long *entries,
                                uint32_t capacity) {
-  (void)context;
-  return list_names(path, entries, capacity, true);
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
+  return list_names(vol, path, entries, capacity, true);
 }
 
 static void put32(uint8_t *p, uint32_t v) {
@@ -519,111 +556,111 @@ static void put16(uint8_t *p, uint16_t v) {
   p[1] = (uint8_t)(v >> 8);
 }
 
-static void touch_fsinfo(void) {
-  if (volume.fsinfo_touched || !volume.fsinfo_lba)
+static void touch_fsinfo(struct fat_volume *vol) {
+  if (vol->fsinfo_touched || !vol->fsinfo_lba)
     return;
-  volume.fsinfo_touched = true;
+  vol->fsinfo_touched = true;
   uint8_t info[SECTOR];
-  if (!read_run(volume.fsinfo_lba, info, 1))
+  if (!read_run(vol->fsinfo_lba, info, 1))
     return;
   if (le32(info) != 0x41615252u || le32(info + 484) != 0x61417272u)
     return;
   put32(info + 488, 0xFFFFFFFFu);
   put32(info + 492, 0xFFFFFFFFu);
-  (void)write_run(volume.fsinfo_lba, info, 1);
+  (void)write_run(vol->fsinfo_lba, info, 1);
 }
 
-static bool fat_set(uint32_t cluster, uint32_t value) {
-  if (!cluster_valid(cluster))
+static bool fat_set(struct fat_volume *vol, uint32_t cluster, uint32_t value) {
+  if (!cluster_valid(vol, cluster))
     return false;
   uint32_t offset = cluster * 4;
   uint32_t relative = offset / SECTOR;
-  if (!fat_load(relative))
+  if (!fat_load(vol, relative))
     return false;
-  uint8_t *entry = volume.fat_sector + offset % SECTOR;
+  uint8_t *entry = vol->fat_sector + offset % SECTOR;
   put32(entry, (le32(entry) & 0xF0000000u) | (value & 0x0FFFFFFFu));
-  for (uint32_t copy = 0; copy < volume.fat_count; copy++) {
-    if (!write_run(volume.fat_lba + copy * volume.fat_size + relative,
-                   volume.fat_sector, 1))
+  for (uint32_t copy = 0; copy < vol->fat_count; copy++) {
+    if (!write_run(vol->fat_lba + copy * vol->fat_size + relative,
+                   vol->fat_sector, 1))
       return false;
   }
   return true;
 }
 
-static uint32_t fat_alloc(void) {
-  uint32_t total = volume.cluster_count;
-  uint32_t start = volume.alloc_hint;
+static uint32_t fat_alloc(struct fat_volume *vol) {
+  uint32_t total = vol->cluster_count;
+  uint32_t start = vol->alloc_hint;
   if (start < 2 || start >= total + 2)
     start = 2;
   for (uint32_t i = 0; i < total; i++) {
     uint32_t cluster = 2 + (start - 2 + i) % total;
-    if (fat_next(cluster) != 0)
+    if (fat_next(vol, cluster) != 0)
       continue;
-    if (!fat_set(cluster, 0x0FFFFFFFu))
+    if (!fat_set(vol, cluster, 0x0FFFFFFFu))
       return 0;
-    volume.alloc_hint = cluster + 1;
+    vol->alloc_hint = cluster + 1;
     return cluster;
   }
   return 0;
 }
 
-static void chain_free(uint32_t cluster) {
-  uint32_t guard = volume.cluster_count + 2;
-  while (cluster_valid(cluster) && guard--) {
-    uint32_t next = fat_next(cluster);
-    if (!fat_set(cluster, 0))
+static void chain_free(struct fat_volume *vol, uint32_t cluster) {
+  uint32_t guard = vol->cluster_count + 2;
+  while (cluster_valid(vol, cluster) && guard--) {
+    uint32_t next = fat_next(vol, cluster);
+    if (!fat_set(vol, cluster, 0))
       return;
     cluster = next;
   }
 }
 
-static int32_t update_entry(const struct entry *e) {
+static int32_t update_entry(struct fat_volume *vol, const struct entry *e) {
   if (!e->entry_lba)
     return FS_ERROR_INVALID;
   uint8_t sector[SECTOR];
-  if (!read_run(e->entry_lba, sector, 1))
+  if (!read_run(vol, e->entry_lba, sector, 1))
     return FS_ERROR_IO;
   uint8_t *raw = sector + e->entry_offset;
   put16(raw + 20, (uint16_t)(e->cluster >> 16));
   put16(raw + 26, (uint16_t)e->cluster);
   put32(raw + 28, e->size);
-  if (!write_run(e->entry_lba, sector, 1))
+  if (!write_run(vol, e->entry_lba, sector, 1))
     return FS_ERROR_IO;
   return 0;
 }
 
-static bool file_is_open(uint32_t first) {
-  for (int i = 0; i < MAX_HANDLES; i++)
-    if (handles[i].used && first && handles[i].first == first)
+static bool file_is_open(struct fat_volume *vol, uint32_t first) {
+  for (uint32_t i = 0; i < vol->handle_count; i++)
+    if (vol->handles[i].used && first && vol->handles[i].first == first)
       return true;
   return false;
 }
 
-static int32_t file_write_at(struct entry *e, uint32_t offset,
+static int32_t file_write_at(struct fat_volume *vol, struct entry *e, uint32_t offset,
                              const uint8_t *data, uint32_t count) {
   if (offset > e->size)
     return FS_ERROR_INVALID;
   if ((uint64_t)offset + count > 0xFFFFFFFFull)
     return FS_ERROR_NO_SPACE;
-  touch_fsinfo();
-  uint32_t cluster_bytes = volume.sectors_per_cluster * SECTOR;
+  touch_fsinfo(vol);
+  uint32_t cluster_bytes = vol->sectors_per_cluster * SECTOR;
   uint32_t end = offset + count;
   uint32_t need = (end + cluster_bytes - 1) / cluster_bytes;
   uint32_t have = 0;
   uint32_t last = 0;
   uint32_t walk = e->cluster;
-  while (have < need && cluster_valid(walk)) {
+  while (have < need && cluster_valid(vol, walk)) {
     last = walk;
     have++;
-    walk = fat_next(walk);
+    walk = fat_next(vol, walk);
   }
   bool grown = false;
   while (have < need) {
-    uint32_t fresh = fat_alloc();
+    uint32_t fresh = fat_alloc(vol);
     if (!fresh)
       return FS_ERROR_NO_SPACE;
     if (last) {
-      if (!fat_set(last, fresh))
+      if (!fat_set(vol, last, fresh))
         return FS_ERROR_IO;
     } else {
       e->cluster = fresh;
@@ -639,24 +676,24 @@ static int32_t file_write_at(struct entry *e, uint32_t offset,
   while (position < end) {
     uint32_t wanted = position / cluster_bytes;
     while (index < wanted) {
-      current = fat_next(current);
+      current = fat_next(vol, current);
       index++;
     }
-    if (!cluster_valid(current))
+    if (!cluster_valid(vol, current))
       return FS_ERROR_IO;
     uint32_t within = position % cluster_bytes;
     uint32_t sector_in_cluster = within / SECTOR;
     uint32_t sector_offset = within % SECTOR;
-    uint32_t lba = cluster_lba(current) + sector_in_cluster;
+    uint32_t lba = cluster_lba(vol, current) + sector_in_cluster;
     uint32_t left = end - position;
     if (sector_offset == 0 && left >= SECTOR) {
       uint32_t sectors = left / SECTOR;
-      uint32_t room = volume.sectors_per_cluster - sector_in_cluster;
+      uint32_t room = vol->sectors_per_cluster - sector_in_cluster;
       if (sectors > room)
         sectors = room;
       if (sectors > BURST)
         sectors = BURST;
-      if (!write_run(lba, source, sectors))
+      if (!write_run(vol, lba, source, sectors))
         return FS_ERROR_IO;
       source += sectors * SECTOR;
       position += sectors * SECTOR;
@@ -667,13 +704,13 @@ static int32_t file_write_at(struct entry *e, uint32_t offset,
     if (chunk > left)
       chunk = left;
     if (position - sector_offset < e->size) {
-      if (!read_run(lba, scratch, 1))
+      if (!read_run(vol, lba, scratch, 1))
         return FS_ERROR_IO;
     } else {
       memset(scratch, 0, SECTOR);
     }
     memcpy(scratch + sector_offset, source, chunk);
-    if (!write_run(lba, scratch, 1))
+    if (!write_run(vol, lba, scratch, 1))
       return FS_ERROR_IO;
     source += chunk;
     position += chunk;
@@ -681,18 +718,18 @@ static int32_t file_write_at(struct entry *e, uint32_t offset,
   (void)grown;
   if (end > e->size)
     e->size = end;
-  return update_entry(e);
+  return update_entry(vol, e);
 }
 
-static int32_t file_truncate(struct entry *e) {
-  touch_fsinfo();
+static int32_t file_truncate(struct fat_volume *vol, struct entry *e) {
+  touch_fsinfo(vol);
   uint32_t first = e->cluster;
   e->cluster = 0;
   e->size = 0;
-  int32_t status = update_entry(e);
+  int32_t status = update_entry(vol, e);
   if (status < 0)
     return status;
-  chain_free(first);
+  chain_free(vol, first);
   return 0;
 }
 
@@ -755,45 +792,45 @@ static int32_t short_name_of(const char *leaf, uint8_t raw[11], uint8_t *flags) 
   return 0;
 }
 
-static bool dir_free_slot(uint32_t dir_cluster, uint32_t *lba, uint32_t *offset) {
+static bool dir_free_slot(struct fat_volume *vol, uint32_t dir_cluster, uint32_t *lba, uint32_t *offset) {
   uint32_t cluster = dir_cluster;
   uint32_t last = 0;
-  uint32_t guard = volume.cluster_count + 2;
-  while (cluster_valid(cluster) && guard--) {
-    for (uint32_t s = 0; s < volume.sectors_per_cluster; s++) {
-      const uint8_t *sector = scan_sector(cluster_lba(cluster) + s);
+  uint32_t guard = vol->cluster_count + 2;
+  while (cluster_valid(vol, cluster) && guard--) {
+    for (uint32_t s = 0; s < vol->sectors_per_cluster; s++) {
+      const uint8_t *sector = scan_sector(vol, cluster_lba(vol, cluster) + s);
       if (!sector)
         return false;
       for (uint32_t i = 0; i < SECTOR / 32; i++) {
         uint8_t first = sector[i * 32];
         if (first == 0x00 || first == 0xE5) {
-          *lba = cluster_lba(cluster) + s;
+          *lba = cluster_lba(vol, cluster) + s;
           *offset = i * 32;
           return true;
         }
       }
     }
     last = cluster;
-    cluster = fat_next(cluster);
+    cluster = fat_next(vol, cluster);
   }
   if (!last)
     return false;
-  uint32_t fresh = fat_alloc();
+  uint32_t fresh = fat_alloc(vol);
   if (!fresh)
     return false;
   uint8_t zero[SECTOR];
   memset(zero, 0, SECTOR);
-  for (uint32_t s = 0; s < volume.sectors_per_cluster; s++)
-    if (!write_run(cluster_lba(fresh) + s, zero, 1))
+  for (uint32_t s = 0; s < vol->sectors_per_cluster; s++)
+    if (!write_run(vol, cluster_lba(vol, fresh) + s, zero, 1))
       return false;
-  if (!fat_set(last, fresh))
+  if (!fat_set(vol, last, fresh))
     return false;
-  *lba = cluster_lba(fresh);
+  *lba = cluster_lba(vol, fresh);
   *offset = 0;
   return true;
 }
 
-static int32_t split_parent(const char *path, struct entry *parent, char *leaf) {
+static int32_t split_parent(struct fat_volume *vol, const char *path, struct entry *parent, char *leaf) {
   uint32_t length = (uint32_t)strlen(path);
   while (length && path[length - 1] == '/')
     length--;
@@ -810,36 +847,36 @@ static int32_t split_parent(const char *path, struct entry *parent, char *leaf) 
     return FS_ERROR_INVALID;
   memcpy(directory, path, cut);
   directory[cut] = 0;
-  int32_t status = resolve(directory, parent);
+  int32_t status = resolve(vol, directory, parent);
   if (status < 0)
     return status;
   if (!(parent->attributes & ATTR_DIRECTORY))
     return FS_ERROR_NOT_DIR;
   if (!parent->cluster)
-    parent->cluster = volume.root_cluster;
+    parent->cluster = vol->root_cluster;
   return 0;
 }
 
-static int32_t create_entry(const char *path, struct entry *out) {
+static int32_t create_entry(struct fat_volume *vol, const char *path, struct entry *out) {
   struct entry parent;
   char leaf[NAME_MAX_LEN + 1];
-  int32_t status = split_parent(path, &parent, leaf);
+  int32_t status = split_parent(vol, path, &parent, leaf);
   if (status < 0)
     return status;
   struct entry existing;
-  if (find_child(parent.cluster, leaf, &existing) == 0)
+  if (find_child(vol, parent.cluster, leaf, &existing) == 0)
     return FS_ERROR_EXISTS;
   uint8_t raw[11];
   uint8_t flags = 0;
   status = short_name_of(leaf, raw, &flags);
   if (status < 0)
     return status;
-  touch_fsinfo();
+  touch_fsinfo(vol);
   uint32_t lba = 0, offset = 0;
-  if (!dir_free_slot(parent.cluster, &lba, &offset))
+  if (!dir_free_slot(vol, parent.cluster, &lba, &offset))
     return FS_ERROR_NO_SPACE;
   uint8_t sector[SECTOR];
-  if (!read_run(lba, sector, 1))
+  if (!read_run(vol, lba, sector, 1))
     return FS_ERROR_IO;
   uint8_t *entry = sector + offset;
   memset(entry, 0, 32);
@@ -849,7 +886,7 @@ static int32_t create_entry(const char *path, struct entry *out) {
   put16(entry + 16, 0x0021);
   put16(entry + 18, 0x0021);
   put16(entry + 24, 0x0021);
-  if (!write_run(lba, sector, 1))
+  if (!write_run(vol, lba, sector, 1))
     return FS_ERROR_IO;
   memset(out, 0, sizeof(*out));
   build_alias(entry, out->alias);
@@ -860,10 +897,10 @@ static int32_t create_entry(const char *path, struct entry *out) {
   return 0;
 }
 
-static int32_t obtain_file(const char *path, struct entry *out) {
-  int32_t status = resolve(path, out);
+static int32_t obtain_file(struct fat_volume *vol, const char *path, struct entry *out) {
+  int32_t status = resolve(vol, path, out);
   if (status == FS_ERROR_NOT_FOUND)
-    return create_entry(path, out);
+    return create_entry(vol, path, out);
   if (status < 0)
     return status;
   if (out->attributes & ATTR_DIRECTORY)
@@ -872,25 +909,27 @@ static int32_t obtain_file(const char *path, struct entry *out) {
 }
 
 static int32_t fat32_create_file(void *context, const char *path) {
-  (void)context;
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
   struct entry created;
-  return create_entry(path, &created);
+  return create_entry(vol, path, &created);
 }
 
 static int32_t fat32_write_file(void *context, const char *path,
                                 const void *buffer, uint32_t count) {
-  (void)context;
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
   struct entry e;
-  int32_t status = obtain_file(path, &e);
+  int32_t status = obtain_file(vol, path, &e);
   if (status < 0)
     return status;
-  if (file_is_open(e.cluster))
+  if (file_is_open(vol, e.cluster))
     return FS_ERROR_BUSY;
-  status = file_truncate(&e);
+  status = file_truncate(vol, &e);
   if (status < 0)
     return status;
   if (count) {
-    status = file_write_at(&e, 0, buffer, count);
+    status = file_write_at(vol, &e, 0, buffer, count);
     if (status < 0)
       return status;
   }
@@ -899,24 +938,25 @@ static int32_t fat32_write_file(void *context, const char *path,
 
 static int32_t fat32_append_file(void *context, const char *path,
                                  const void *buffer, uint32_t count) {
-  (void)context;
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
   struct entry e;
-  int32_t status = obtain_file(path, &e);
+  int32_t status = obtain_file(vol, path, &e);
   if (status < 0)
     return status;
-  if (file_is_open(e.cluster))
+  if (file_is_open(vol, e.cluster))
     return FS_ERROR_BUSY;
   if (!count)
     return 0;
-  status = file_write_at(&e, e.size, buffer, count);
+  status = file_write_at(vol, &e, e.size, buffer, count);
   if (status < 0)
     return status;
   return (int32_t)count;
 }
 
 static bool fat32_is_ready(void *context) {
-  (void)context;
-  return volume.ready;
+  struct fat_volume *vol = context;
+  return vol->ready;
 }
 
 const struct vfs_fs_ops fat32_ops = {
@@ -934,22 +974,9 @@ const struct vfs_fs_ops fat32_ops = {
     .is_ready = fat32_is_ready,
 };
 
-uint32_t fat32_abi(void) {
-  return FAT32_MODULE_ABI;
-}
-
-void *fat32_attach(uint32_t device_index, uint32_t partition_lba) {
-  static uint8_t boot[SECTOR];
-  volume.ready = false;
-  volume.fat_valid = false;
-  volume.scan_valid = false;
-  memset(handles, 0, sizeof(handles));
-  volume.device = device_index;
-  volume.partition = partition_lba;
-  if (!read_run(partition_lba, boot, 1))
-    return 0;
+static bool bpb_parse(const uint8_t *boot, struct fat_geometry *geo) {
   if (boot[510] != 0x55 || boot[511] != 0xAA)
-    return 0;
+    return false;
   uint32_t spc = boot[13];
   uint32_t reserved = le16(boot + 14);
   uint32_t fats = boot[16];
@@ -957,28 +984,91 @@ void *fat32_attach(uint32_t device_index, uint32_t partition_lba) {
   uint32_t fat_size = le32(boot + 36);
   uint32_t root = le32(boot + 44);
   if (le16(boot + 11) != SECTOR || !spc || (spc & (spc - 1)) || spc > 128)
-    return 0;
+    return false;
   if (!reserved || !fats || le16(boot + 17) != 0 || le16(boot + 22) != 0)
-    return 0;
+    return false;
   if (!fat_size || !total || root < 2)
-    return 0;
+    return false;
   uint64_t overhead = (uint64_t)reserved + (uint64_t)fats * fat_size;
   if (overhead >= total)
-    return 0;
+    return false;
   uint32_t clusters = (uint32_t)((total - overhead) / spc);
   if (clusters < 65525)
+    return false;
+  geo->sectors_per_cluster = spc;
+  geo->fat_lba = reserved;
+  geo->data_lba = reserved + fats * fat_size;
+  geo->root_cluster = root;
+  geo->cluster_count = clusters;
+  geo->fat_count = fats;
+  geo->fat_size = fat_size;
+  geo->total_sectors = total;
+  geo->fsinfo_lba = le16(boot + 48);
+  geo->has_serial = boot[66] == 0x29;
+  geo->serial = geo->has_serial ? le32(boot + 67) : 0;
+  return true;
+}
+
+bool fat32_probe(const struct fs_source *source, uint8_t uuid[16]) {
+  struct fs_source local = *source;
+  uint8_t boot[SECTOR];
+  struct fat_geometry geo;
+  if (!fs_source_read(&local, 0, boot, 1) || !bpb_parse(boot, &geo))
+    return false;
+  if (uuid) {
+    memset(uuid, 0, 16);
+    if (geo.has_serial)
+      put32(uuid, geo.serial);
+  }
+  return true;
+}
+
+void *fat32_mount(const struct fs_source *source, uint32_t flags) {
+  (void)flags;
+  struct fat_volume *vol = kzalloc(sizeof(*vol));
+  if (!vol)
     return 0;
-  volume.sectors_per_cluster = spc;
-  volume.fat_lba = partition_lba + reserved;
-  volume.data_lba = partition_lba + reserved + fats * fat_size;
-  volume.root_cluster = root;
-  volume.cluster_count = clusters;
-  volume.fat_count = fats;
-  volume.fat_size = fat_size;
-  volume.total_sectors = total;
-  volume.fsinfo_lba = le16(boot + 48) ? partition_lba + le16(boot + 48) : 0;
-  volume.alloc_hint = 2;
-  volume.fsinfo_touched = false;
-  volume.ready = true;
-  return &volume;
+  vol->source = *source;
+  uint8_t boot[SECTOR];
+  struct fat_geometry geo;
+  if (!read_run(vol, 0, boot, 1) || !bpb_parse(boot, &geo)) {
+    kfree(vol);
+    return 0;
+  }
+  if (source->sectors && geo.total_sectors > source->sectors)
+    geo.total_sectors = source->sectors;
+  vol->sectors_per_cluster = geo.sectors_per_cluster;
+  vol->fat_lba = geo.fat_lba;
+  vol->data_lba = geo.data_lba;
+  vol->root_cluster = geo.root_cluster;
+  vol->cluster_count = geo.cluster_count;
+  vol->fat_count = geo.fat_count;
+  vol->fat_size = geo.fat_size;
+  vol->total_sectors = geo.total_sectors;
+  vol->fsinfo_lba = geo.fsinfo_lba;
+  vol->alloc_hint = 2;
+  vol->ready = true;
+  return vol;
+}
+
+void fat32_unmount(void *context) {
+  struct fat_volume *vol = context;
+  if (vol->open_count)
+    klogf(KLOG_WARN, "fat32: %s unmounted with %u open files",
+          vol->source.device, vol->open_count);
+  (void)fs_source_flush(&vol->source);
+  vol->ready = false;
+  kfree(vol->handles);
+  kfree(vol);
+}
+
+bool fat32_sync(void *context) {
+  struct fat_volume *vol = context;
+  MUTEX_SCOPE(&vol->lock);
+  return fs_source_flush(&vol->source);
+}
+
+bool fat32_busy(void *context) {
+  struct fat_volume *vol = context;
+  return vol->open_count != 0;
 }
