@@ -1,4 +1,5 @@
 #include <arch/arch.h>
+#include <fs/fs_registry.h>
 #include <fs/vfs_backends.h>
 #include <fs/vfs.h>
 #include <arch/x86_64/idt/include/idt.h>
@@ -211,7 +212,10 @@ static void generate_interrupts(struct pbuf *out, uint32_t pid) {
 
 static void generate_filesystems(struct pbuf *out, uint32_t pid) {
   (void)pid;
-  emit(out, "ext2\ninitramfs\nnodev\tdevfs\nnodev\tkernelfs\nnodev\tprocfs\nnodev\tsysfs\n");
+  for (struct fs_driver *driver = fs_driver_first(); driver;
+       driver = driver->next)
+    emit(out, "%s\n", driver->name);
+  emit(out, "initramfs\nnodev\tdevfs\nnodev\tkernelfs\nnodev\tprocfs\nnodev\tsysfs\n");
 }
 
 static void generate_partitions(struct pbuf *out, uint32_t pid) {

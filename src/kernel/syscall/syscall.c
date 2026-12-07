@@ -7,7 +7,7 @@
 #include <drivers/usb/xhci.h>
 #include <fs/initramfs.h>
 #include <fs/vfs.h>
-#include <fs/vfs_fat32.h>
+#include <fs/fs_registry.h>
 #include <kernel/trace/trace.h>
 #include <lib/string.h>
 #include <kernel/time/wallclock.h>
@@ -134,7 +134,7 @@ void syscall_init(void)
     {
       klogf(KLOG_OK, "vfs: root mounted from %s", vfs_root_device_name());
       root_switch_from_initramfs();
-      vfs_fat32_mount_boot();
+      fs_driver_mount_boot();
       audio_restore_system_settings();
       wallclock_load_zone();
       {
@@ -199,7 +199,7 @@ void syscall_init(void)
     }
     else
     {
-      vfs_fat32_mount_boot();
+      fs_driver_mount_boot();
       klog(KLOG_WARN, "vfs: no ext2 root found (use 'install' or "
                       "'mkfs' to create)");
     }

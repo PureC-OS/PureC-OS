@@ -1,16 +1,9 @@
 #include "../kernel/time/tz.h"
 #include "../kernel/time/wallclock.h"
 #include "install.h"
-#include "ext2/include/ext2_block.h"
-#include "ext2/include/ext2_dir.h"
-#include "ext2/include/ext2_file.h"
-#include "ext2/include/ext2_format.h"
-#include "ext2/include/ext2_inode.h"
-#include "ext2/include/ext2_meta.h"
+#include "fs_registry.h"
 #include "initramfs.h"
 #include "install_accounts.h"
-#include "ext2/include/ext2_super.h"
-#include "ext2/include/ext2_types.h"
 #include "vfs.h"
 
 #include "../boot/install_source.h"
@@ -241,26 +234,41 @@ static bool write_gpt_layout(uint32_t total_sectors, const char *serial)
     return true;
 }
 
+static struct fs_driver *install_fs(void)
+{
+    return fs_driver_request("ext2");
+}
+
+static int32_t install_fs_meta_set(const char *path, int32_t mode, uint32_t uid, uint32_t gid)
+{
+    struct fs_driver *fs = install_fs();
+    if (!fs || !fs->set_meta)
+        return FS_ERROR_UNSUPPORTED;
+    return fs->set_meta(path, mode, uid, gid);
+}
+
 static int32_t payload_mkdir(const char *path)
 {
-    int32_t status = ext2_create_directory(path);
+    struct fs_driver *fs = install_fs();
+    if (!fs || !fs->ops->create_directory)
+        return FS_ERROR_UNSUPPORTED;
+    int32_t status = fs->ops->create_directory(0, path);
     if (status == -5)
     {
-        uint32_t ino;
-        if (ext2_dir_resolve(path, &ino) < 0)
+        struct file_stat_info info;
+        if (fs->ops->stat(0, path, &info) < 0)
             return FS_ERROR_NOT_DIR;
-        uint8_t ibuf[256];
-        if (!ext2_inode_read(ino, ibuf))
-            return FS_ERROR_IO;
-        uint16_t mode = ext2_read_u16(ibuf);
-        return ((mode & 0xF000) == EXT2_S_IFDIR) ? 0 : FS_ERROR_NOT_DIR;
+        return info.is_directory ? 0 : FS_ERROR_NOT_DIR;
     }
     return status;
 }
 
 static int32_t payload_write_file(const char *path, const void *data, uint32_t size)
 {
-    return ext2_write_file(path, data, size);
+    struct fs_driver *fs = install_fs();
+    if (!fs || !fs->ops->write_file)
+        return FS_ERROR_UNSUPPORTED;
+    return fs->ops->write_file(0, path, data, size);
 }
 
 static int32_t payload_write_named(const char *directory, const char *name,
@@ -276,18 +284,16 @@ static int32_t payload_write_named(const char *directory, const char *name,
         full_path[dlen++] = '/';
     memcpy(full_path + dlen, name, nlen);
     full_path[dlen + nlen] = '\0';
-    return ext2_write_file(full_path, data, size);
+    return payload_write_file(full_path, data, size);
 }
 
 static int32_t payload_verify_file(const char *path, uint32_t expected_size)
 {
-    uint32_t ino;
-    if (ext2_dir_resolve(path, &ino) < 0)
+    struct fs_driver *fs = install_fs();
+    struct file_stat_info info;
+    if (!fs || fs->ops->stat(0, path, &info) < 0)
         return FS_ERROR_IO;
-    uint8_t inode[256];
-    if (!ext2_inode_read(ino, inode))
-        return FS_ERROR_IO;
-    return ext2_read_u32(inode + 4) == expected_size ? 0 : FS_ERROR_IO;
+    return info.size == expected_size ? 0 : FS_ERROR_IO;
 }
 
 static bool firmware_module_name(const char *path, const char **name)
@@ -422,7 +428,7 @@ static int32_t install_header_module(const struct header_module *entry)
     {
         uint32_t cpio_mode, cpio_uid, cpio_gid;
         if (initramfs_find_meta(entry->module, &cpio_mode, &cpio_uid, &cpio_gid))
-            (void)ext2_meta_set(dest_path, (int32_t)cpio_mode, cpio_uid, cpio_gid);
+            (void)install_fs_meta_set(dest_path, (int32_t)cpio_mode, cpio_uid, cpio_gid);
     }
     status = payload_verify_file(dest_path, (uint32_t)size);
     if (status < 0)
@@ -679,7 +685,7 @@ static int32_t write_account_file(const char *path, const char *text,
         klogf(KLOG_ERROR, "install: write %s failed %d", path, status);
         return status;
     }
-    status = ext2_meta_set(path, mode, 0, 0);
+    status = install_fs_meta_set(path, mode, 0, 0);
     if (status < 0)
         klogf(KLOG_ERROR, "install: chmod %s failed %d", path, status);
     return status < 0 ? status : 0;
@@ -732,13 +738,13 @@ static int32_t install_write_accounts(void)
     status = payload_mkdir("/root");
     if (status < 0)
         return status;
-    status = ext2_meta_set("/root", 0700, 0, 0);
+    status = install_fs_meta_set("/root", 0700, 0, 0);
     if (status < 0)
         return status;
     status = payload_mkdir("/etc/sudoers.d");
     if (status < 0)
         return status;
-    status = ext2_meta_set("/etc/sudoers.d", 0750, 0, 0);
+    status = install_fs_meta_set("/etc/sudoers.d", 0750, 0, 0);
     if (status < 0)
         return status;
     for (uint32_t i = 0; i < pending_accounts.user_count; i++)
@@ -755,7 +761,7 @@ static int32_t install_write_accounts(void)
             status = payload_write_file(rule_path, rule, name_length + 15);
             if (status < 0)
                 return status;
-            status = ext2_meta_set(rule_path, 0440, 0, 0);
+            status = install_fs_meta_set(rule_path, 0440, 0, 0);
             if (status < 0)
                 return status;
         }
@@ -764,7 +770,7 @@ static int32_t install_write_accounts(void)
         status = payload_mkdir(home);
         if (status < 0)
             return status;
-        status = ext2_meta_set(home, 0700, user->uid, INSTALL_USERS_GID);
+        status = install_fs_meta_set(home, 0700, user->uid, INSTALL_USERS_GID);
         if (status < 0)
             return status;
         klogf(KLOG_OK, "install: user %s uid=%u%s", user->name, user->uid,
@@ -904,15 +910,21 @@ int32_t installer_install_device(const char *device_name,
         return esp_status;
     if (callback)
         callback(70, "Formatting PureC system partition as ext2");
-    if (ext2_format_at(data_start, data_sectors) != 0)
+    struct fs_driver *fs = install_fs();
+    if (!fs || !fs->format_at || !fs->mount_at)
+    {
+        klog(KLOG_ERROR, "install: ext2 filesystem driver unavailable");
+        return FS_ERROR_UNSUPPORTED;
+    }
+    if (fs->format_at(data_start, data_sectors) != 0)
     {
         klog(KLOG_ERROR, "install: ext2 system partition format failed");
         return FS_ERROR_IO;
     }
     if (!block_device_flush())
         return FS_ERROR_IO;
-    ext2_volume()->mounted = false;
-    if (!ext2_super_mount_at(data_start))
+    fs->unmount();
+    if (!fs->mount_at(data_start))
     {
         klog(KLOG_ERROR, "install: ext2 system partition mount failed");
         return FS_ERROR_IO;
@@ -1026,16 +1038,19 @@ int32_t installer_format_custom_device(const char *device, uint32_t partition_co
         if (!block_device_write(total_sectors - 32 + s, sector_buffer))
             return FS_ERROR_IO;
     }
+    struct fs_driver *fs = install_fs();
+    if (!fs || !fs->format_at || !fs->mount_at)
+        return FS_ERROR_UNSUPPORTED;
     for (uint32_t i = 0; i < partition_count; i++)
     {
-        if (ext2_format_at(part_starts[i], part_sectors_arr[i]) != 0)
+        if (fs->format_at(part_starts[i], part_sectors_arr[i]) != 0)
             return FS_ERROR_IO;
     }
     if (!block_device_flush())
         return FS_ERROR_IO;
     block_device_select((uint32_t)idx);
-    ext2_volume()->mounted = false;
-    if (ext2_super_mount_at(part_starts[0]))
+    fs->unmount();
+    if (fs->mount_at(part_starts[0]))
         vfs_set_active_fs(VFS_FS_EXT2);
     else
         vfs_mount_root();

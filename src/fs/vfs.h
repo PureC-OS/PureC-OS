@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../kernel/syscall/syscall.h"
-#include "./ext2/include/ext2.h"
 #include "install.h"
 #include "types/fs_types.h"
 #include <stdbool.h>

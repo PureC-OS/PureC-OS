@@ -4,7 +4,7 @@
 #include <io/storage/storage_probe.h>
 #include <fs/install_accounts.h>
 #include <fs/vfs.h>
-#include <fs/vfs_fat32.h>
+#include <fs/fs_registry.h>
 #include <lib/string.h>
 #include <mm/pmm.h>
 #include <kernel/diagnostics/klog.h>
@@ -65,7 +65,7 @@ static void install_worker(void *argument)
   if (result >= 0)
   {
     int32_t target = block_device_find(install_device);
-    if (target < 0 || !vfs_fat32_mount_boot_device((uint32_t)target))
+    if (target < 0 || !fs_driver_mount_boot_device((uint32_t)target))
       klog(KLOG_WARN, "install: new EFI partition not mounted on /boot");
   }
   filesystem_syscall_unlock();

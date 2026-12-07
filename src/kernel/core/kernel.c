@@ -20,7 +20,6 @@
 #include "../diagnostics/klog.h"
 #include "../syscall/syscall.h"
 #include "../process/process.h"
-#include "../../fs/vfs_fat32.h"
 #include "../random/krandom.h"
 #include "../time/wallclock.h"
 #include "../../mm/kmalloc.h"
