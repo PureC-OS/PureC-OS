@@ -431,6 +431,8 @@ kernel:
 	$(MAKE) -C src/kernel
 	$(MAKE) -C src/fs/ext2
 	$(MAKE) -C src/fs/fat32 module
+	$(MAKE) -C src/io/storage module
+	$(MAKE) -C src/drivers/usb module
 	$(MAKE) -C src/drivers/net/e1000    module
 	$(MAKE) -C src/drivers/net/82543gc  module
 	$(MAKE) -C src/drivers/net/pcnet    module
@@ -506,6 +508,9 @@ clean:
 	$(MAKE) -C programs/PureC-OS-Core-Programs clean 2>/dev/null || true
 	$(MAKE) -C src/io          clean 2>/dev/null || true
 	$(MAKE) -C src/fs/ext2     clean 2>/dev/null || true
+	$(MAKE) -C src/fs/fat32    clean 2>/dev/null || true
+	$(MAKE) -C src/io/storage  clean 2>/dev/null || true
+	$(MAKE) -C src/drivers/usb clean 2>/dev/null || true
 	$(MAKE) -C $(WOLFSSL_DIR)  clean 2>/dev/null || true
 	rm -rf $(BIN_DIR)/iso_root $(BIN_DIR)/staged $(BIN_DIR)/stage $(BIN_DIR)/core-repo
 	@echo "Clean done."

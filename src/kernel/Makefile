@@ -57,6 +57,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/process/elf.c \
 	kernel/module/kmod_so.c \
 	kernel/module/firmware.c \
+	kernel/module/kmod_initramfs.c \
 	kernel/random/krandom.c \
 	kernel/time/civil.c \
 	kernel/time/rtc.c \
@@ -167,19 +168,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	net/api/sockstat.c \
 	net/tests/qemu_network_test.c \
 	net/core/net_service.c \
-	drivers/usb/xhci.c \
-	drivers/usb/ehci.c \
 	fs/install.c \
-	fs/ext2/block.c \
-	fs/ext2/bcache.c \
-	fs/ext2/super.c \
-	fs/ext2/inode.c \
-	fs/ext2/dir.c \
-	fs/ext2/file.c \
-	fs/ext2/format.c \
-	fs/ext2/meta.c \
-	fs/ext2/ext2.c \
-	fs/ext2/debug.c \
 	fs/vfs.c \
 	fs/vfs_path.c \
 	fs/vfs_alias.c \
@@ -187,11 +176,11 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	fs/install_accounts.c \
 	fs/vfs_mount.c \
 	fs/vfs_backends.c \
+	fs/fs_registry.c \
 	fs/devfs.c \
 	fs/procfs.c \
 	fs/sysfs.c \
 	fs/tmpfs.c \
-	fs/vfs_fat32.c \
 	kernel/diagnostics/journal.c \
 	lib/format.c \
 	fs/initramfs.c \

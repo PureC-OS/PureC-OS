@@ -1,10 +1,7 @@
 #include <arch/arch.h>
 #include <drivers/audio/audio.h>
-#include <io/storage/ahci.h>
 #include <io/storage/block_device.h>
 #include <io/storage/storage_probe.h>
-#include <drivers/usb/ehci.h>
-#include <drivers/usb/xhci.h>
 #include <fs/initramfs.h>
 #include <fs/vfs.h>
 #include <fs/fs_registry.h>
@@ -101,35 +98,10 @@ void syscall_init(void)
     boot_diag_checkpoint(BOOT_STAGE_SYSCALLS,
                          "storage: initializing block transports");
     (void)block_device_init();
-    struct ahci_probe_stats ahci_stats;
-    struct xhci_probe_stats xhci_stats;
-    struct ehci_probe_stats ehci_stats;
-    ahci_get_probe_stats(&ahci_stats);
-    xhci_get_probe_stats(&xhci_stats);
-    ehci_get_probe_stats(&ehci_stats);
     klogf(KLOG_INFO, "pci: %u storage/USB controller(s) detected",
           storage_controller_count());
     klogf(KLOG_INFO, "storage: %u operational disk(s) detected",
           block_device_count());
-    klogf(KLOG_INFO, "ahci: %u SATA disk(s) identified", ahci_device_count());
-    klogf(KLOG_DEBUG,
-          "ahci: controllers=%u ports=%u sata=%u identify_failures=%u",
-          ahci_stats.controllers, ahci_stats.implemented_ports,
-          ahci_stats.sata_ports, ahci_stats.identify_failures);
-    klogf(KLOG_INFO,
-          "xhci: controllers=%u connected=%u addressed=%u usb-storage=%u "
-          "failures=%u stage=%u",
-          xhci_stats.controllers, xhci_stats.connected_ports,
-          xhci_stats.addressed_devices, xhci_stats.mass_storage_devices,
-          xhci_stats.failures, xhci_stats.last_stage);
-    klogf(KLOG_INFO,
-          "ehci: controllers=%u connected=%u high-speed=%u usb-storage=%u "
-          "failures=%u stage=%u",
-          ehci_stats.controllers, ehci_stats.connected_ports,
-          ehci_stats.high_speed_ports, ehci_stats.mass_storage_devices,
-          ehci_stats.failures, ehci_stats.last_stage);
-    klog(KLOG_DEBUG, "usb stages: 1=pci 2=running 3=port 4=addressed "
-                     "5=bulk-endpoints 6=scsi 7=ready");
     if (vfs_mount_root())
     {
       klogf(KLOG_OK, "vfs: root mounted from %s", vfs_root_device_name());
