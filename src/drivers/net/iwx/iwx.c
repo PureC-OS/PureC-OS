@@ -44,8 +44,8 @@
 #include "net/802.11/include/802.h"
 #include "net/core/net_device.h"
 #include "net/wifi/wifi.h"
-#include "boot/install_source.h"
 #include "fs/vfs.h"
+#include "kernel/module/firmware.h"
 
 #define IWX_DEVICE_FAMILY_AX210 2
 #define IWX_CFG_MAC_TYPE_SO 0x37
@@ -63,7 +63,6 @@
 #define IWX_PAGE_SIZE 4096
 #define IWX_FW_NAME "iwx-so-a0-hr-b0-77"
 #define IWX_FW_PATH "/lib/firmware/" IWX_FW_NAME
-#define IWX_FW_MAX_SIZE (4u * 1024u * 1024u)
 #define IWX_NUM_2GHZ_CHANNELS 14
 #define IWX_NUM_5GHZ_CHANNELS 37
 #define IWX_NCHAN (IWX_NUM_2GHZ_CHANNELS + IWX_NUM_5GHZ_CHANNELS)
@@ -920,60 +919,23 @@ parse_out:
 
 static bool iwx_load_firmware_file(struct iwx_sc *sc)
 {
-    const void *addr = NULL;
-    uint64_t size = 0;
-    if (boot_get_module(IWX_FW_PATH, &addr, &size) && addr && size) {
-        sc->fw_raw = addr;
-        sc->fw_size = size;
-        klogf(KLOG_INFO, "iwx: firmware from boot module %s (%llu bytes)", IWX_FW_PATH,
-              (unsigned long long)size);
-        return true;
-    }
-    klogf(KLOG_INFO, "iwx: no boot module %s, waiting for root fs", IWX_FW_PATH);
     for (int i = 0; i < 150 && !vfs_is_root_mounted(); i++)
         scheduler_sleep(200);
     if (!vfs_is_root_mounted()) {
         klogf(KLOG_ERROR, "iwx: root fs not mounted after 30 s");
         return false;
     }
-    int32_t fd = vfs_open(IWX_FW_PATH);
-    if (fd < 0) {
-        klogf(KLOG_ERROR, "iwx: cannot open %s (%d)", IWX_FW_PATH, fd);
+    void *fw = NULL;
+    uint64_t size = 0;
+    if (!firmware_load(IWX_FW_NAME, &fw, &size)) {
+        klogf(KLOG_ERROR, "iwx: cannot load firmware %s", IWX_FW_PATH);
         return false;
     }
-    uint64_t pa = pmm_allocate_contiguous(IWX_FW_MAX_SIZE / IWX_PAGE_SIZE);
-    if (!pa) {
-        klogf(KLOG_ERROR, "iwx: no memory for firmware buffer");
-        vfs_close(fd);
-        return false;
-    }
-    uint8_t *buf = pmm_physical_to_virtual(pa);
-    uint64_t total = 0;
-    for (;;) {
-        uint32_t chunk = 65536;
-        if (total + chunk > IWX_FW_MAX_SIZE)
-            chunk = (uint32_t)(IWX_FW_MAX_SIZE - total);
-        if (chunk == 0) {
-            klogf(KLOG_ERROR, "iwx: firmware file larger than %u bytes", IWX_FW_MAX_SIZE);
-            vfs_close(fd);
-            return false;
-        }
-        int32_t n = vfs_read(fd, buf + total, chunk);
-        if (n < 0) {
-            klogf(KLOG_ERROR, "iwx: read error %d at %llu", n, (unsigned long long)total);
-            vfs_close(fd);
-            return false;
-        }
-        if (n == 0)
-            break;
-        total += (uint64_t)n;
-    }
-    vfs_close(fd);
-    sc->fw_raw = buf;
-    sc->fw_size = total;
-    klogf(KLOG_INFO, "iwx: firmware from vfs %s (%llu bytes)", IWX_FW_PATH,
-          (unsigned long long)total);
-    return total > 0;
+    sc->fw_raw = fw;
+    sc->fw_size = size;
+    klogf(KLOG_INFO, "iwx: firmware %s (%llu bytes)", IWX_FW_PATH,
+          (unsigned long long)size);
+    return true;
 }
 
 static int iwx_set_hw_ready(struct iwx_sc *sc)

@@ -56,6 +56,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/process/program_alias.c \
 	kernel/process/elf.c \
 	kernel/module/kmod_so.c \
+	kernel/module/firmware.c \
 	kernel/random/krandom.c \
 	kernel/time/civil.c \
 	kernel/time/rtc.c \

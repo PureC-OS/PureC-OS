@@ -5,6 +5,7 @@
 #include "../../fs/initramfs.h"
 #include "../../fs/vfs.h"
 #include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"
 #include "../diagnostics/klog.h"
 #include "../module/kmod_so.h"
@@ -14,8 +15,7 @@
 
 #define DEVMAN_SO_CHUNK 1048576U
 
-static const char *const devman_module_dirs[] = {"/lib/modules",
-                                                 "/bin/modules"};
+extern const char kernel_version[];
 
 static struct device_info g_devices[DEVICE_MANAGER_MAX_DEVICES];
 static uint32_t g_device_count = 0;
@@ -960,7 +960,7 @@ static bool devman_load_so(struct device_driver *drv, const char *path)
 }
 
 static char *devman_so_path(const char *elf, const char *directory,
-                            uint64_t *phys_out, uint64_t *pages)
+                            const char *subdirectory)
 {
   size_t len = strlen(elf);
   if (len < 5 || strcmp(elf + len - 4, ".elf") != 0)
@@ -970,19 +970,23 @@ static char *devman_so_path(const char *elf, const char *directory,
     if (*c == '/')
       base = c + 1;
   size_t dir_len = strlen(directory);
+  size_t sub_len = subdirectory ? strlen(subdirectory) + 1 : 0;
   size_t base_len = strlen(base) - 4;
-  size_t total = dir_len + 1 + base_len + 4;
-  uint64_t count = (total + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
-  uint64_t phys = pmm_allocate_contiguous(count);
-  if (!phys)
+  char *out = kmalloc(dir_len + 1 + sub_len + base_len + 4);
+  if (!out)
     return 0;
-  char *out = (char *)pmm_physical_to_virtual(phys);
+  size_t at = 0;
   memcpy(out, directory, dir_len);
-  out[dir_len] = '/';
-  memcpy(out + dir_len + 1, base, base_len);
-  memcpy(out + dir_len + 1 + base_len, ".so", 4);
-  *phys_out = phys;
-  *pages = count;
+  at = dir_len;
+  out[at++] = '/';
+  if (subdirectory)
+  {
+    memcpy(out + at, subdirectory, sub_len - 1);
+    at += sub_len - 1;
+    out[at++] = '/';
+  }
+  memcpy(out + at, base, base_len);
+  memcpy(out + at + base_len, ".so", 4);
   return out;
 }
 
@@ -990,16 +994,14 @@ static bool devman_probe_so(struct device_driver *drv)
 {
   if (!drv->module_path)
     return false;
-  for (uint32_t d = 0;
-       d < sizeof(devman_module_dirs) / sizeof(devman_module_dirs[0]); d++)
+  const char *versions[] = {kernel_version, 0};
+  for (uint32_t d = 0; d < sizeof(versions) / sizeof(versions[0]); d++)
   {
-    uint64_t path_phys = 0, path_pages = 0;
-    char *path = devman_so_path(drv->module_path, devman_module_dirs[d],
-                                &path_phys, &path_pages);
+    char *path = devman_so_path(drv->module_path, "/lib/modules", versions[d]);
     if (!path)
       return false;
     bool loaded = devman_load_so(drv, path);
-    pmm_free_contiguous(path_phys, path_pages);
+    kfree(path);
     if (loaded)
       return true;
   }
