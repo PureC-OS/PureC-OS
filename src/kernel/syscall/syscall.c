@@ -5,6 +5,7 @@
 #include <io/storage/storage_probe.h>
 #include <drivers/usb/ehci.h>
 #include <drivers/usb/xhci.h>
+#include <fs/initramfs.h>
 #include <fs/vfs.h>
 #include <fs/vfs_fat32.h>
 #include <kernel/trace/trace.h>
@@ -49,6 +50,34 @@ int64_t syscall_handler(struct syscall_regs *r)
   return ret;
 }
 
+static bool disk_root_has_init(void)
+{
+  struct ext2_stat_info info;
+  return vfs_ext2_stat("/sbin/init", &info) >= 0 ||
+         vfs_ext2_stat("/bin/init", &info) >= 0;
+}
+
+static void root_switch_from_initramfs(void)
+{
+  if (!initramfs_is_mounted())
+    return;
+  if (!disk_root_has_init())
+  {
+    klogf(KLOG_ERROR,
+          "initramfs: %s has no /sbin/init or /bin/init, root not switched",
+          vfs_root_device_name());
+    return;
+  }
+  uint64_t freed = initramfs_release();
+  if (!freed)
+  {
+    klog(KLOG_ERROR, "initramfs: released, but pages could not be returned");
+    return;
+  }
+  klogf(KLOG_OK, "initramfs: switched root to %s, freed %llu KiB",
+        vfs_root_device_name(), (unsigned long long)(freed / 1024));
+}
+
 void syscall_init(void)
 {
   static bool filesystem_checked;
@@ -72,7 +101,6 @@ void syscall_init(void)
     boot_diag_checkpoint(BOOT_STAGE_SYSCALLS,
                          "storage: initializing block transports");
     (void)block_device_init();
-    vfs_fat32_mount_boot();
     struct ahci_probe_stats ahci_stats;
     struct xhci_probe_stats xhci_stats;
     struct ehci_probe_stats ehci_stats;
@@ -105,6 +133,8 @@ void syscall_init(void)
     if (vfs_mount_root())
     {
       klogf(KLOG_OK, "vfs: root mounted from %s", vfs_root_device_name());
+      root_switch_from_initramfs();
+      vfs_fat32_mount_boot();
       audio_restore_system_settings();
       wallclock_load_zone();
       {
@@ -169,6 +199,7 @@ void syscall_init(void)
     }
     else
     {
+      vfs_fat32_mount_boot();
       klog(KLOG_WARN, "vfs: no ext2 root found (use 'install' or "
                       "'mkfs' to create)");
     }
