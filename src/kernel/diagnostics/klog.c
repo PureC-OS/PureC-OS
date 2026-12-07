@@ -288,7 +288,7 @@ void klog_init(void)
     vga_clear();
   }
 
-  klog(KLOG_INFO, "PureC OS 64-bit kernel v2.1.0 booting...");
+  klog(KLOG_INFO, "PureC OS 64-bit kernel v2.2.0 booting...");
   if (gop_is_available())
   {
     uint32_t w = gop_get_width();
