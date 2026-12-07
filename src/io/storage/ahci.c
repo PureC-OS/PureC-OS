@@ -1,6 +1,7 @@
 #include <arch/arch.h>
 #include "ahci.h"
 
+#include "block_device.h"
 #include "storage_probe.h"
 #include "../../drivers/pci/pci.h"
 #include "../../arch/x86_64/mmio.h"
@@ -515,4 +516,36 @@ void ahci_get_probe_stats(struct ahci_probe_stats *stats)
 {
     if (stats)
         *stats = probe_stats;
+}
+
+static void ahci_report(void)
+{
+    struct ahci_probe_stats stats;
+    ahci_get_probe_stats(&stats);
+    klogf(KLOG_INFO, "ahci: %u SATA disk(s) identified", ahci_device_count());
+    klogf(KLOG_DEBUG,
+          "ahci: controllers=%u ports=%u sata=%u identify_failures=%u",
+          stats.controllers, stats.implemented_ports, stats.sata_ports,
+          stats.identify_failures);
+}
+
+static struct block_driver ahci_driver = {
+    .name = "ahci",
+    .order = 1,
+    .flags = BLOCK_DRIVER_FIXED,
+    .max_run_sectors = AHCI_MAX_SECTORS,
+    .init = ahci_init,
+    .device_count = ahci_device_count,
+    .get_device_info = ahci_get_device_info,
+    .select_device = ahci_select_device,
+    .read_sectors = ahci_read_sectors,
+    .write_sectors = ahci_write_sectors,
+    .flush = ahci_flush,
+    .device_name = ahci_device_name,
+    .report = ahci_report,
+};
+
+void module_init(void)
+{
+    (void)block_driver_register(&ahci_driver);
 }

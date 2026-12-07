@@ -1,10 +1,15 @@
 #include "usb_mouse.h"
 
 #include "ps2_mouse.h"
-#include "../usb/xhci.h"
 #include "../../kernel/diagnostics/klog.h"
 
 static struct usb_mouse_info info;
+static void (*poll_hook)(void);
+
+void usb_mouse_set_poll(void (*poll)(void))
+{
+    poll_hook = poll;
+}
 
 void usb_mouse_attach(uint16_t vendor_id, uint16_t product_id, uint8_t port)
 {
@@ -38,8 +43,8 @@ void usb_mouse_report(const uint8_t *report, uint32_t length)
 
 void usb_mouse_poll(void)
 {
-    if (info.connected)
-        xhci_poll_mouse();
+    if (info.connected && poll_hook)
+        poll_hook();
 }
 
 struct usb_mouse_info usb_mouse_get_info(void) { return info; }

@@ -1,17 +1,15 @@
 #include "block_device.h"
-#include "ahci.h"
-#include "ata_pio.h"
 #include "../io_sched.h"
-#include "../../drivers/usb/xhci.h"
-#include "../../drivers/usb/ehci.h"
 #include "../../lib/string.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../kernel/sync/sleeplock.h"
 #include "../../drivers/interrupts/timer.h"
+#include "../../mm/kmalloc.h"
 
-#define BLOCK_TRANSPORT_NONE 0
+typedef void (*usb_status_fn)(struct usb_scan_status *status, bool verbose);
 
-static uint8_t active_transport;
+static struct block_driver *drivers;
+static struct block_driver *active_driver;
 static uint32_t active_index;
 static bool initialization_complete;
 static bool initialization_result;
@@ -20,6 +18,8 @@ static volatile uint32_t exclusive_io_count;
 static uint64_t next_hotplug_scan;
 static bool preferred_usb_valid;
 static char preferred_usb_serial[STORAGE_SERIAL_CAPACITY];
+static usb_status_fn *usb_status_hooks;
+static uint32_t usb_status_count;
 
 static void usb_rescan_lock(void)
 {
@@ -30,11 +30,45 @@ static void usb_rescan_unlock(void)
 {
     sleeplock_unlock(&usb_rescan_busy);
 }
+
 static uint8_t usb_bounce[BLOCK_MULTI_MAX_SECTORS * BLOCK_SECTOR_SIZE]
     __attribute__((aligned(65536)));
 
-static bool usb_write_run(bool ehci, uint32_t lba, const uint8_t *src,
-                          uint32_t count)
+static bool driver_usb(const struct block_driver *driver)
+{
+    return driver && (driver->flags & BLOCK_DRIVER_USB);
+}
+
+static uint32_t driver_count(const struct block_driver *driver)
+{
+    return driver->device_count ? driver->device_count() : 0;
+}
+
+static uint32_t driver_base(const struct block_driver *driver)
+{
+    uint32_t base = 0;
+    for (const struct block_driver *d = drivers; d && d != driver; d = d->next)
+        base += driver_count(d);
+    return base;
+}
+
+static struct block_driver *locate(uint32_t index, uint32_t *local)
+{
+    for (struct block_driver *d = drivers; d; d = d->next)
+    {
+        uint32_t count = driver_count(d);
+        if (index < count)
+        {
+            *local = index;
+            return d;
+        }
+        index -= count;
+    }
+    return 0;
+}
+
+static bool usb_write_run(struct block_driver *driver, uint32_t lba,
+                          const uint8_t *src, uint32_t count)
 {
     while (count)
     {
@@ -42,9 +76,7 @@ static bool usb_write_run(bool ehci, uint32_t lba, const uint8_t *src,
                          ? BLOCK_MULTI_MAX_SECTORS
                          : count;
         memcpy(usb_bounce, src, (uint64_t)n * BLOCK_SECTOR_SIZE);
-        bool ok = ehci ? ehci_write_sectors(lba, usb_bounce, n)
-                       : xhci_write_sectors(lba, usb_bounce, n);
-        if (!ok)
+        if (!driver->write_sectors(lba, usb_bounce, n))
             return false;
         lba += n;
         src += (uint64_t)n * BLOCK_SECTOR_SIZE;
@@ -53,17 +85,15 @@ static bool usb_write_run(bool ehci, uint32_t lba, const uint8_t *src,
     return true;
 }
 
-static bool usb_read_run(bool ehci, uint32_t lba, uint8_t *dst,
-                         uint32_t count)
+static bool usb_read_run(struct block_driver *driver, uint32_t lba,
+                         uint8_t *dst, uint32_t count)
 {
     while (count)
     {
         uint32_t n = count > BLOCK_MULTI_MAX_SECTORS
                          ? BLOCK_MULTI_MAX_SECTORS
                          : count;
-        bool ok = ehci ? ehci_read_sectors(lba, usb_bounce, n)
-                       : xhci_read_sectors(lba, usb_bounce, n);
-        if (!ok)
+        if (!driver->read_sectors(lba, usb_bounce, n))
             return false;
         memcpy(dst, usb_bounce, (uint64_t)n * BLOCK_SECTOR_SIZE);
         lba += n;
@@ -98,52 +128,138 @@ bool block_device_is_ready(void)
     return initialization_complete;
 }
 
+static bool driver_start(struct block_driver *driver)
+{
+    bool available = false;
+    if (driver->init)
+    {
+        klogf(KLOG_INFO, "storage init: probing %s", driver->name);
+        available = driver->init(driver_base(driver));
+        klogf(KLOG_INFO, "storage init: %s complete, disks=%u", driver->name,
+              driver_count(driver));
+    }
+    return available && driver_count(driver) > 0;
+}
+
+static void select_default(struct block_driver *driver)
+{
+    if (active_driver || !driver)
+        return;
+    active_driver = driver;
+    active_index = 0;
+    if (driver->select_device)
+        (void)driver->select_device(0);
+}
+
+bool block_driver_register(struct block_driver *driver)
+{
+    if (!driver || !driver->name || !driver->read_sectors ||
+        !driver->write_sectors)
+        return false;
+    for (struct block_driver *d = drivers; d; d = d->next)
+        if (d == driver)
+            return false;
+    struct block_driver **link = &drivers;
+    while (*link && (*link)->order <= driver->order)
+        link = &(*link)->next;
+    driver->next = *link;
+    *link = driver;
+    klogf(KLOG_OK, "storage: registered block driver %s", driver->name);
+    if (initialization_complete)
+    {
+        bool available = driver_start(driver);
+        if (available)
+        {
+            initialization_result = true;
+            select_default(driver);
+        }
+        if (driver->report)
+            driver->report();
+    }
+    return true;
+}
+
+bool block_driver_unregister(struct block_driver *driver)
+{
+    for (struct block_driver **link = &drivers; *link; link = &(*link)->next)
+    {
+        if (*link != driver)
+            continue;
+        if (active_driver == driver)
+            return false;
+        *link = driver->next;
+        driver->next = 0;
+        return true;
+    }
+    return false;
+}
+
+bool block_driver_register_usb_status(void (*fill)(struct usb_scan_status *status,
+                                                    bool verbose))
+{
+    if (!fill)
+        return false;
+    usb_status_fn *grown = krealloc(usb_status_hooks,
+                                    (usb_status_count + 1) * sizeof(*grown));
+    if (!grown)
+        return false;
+    usb_status_hooks = grown;
+    usb_status_hooks[usb_status_count++] = fill;
+    return true;
+}
+
+void block_device_usb_status(struct usb_scan_status *status, bool verbose)
+{
+    for (uint32_t i = 0; i < usb_status_count; i++)
+        usb_status_hooks[i](status, verbose);
+}
+
 bool block_device_init(void)
 {
     if (initialization_complete)
         return initialization_result;
-    klog(KLOG_INFO, "storage init: probing legacy ATA PIO");
-    bool ata_available = ata_pio_init();
-    klogf(KLOG_INFO, "storage init: ATA PIO complete, disks=%u", ata_pio_device_count());
-    klog(KLOG_INFO, "storage init: probing AHCI SATA");
-    bool ahci_available = ahci_init(ata_pio_device_count());
-    klogf(KLOG_INFO, "storage init: AHCI complete, disks=%u", ahci_device_count());
-    klog(KLOG_INFO, "storage init: probing xHCI USB");
-    bool usb_available = xhci_init(ata_pio_device_count() + ahci_device_count());
-    klogf(KLOG_INFO, "storage init: xHCI complete, disks=%u", xhci_device_count());
-    klog(KLOG_INFO, "storage init: probing EHCI USB 2.0");
-    bool ehci_available = ehci_init(ata_pio_device_count() + ahci_device_count() + xhci_device_count());
-    klogf(KLOG_INFO, "storage init: EHCI complete, disks=%u", ehci_device_count());
-    if (active_transport == BLOCK_TRANSPORT_NONE)
+    bool any = false;
+    for (struct block_driver *d = drivers; d; d = d->next)
     {
-        if (ata_available)
+        bool available = driver_start(d);
+        if (available)
         {
-            active_transport = STORAGE_TRANSPORT_ATA_PIO;
-            active_index = 0;
-            (void)ata_pio_select_device(0);
-        }
-        else if (ahci_available)
-        {
-            active_transport = STORAGE_TRANSPORT_AHCI;
-            active_index = 0;
-            (void)ahci_select_device(0);
-        }
-        else if (usb_available)
-        {
-            active_transport = STORAGE_TRANSPORT_USB_MSC;
-            active_index = 0;
-            (void)xhci_select_device(0);
-        }
-        else if (ehci_available)
-        {
-            active_transport = STORAGE_TRANSPORT_USB_EHCI;
-            active_index = 0;
-            (void)ehci_select_device(0);
+            any = true;
+            select_default(d);
         }
     }
-    initialization_result = ata_available || ahci_available || usb_available || ehci_available;
+    initialization_result = any;
     initialization_complete = true;
+    for (struct block_driver *d = drivers; d; d = d->next)
+        if (d->report)
+            d->report();
     return initialization_result;
+}
+
+static uint32_t usb_device_total(void)
+{
+    uint32_t total = 0;
+    for (struct block_driver *d = drivers; d; d = d->next)
+        if (driver_usb(d))
+            total += driver_count(d);
+    return total;
+}
+
+static bool select_in(struct block_driver *driver, uint32_t index)
+{
+    return driver->select_device && driver->select_device(index);
+}
+
+static void remember_usb(struct block_driver *driver, uint32_t index)
+{
+    struct storage_device_info info;
+    if (driver->get_device_info && driver->get_device_info(index, &info))
+    {
+        memset(preferred_usb_serial, 0, sizeof(preferred_usb_serial));
+        strncpy(preferred_usb_serial, info.serial,
+                sizeof(preferred_usb_serial) - 1);
+        preferred_usb_valid = true;
+    }
 }
 
 uint32_t block_device_rescan_usb(void)
@@ -151,10 +267,11 @@ uint32_t block_device_rescan_usb(void)
     if (block_device_exclusive_io_active())
     {
         klog(KLOG_INFO, "usb: rescan deferred during exclusive disk I/O");
-        return xhci_device_count() + ehci_device_count();
+        return usb_device_total();
     }
-    bool restore_usb = active_transport == STORAGE_TRANSPORT_USB_MSC || active_transport == STORAGE_TRANSPORT_USB_EHCI || preferred_usb_valid;
-    if (active_transport == STORAGE_TRANSPORT_USB_MSC || active_transport == STORAGE_TRANSPORT_USB_EHCI)
+    bool active_is_usb = driver_usb(active_driver);
+    bool restore_usb = active_is_usb || preferred_usb_valid;
+    if (active_is_usb)
     {
         uint32_t count = block_device_count();
         for (uint32_t index = 0; index < count; index++)
@@ -173,22 +290,26 @@ uint32_t block_device_rescan_usb(void)
     usb_rescan_lock();
     if (block_device_exclusive_io_active())
     {
-        uint32_t count = xhci_device_count() + ehci_device_count();
+        uint32_t count = usb_device_total();
         usb_rescan_unlock();
         return count;
     }
-    uint32_t fixed_count = ata_pio_device_count() + ahci_device_count();
-    (void)xhci_rescan(fixed_count);
-    (void)ehci_rescan(fixed_count + xhci_device_count());
+    for (struct block_driver *d = drivers; d; d = d->next)
+        if (driver_usb(d) && d->rescan)
+            (void)d->rescan(driver_base(d));
     bool restored_usb = false;
     if (restore_usb)
     {
-        active_transport = BLOCK_TRANSPORT_NONE;
+        active_driver = 0;
+        active_index = 0;
         uint32_t count = block_device_count();
         for (uint32_t index = 0; index < count; index++)
         {
             struct storage_device_info info;
-            if (block_device_get_info(index, &info) && (info.transport == STORAGE_TRANSPORT_USB_MSC || info.transport == STORAGE_TRANSPORT_USB_EHCI) && strcmp(info.serial, preferred_usb_serial) == 0)
+            uint32_t local;
+            struct block_driver *d = locate(index, &local);
+            if (d && driver_usb(d) && block_device_get_info(index, &info) &&
+                strcmp(info.serial, preferred_usb_serial) == 0)
             {
                 (void)block_device_select(index);
                 restored_usb = true;
@@ -196,22 +317,20 @@ uint32_t block_device_rescan_usb(void)
             }
         }
     }
-    if (active_transport == BLOCK_TRANSPORT_NONE && (!restore_usb || restored_usb))
+    if (!active_driver && (!restore_usb || restored_usb))
     {
-        if (xhci_device_count())
+        for (struct block_driver *d = drivers; d; d = d->next)
         {
-            active_transport = STORAGE_TRANSPORT_USB_MSC;
-            active_index = 0;
-            (void)xhci_select_device(0);
-        }
-        else if (ehci_device_count())
-        {
-            active_transport = STORAGE_TRANSPORT_USB_EHCI;
-            active_index = 0;
-            (void)ehci_select_device(0);
+            if (driver_usb(d) && driver_count(d))
+            {
+                active_driver = d;
+                active_index = 0;
+                (void)select_in(d, 0);
+                break;
+            }
         }
     }
-    uint32_t result = xhci_device_count() + ehci_device_count();
+    uint32_t result = usb_device_total();
     usb_rescan_unlock();
     return result;
 }
@@ -224,7 +343,11 @@ void block_device_poll_usb_hotplug(void)
     if (now < next_hotplug_scan)
         return;
     next_hotplug_scan = now + 1000;
-    if (!xhci_topology_changed() && !ehci_topology_changed())
+    bool changed = false;
+    for (struct block_driver *d = drivers; d; d = d->next)
+        if (d->topology_changed && d->topology_changed())
+            changed = true;
+    if (!changed)
         return;
     klog(KLOG_INFO, "usb: port topology changed, rescanning controllers");
     uint32_t count = block_device_rescan_usb();
@@ -234,7 +357,10 @@ void block_device_poll_usb_hotplug(void)
 uint32_t block_device_count(void)
 {
     (void)block_device_init();
-    return ata_pio_device_count() + ahci_device_count() + xhci_device_count() + ehci_device_count();
+    uint32_t total = 0;
+    for (struct block_driver *d = drivers; d; d = d->next)
+        total += driver_count(d);
+    return total;
 }
 
 bool block_device_get_info(uint32_t index, struct storage_device_info *info)
@@ -242,36 +368,11 @@ bool block_device_get_info(uint32_t index, struct storage_device_info *info)
     if (!info)
         return false;
     (void)block_device_init();
-    uint32_t ata_count = ata_pio_device_count();
-    uint32_t ahci_count = ahci_device_count();
-    uint32_t xhci_count = xhci_device_count();
-    bool status;
-    uint8_t transport;
-    uint32_t transport_index;
-    if (index < ata_count)
-    {
-        status = ata_pio_get_device_info(index, info);
-        transport = STORAGE_TRANSPORT_ATA_PIO;
-        transport_index = index;
-    }
-    else if (index - ata_count < ahci_count)
-    {
-        transport_index = index - ata_count;
-        status = ahci_get_device_info(transport_index, info);
-        transport = STORAGE_TRANSPORT_AHCI;
-    }
-    else if (index - ata_count - ahci_count < xhci_count)
-    {
-        transport_index = index - ata_count - ahci_count;
-        status = xhci_get_device_info(transport_index, info);
-        transport = STORAGE_TRANSPORT_USB_MSC;
-    }
-    else
-    {
-        transport_index = index - ata_count - ahci_count - xhci_count;
-        status = ehci_get_device_info(transport_index, info);
-        transport = STORAGE_TRANSPORT_USB_EHCI;
-    }
+    uint32_t local;
+    struct block_driver *driver = locate(index, &local);
+    if (!driver || !driver->get_device_info)
+        return false;
+    bool status = driver->get_device_info(local, info);
     if (status)
     {
         if (info->sector_size == 0)
@@ -280,7 +381,7 @@ bool block_device_get_info(uint32_t index, struct storage_device_info *info)
                   info->name, BLOCK_SECTOR_SIZE);
             info->sector_size = BLOCK_SECTOR_SIZE;
         }
-        info->selected = active_transport == transport && active_index == transport_index;
+        info->selected = active_driver == driver && active_index == local;
     }
     return status;
 }
@@ -320,94 +421,30 @@ int32_t block_device_list(struct storage_device_info *devices, uint32_t capacity
 bool block_device_select(uint32_t index)
 {
     (void)block_device_init();
-    uint32_t ata_count = ata_pio_device_count();
-    if (index < ata_count)
-    {
-        if (!ata_pio_select_device(index))
-            return false;
-        active_transport = STORAGE_TRANSPORT_ATA_PIO;
-        active_index = index;
-        preferred_usb_valid = false;
-        return true;
-    }
-    uint32_t ahci_count = ahci_device_count();
-    uint32_t xhci_count = xhci_device_count();
-    uint32_t relative = index - ata_count;
-    if (relative < ahci_count)
-    {
-        if (!ahci_select_device(relative))
-            return false;
-        active_transport = STORAGE_TRANSPORT_AHCI;
-        active_index = relative;
-        preferred_usb_valid = false;
-        return true;
-    }
-    uint32_t usb_index = relative - ahci_count;
-    if (usb_index < xhci_count)
-    {
-        if (!xhci_select_device(usb_index))
-            return false;
-        active_transport = STORAGE_TRANSPORT_USB_MSC;
-        active_index = usb_index;
-        struct storage_device_info info;
-        if (xhci_get_device_info(usb_index, &info))
-        {
-            memset(preferred_usb_serial, 0, sizeof(preferred_usb_serial));
-            strncpy(preferred_usb_serial, info.serial,
-                    sizeof(preferred_usb_serial) - 1);
-            preferred_usb_valid = true;
-        }
-        return true;
-    }
-    uint32_t ehci_index = usb_index - xhci_count;
-    if (!ehci_select_device(ehci_index))
+    uint32_t local;
+    struct block_driver *driver = locate(index, &local);
+    if (!driver || !select_in(driver, local))
         return false;
-    active_transport = STORAGE_TRANSPORT_USB_EHCI;
-    active_index = ehci_index;
-    struct storage_device_info info;
-    if (ehci_get_device_info(ehci_index, &info))
-    {
-        memset(preferred_usb_serial, 0, sizeof(preferred_usb_serial));
-        strncpy(preferred_usb_serial, info.serial,
-                sizeof(preferred_usb_serial) - 1);
-        preferred_usb_valid = true;
-    }
+    active_driver = driver;
+    active_index = local;
+    if (driver_usb(driver))
+        remember_usb(driver, local);
+    else
+        preferred_usb_valid = false;
     return true;
 }
 
-static bool fixed_transport(uint8_t transport)
+static bool fixed_run(struct block_driver *driver, bool write, uint32_t lba,
+                      uint8_t *buffer, uint32_t count)
 {
-    return transport == STORAGE_TRANSPORT_AHCI || transport == STORAGE_TRANSPORT_ATA_PIO;
-}
-
-static bool fixed_sector_op(bool write, uint32_t lba, void *buffer)
-{
-    if (active_transport == STORAGE_TRANSPORT_AHCI)
-        return write ? ahci_write_sector(lba, buffer) : ahci_read_sector(lba, buffer);
-    if (active_transport == STORAGE_TRANSPORT_ATA_PIO)
-        return write ? ata_pio_write_sector(lba, buffer) : ata_pio_read_sector(lba, buffer);
-    return false;
-}
-
-#define AHCI_RUN_SECTORS 256U
-
-static bool fixed_run(bool write, uint32_t lba, uint8_t *buffer, uint32_t count)
-{
-    if (!fixed_transport(active_transport))
-        return false;
-    bool ahci = active_transport == STORAGE_TRANSPORT_AHCI;
+    uint32_t limit = driver->max_run_sectors ? driver->max_run_sectors
+                                             : IO_LOCK_CHUNK_SECTORS;
     while (count)
     {
-        uint32_t limit = ahci ? AHCI_RUN_SECTORS : IO_LOCK_CHUNK_SECTORS;
         uint32_t chunk = count > limit ? limit : count;
         bool held = io_dev_lock();
-        bool ok = true;
-        if (ahci)
-            ok = write ? ahci_write_sectors(lba, buffer, chunk)
-                       : ahci_read_sectors(lba, buffer, chunk);
-        else
-            for (uint32_t done = 0; done < chunk && ok; done++)
-                ok = fixed_sector_op(write, lba + done, buffer + done * BLOCK_SECTOR_SIZE);
+        bool ok = write ? driver->write_sectors(lba, buffer, chunk)
+                        : driver->read_sectors(lba, buffer, chunk);
         io_dev_unlock(held);
         if (!ok)
             return false;
@@ -420,12 +457,12 @@ static bool fixed_run(bool write, uint32_t lba, uint8_t *buffer, uint32_t count)
     return true;
 }
 
-static bool usb_run(bool write, uint32_t lba, void *buffer, uint32_t count)
+static bool usb_run(struct block_driver *driver, bool write, uint32_t lba,
+                    void *buffer, uint32_t count)
 {
-    bool ehci = active_transport == STORAGE_TRANSPORT_USB_EHCI;
     usb_rescan_lock();
-    bool ok = write ? usb_write_run(ehci, lba, buffer, count)
-                    : usb_read_run(ehci, lba, buffer, count);
+    bool ok = write ? usb_write_run(driver, lba, buffer, count)
+                    : usb_read_run(driver, lba, buffer, count);
     usb_rescan_unlock();
     if (ok)
     {
@@ -439,12 +476,11 @@ static bool block_run(bool write, uint32_t lba, void *buffer, uint32_t count)
 {
     if (!count)
         return true;
-    if (!buffer)
+    if (!buffer || !active_driver)
         return false;
-    if (active_transport == STORAGE_TRANSPORT_USB_EHCI ||
-        active_transport == STORAGE_TRANSPORT_USB_MSC)
-        return usb_run(write, lba, buffer, count);
-    return fixed_run(write, lba, (uint8_t *)buffer, count);
+    if (driver_usb(active_driver))
+        return usb_run(active_driver, write, lba, buffer, count);
+    return fixed_run(active_driver, write, lba, (uint8_t *)buffer, count);
 }
 
 bool block_device_read(uint32_t lba, void *buffer)
@@ -468,93 +504,64 @@ bool block_device_write_sectors(uint32_t lba, const void *buffer,
     return block_run(true, lba, (void *)buffer, count);
 }
 
-static bool select_transport(uint8_t transport, uint32_t index)
-{
-    switch (transport)
-    {
-    case STORAGE_TRANSPORT_ATA_PIO:
-        return ata_pio_select_device(index);
-    case STORAGE_TRANSPORT_AHCI:
-        return ahci_select_device(index);
-    case STORAGE_TRANSPORT_USB_MSC:
-        return xhci_select_device(index);
-    case STORAGE_TRANSPORT_USB_EHCI:
-        return ehci_select_device(index);
-    default:
-        return false;
-    }
-}
-
-static bool usb_raw_run(uint8_t transport, uint32_t transport_index, bool write,
-                        uint32_t lba, void *buffer, uint32_t count)
-{
-    usb_rescan_lock();
-    uint8_t saved_transport = active_transport;
-    uint32_t saved_index = active_index;
-    bool ok = select_transport(transport, transport_index);
-    if (ok)
-    {
-        bool ehci = transport == STORAGE_TRANSPORT_USB_EHCI;
-        ok = write ? usb_write_run(ehci, lba, buffer, count)
-                   : usb_read_run(ehci, lba, buffer, count);
-        if (saved_transport == STORAGE_TRANSPORT_USB_MSC || saved_transport == STORAGE_TRANSPORT_USB_EHCI)
-            (void)select_transport(saved_transport, saved_index);
-    }
-    active_transport = saved_transport;
-    active_index = saved_index;
-    usb_rescan_unlock();
-    return ok;
-}
-
 bool block_device_raw_run(uint32_t device_index, bool write, uint32_t lba,
                           void *buffer, uint32_t count)
 {
     if (!buffer || !count)
         return false;
-    uint32_t ata_count = ata_pio_device_count();
-    uint32_t ahci_count = ahci_device_count();
-    uint8_t transport;
-    uint32_t transport_index;
-    if (device_index < ata_count)
+    uint32_t local;
+    struct block_driver *driver = locate(device_index, &local);
+    if (!driver)
+        return false;
+    struct block_driver *saved_driver = active_driver;
+    uint32_t saved_index = active_index;
+    bool ok;
+    if (driver_usb(driver))
     {
-        transport = STORAGE_TRANSPORT_ATA_PIO;
-        transport_index = device_index;
-    }
-    else if (device_index - ata_count < ahci_count)
-    {
-        transport = STORAGE_TRANSPORT_AHCI;
-        transport_index = device_index - ata_count;
-    }
-    else
-    {
-        uint32_t usb_index = device_index - ata_count - ahci_count;
-        uint32_t xhci_count = xhci_device_count();
-        bool ok;
-        if (usb_index < xhci_count)
-            ok = usb_raw_run(STORAGE_TRANSPORT_USB_MSC, usb_index, write, lba, buffer, count);
-        else if (usb_index - xhci_count < ehci_device_count())
-            ok = usb_raw_run(STORAGE_TRANSPORT_USB_EHCI, usb_index - xhci_count, write, lba, buffer, count);
-        else
-            return false;
+        usb_rescan_lock();
+        saved_driver = active_driver;
+        saved_index = active_index;
+        ok = select_in(driver, local);
+        if (ok)
+        {
+            ok = write ? usb_write_run(driver, lba, buffer, count)
+                       : usb_read_run(driver, lba, buffer, count);
+            if (driver_usb(saved_driver))
+                (void)select_in(saved_driver, saved_index);
+        }
+        active_driver = saved_driver;
+        active_index = saved_index;
+        usb_rescan_unlock();
         if (ok)
             io_account(write, count);
         return ok;
     }
     bool held = io_dev_lock();
-    uint8_t saved_transport = active_transport;
-    uint32_t saved_index = active_index;
-    bool selected = select_transport(transport, transport_index);
-    bool ok = selected;
-    if (selected)
+    saved_driver = active_driver;
+    saved_index = active_index;
+    ok = select_in(driver, local);
+    if (ok)
     {
-        active_transport = transport;
-        active_index = transport_index;
-        for (uint32_t done = 0; done < count && ok; done++)
-            ok = fixed_sector_op(write, lba + done, (uint8_t *)buffer + done * BLOCK_SECTOR_SIZE);
-        active_transport = saved_transport;
+        uint32_t limit = driver->max_run_sectors ? driver->max_run_sectors
+                                                 : IO_LOCK_CHUNK_SECTORS;
+        uint32_t done = 0;
+        while (done < count && ok)
+        {
+            uint32_t chunk = count - done > limit ? limit : count - done;
+            ok = write ? driver->write_sectors(lba + done,
+                                               (uint8_t *)buffer +
+                                                   (uint64_t)done * BLOCK_SECTOR_SIZE,
+                                               chunk)
+                       : driver->read_sectors(lba + done,
+                                              (uint8_t *)buffer +
+                                                  (uint64_t)done * BLOCK_SECTOR_SIZE,
+                                              chunk);
+            done += chunk;
+        }
+        active_driver = saved_driver;
         active_index = saved_index;
-        if (fixed_transport(saved_transport))
-            (void)select_transport(saved_transport, saved_index);
+        if (saved_driver && !driver_usb(saved_driver))
+            (void)select_in(saved_driver, saved_index);
     }
     io_dev_unlock(held);
     if (ok)
@@ -564,29 +571,23 @@ bool block_device_raw_run(uint32_t device_index, bool write, uint32_t lba,
 
 bool block_device_flush(void)
 {
-    if (fixed_transport(active_transport))
+    if (!active_driver)
+        return true;
+    if (!active_driver->flush)
+        return true;
+    if (!driver_usb(active_driver))
     {
         bool held = io_dev_lock();
-        bool ok = active_transport == STORAGE_TRANSPORT_AHCI ? ahci_flush() : ata_pio_flush();
+        bool ok = active_driver->flush();
         io_dev_unlock(held);
         return ok;
     }
-    if (active_transport == STORAGE_TRANSPORT_USB_MSC)
-        return xhci_flush_cache();
-    if (active_transport == STORAGE_TRANSPORT_USB_EHCI)
-        return ehci_flush_cache();
-    return true;
+    return active_driver->flush();
 }
 
 const char *block_device_name(void)
 {
-    if (active_transport == STORAGE_TRANSPORT_USB_EHCI)
-        return ehci_device_name();
-    if (active_transport == STORAGE_TRANSPORT_USB_MSC)
-        return xhci_device_name();
-    if (active_transport == STORAGE_TRANSPORT_AHCI)
-        return ahci_device_name();
-    if (active_transport == STORAGE_TRANSPORT_ATA_PIO)
-        return ata_pio_device_name();
+    if (active_driver && active_driver->device_name)
+        return active_driver->device_name();
     return "none";
 }
