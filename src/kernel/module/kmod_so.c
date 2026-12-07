@@ -1,5 +1,6 @@
 #include "kmod_so.h"
 #include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"
 #include "../../mm/vmm.h"
 #include "../diagnostics/klog.h"
@@ -8,11 +9,9 @@
 #define KSYM_MAGIC 0x505552454B53594DULL
 #define KSYM_NAME_LEN 56
 #define KSYM_CAP 8192
-#define KMOD_MAX 16
 #define KMOD_ALIGN 0x200000ULL
 #define KMOD_REGION_LIMIT 0x4000000ULL
 #define KMOD_UNWIND_CAP 511
-#define KMOD_MAX_LOADS 8
 
 #define KMOD_CLASS_64 2
 #define KMOD_DATA_LE 1
@@ -128,8 +127,44 @@ struct kmod_slot
 extern uint8_t __ksyms_area[];
 extern uint8_t _kernel_end[];
 
-static struct kmod_slot g_mods[KMOD_MAX];
+#define KMOD_INIT_SYMBOL "module_init"
+
+static struct kmod_slot *g_mods;
+static uint64_t g_mods_count;
+static uint64_t g_mods_cap;
 static uint64_t g_next;
+
+static struct kmod_slot *kmod_slot_find(const char *modname)
+{
+  for (uint64_t i = 0; i < g_mods_count; i++)
+    if (g_mods[i].used && strcmp(g_mods[i].name, modname) == 0)
+      return &g_mods[i];
+  return 0;
+}
+
+static struct kmod_slot *kmod_slot_alloc(void)
+{
+  for (uint64_t i = 0; i < g_mods_count; i++)
+    if (!g_mods[i].used)
+      return &g_mods[i];
+  if (g_mods_count == g_mods_cap)
+  {
+    uint64_t cap = g_mods_cap ? g_mods_cap * 2 : 16;
+    struct kmod_slot *grown = krealloc(g_mods, cap * sizeof(*grown));
+    if (!grown)
+      return 0;
+    g_mods = grown;
+    g_mods_cap = cap;
+  }
+  struct kmod_slot *slot = &g_mods[g_mods_count++];
+  memset(slot, 0, sizeof(*slot));
+  return slot;
+}
+
+bool kmod_is_loaded(const char *modname)
+{
+  return modname && kmod_slot_find(modname) != 0;
+}
 
 static const struct ksym_table *ksyms_table(void)
 {
@@ -469,13 +504,9 @@ static uint64_t kmod_region_base(void)
   return base;
 }
 
-uint64_t kmod_load_so(const char *modname, const void *image, uint64_t size)
+static uint64_t kmod_load_image(const char *modname, const void *image,
+                                uint64_t size, struct kmod_load *loads)
 {
-  if (!modname || !image || !kmod_syms_ready())
-  {
-    klog(KLOG_ERROR, "kmod: bad arguments or symbol table missing");
-    return 0;
-  }
   const uint8_t *bytes = (const uint8_t *)image;
   const struct kmod_ehdr *h = (const struct kmod_ehdr *)bytes;
   if (!kmod_valid_ehdr(h, size))
@@ -483,7 +514,6 @@ uint64_t kmod_load_so(const char *modname, const void *image, uint64_t size)
     klogf(KLOG_ERROR, "kmod: %s: not a 64-bit shared object", modname);
     return 0;
   }
-  struct kmod_load loads[KMOD_MAX_LOADS];
   uint64_t nloads = 0;
   uint64_t dyn_off = 0;
   uint64_t dyn_filesz = 0;
@@ -503,7 +533,7 @@ uint64_t kmod_load_so(const char *modname, const void *image, uint64_t size)
     }
     if (p.type != KMOD_LOAD)
       continue;
-    if (nloads >= KMOD_MAX_LOADS)
+    if (nloads >= h->phnum)
       return 0;
     if (p.filesz > p.memsz || p.offset > size || p.filesz > size - p.offset)
       return 0;
@@ -558,32 +588,52 @@ uint64_t kmod_load_so(const char *modname, const void *image, uint64_t size)
     klogf(KLOG_ERROR, "kmod: %s: image too large", modname);
     return 0;
   }
-  uint64_t unw_phys = pmm_allocate_page();
-  if (!unw_phys)
-    return 0;
-  uint64_t *unw = (uint64_t *)pmm_physical_to_virtual(unw_phys);
+  uint64_t block = pmm_allocate_contiguous(pages);
+  uint64_t unw_phys = 0;
+  uint64_t *unw = 0;
   uint64_t nunw = 0;
   bool failed = false;
-  for (uint64_t a = first; a < end; a += PMM_PAGE_SIZE)
+  if (block)
   {
-    uint64_t phys = pmm_allocate_page();
-    if (!phys || !vmm_map_page(as, a, phys, VMM_PAGE_WRITABLE | VMM_PAGE_NX))
+    memset(pmm_physical_to_virtual(block), 0, pages * PMM_PAGE_SIZE);
+    for (uint64_t n = 0; n < pages; n++)
+      if (!vmm_map_page(as, first + n * PMM_PAGE_SIZE,
+                        block + n * PMM_PAGE_SIZE,
+                        VMM_PAGE_WRITABLE | VMM_PAGE_NX))
+      {
+        failed = true;
+        break;
+      }
+    if (failed)
+      return 0;
+  }
+  else
+  {
+    unw_phys = pmm_allocate_page();
+    if (!unw_phys)
+      return 0;
+    unw = (uint64_t *)pmm_physical_to_virtual(unw_phys);
+    for (uint64_t a = first; a < end; a += PMM_PAGE_SIZE)
     {
-      if (phys)
-        pmm_free_page(phys);
-      failed = true;
-      break;
+      uint64_t phys = pmm_allocate_page();
+      if (!phys || !vmm_map_page(as, a, phys, VMM_PAGE_WRITABLE | VMM_PAGE_NX))
+      {
+        if (phys)
+          pmm_free_page(phys);
+        failed = true;
+        break;
+      }
+      unw[nunw++] = phys;
     }
-    unw[nunw++] = phys;
-  }
-  if (failed)
-  {
-    for (uint64_t i = 0; i < nunw; i++)
-      pmm_free_page(unw[i]);
+    if (failed)
+    {
+      for (uint64_t i = 0; i < nunw; i++)
+        pmm_free_page(unw[i]);
+      pmm_free_page(unw_phys);
+      return 0;
+    }
     pmm_free_page(unw_phys);
-    return 0;
   }
-  pmm_free_page(unw_phys);
   g_next = end;
   for (uint64_t i = 0; i < nloads; i++)
   {
@@ -619,36 +669,56 @@ uint64_t kmod_load_so(const char *modname, const void *image, uint64_t size)
     }
     vmm_protect_page(as, a, want);
   }
-  for (uint64_t i = 0; i < KMOD_MAX; i++)
+  struct kmod_slot *slot = kmod_slot_alloc();
+  if (!slot)
+    return 0;
+  slot->used = true;
+  strncpy(slot->name, modname, KMOD_NAME_CAP - 1);
+  slot->name[KMOD_NAME_CAP - 1] = 0;
+  slot->bias = bias;
+  slot->dyn = dyn;
+  klogf(KLOG_OK, "kmod: %s loaded at 0x%llx (%llu pages)", modname, bias,
+        pages);
+  return bias;
+}
+
+uint64_t kmod_load_so(const char *modname, const void *image, uint64_t size)
+{
+  if (!modname || !image || !kmod_syms_ready())
   {
-    if (!g_mods[i].used)
-    {
-      g_mods[i].used = true;
-      strncpy(g_mods[i].name, modname, KMOD_NAME_CAP - 1);
-      g_mods[i].name[KMOD_NAME_CAP - 1] = 0;
-      g_mods[i].bias = bias;
-      g_mods[i].dyn = dyn;
-      klogf(KLOG_OK, "kmod: %s loaded at 0x%llx (%llu pages)", modname, bias,
-            pages);
-      return bias;
-    }
+    klog(KLOG_ERROR, "kmod: bad arguments or symbol table missing");
+    return 0;
   }
-  return 0;
+  struct kmod_slot *known = kmod_slot_find(modname);
+  if (known)
+    return known->bias;
+  const struct kmod_ehdr *h = (const struct kmod_ehdr *)image;
+  if (size < sizeof(*h))
+    return 0;
+  struct kmod_load *loads = kmalloc((uint64_t)(h->phnum ? h->phnum : 1) *
+                                    sizeof(*loads));
+  if (!loads)
+    return 0;
+  uint64_t bias = kmod_load_image(modname, image, size, loads);
+  kfree(loads);
+  if (!bias)
+    return 0;
+  uint64_t init = kmod_get(modname, KMOD_INIT_SYMBOL);
+  if (init)
+    ((void (*)(void))init)();
+  return bias;
 }
 
 uint64_t kmod_get(const char *modname, const char *name)
 {
   if (!modname || !name)
     return 0;
-  for (uint64_t i = 0; i < KMOD_MAX; i++)
-  {
-    if (!g_mods[i].used || strcmp(g_mods[i].name, modname) != 0)
-      continue;
-    uint64_t value = 0;
-    if (kmod_self_lookup(vmm_kernel_address_space(), &g_mods[i].dyn,
-                         g_mods[i].bias, name, &value))
-      return value;
+  struct kmod_slot *slot = kmod_slot_find(modname);
+  if (!slot)
     return 0;
-  }
+  uint64_t value = 0;
+  if (kmod_self_lookup(vmm_kernel_address_space(), &slot->dyn, slot->bias,
+                       name, &value))
+    return value;
   return 0;
 }
