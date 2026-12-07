@@ -363,3 +363,30 @@ uint32_t pmm_frame_shared(uint64_t physical_address) {
   spin_unlock_irqrestore(&pmm_lock, irq_flags);
   return shared;
 }
+
+uint64_t pmm_release_range(uint64_t physical_base, uint64_t size) {
+  if (!size || physical_base > UINT64_MAX - size)
+    return 0;
+  uint64_t begin = (physical_base + PMM_PAGE_SIZE - 1) & ~(PMM_PAGE_SIZE - 1);
+  uint64_t end = (physical_base + size) & ~(PMM_PAGE_SIZE - 1);
+  if (end > PMM_MAX_PHYSICAL_BYTES)
+    end = PMM_MAX_PHYSICAL_BYTES;
+  if (begin >= end)
+    return 0;
+  uint64_t released = 0;
+  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
+  if (ready) {
+    for (uint64_t address = begin; address < end; address += PMM_PAGE_SIZE) {
+      uint64_t frame = address / PMM_PAGE_SIZE;
+      if (frame == 0 || frame >= frame_limit || !frame_is_used(frame))
+        continue;
+      clear_frame(frame);
+      free_frames++;
+      released++;
+      if (frame < allocation_cursor)
+        allocation_cursor = frame;
+    }
+  }
+  spin_unlock_irqrestore(&pmm_lock, irq_flags);
+  return released;
+}

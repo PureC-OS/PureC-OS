@@ -3,6 +3,7 @@
 #include "../kernel/diagnostics/klog.h"
 #include "../lib/string.h"
 #include "vfs.h"
+#include "../mm/pmm.h"
 
 #define CPIO_HEADER_SIZE 110u
 #define CPIO_ALIGNMENT 4u
@@ -183,6 +184,21 @@ bool initramfs_mount(void) {
 }
 
 bool initramfs_is_mounted(void) { return archive != 0; }
+
+uint64_t initramfs_release(void) {
+  if (!archive)
+    return 0;
+  const uint8_t *base = archive;
+  uint64_t size = archive_size;
+  archive = 0;
+  archive_size = 0;
+  file_count = 0;
+  memset(file_index, 0, sizeof(file_index));
+  uint64_t physical = pmm_virtual_to_physical((uint64_t)(uintptr_t)base);
+  if (!physical)
+    return 0;
+  return pmm_release_range(physical, size) * PMM_PAGE_SIZE;
+}
 
 bool initramfs_find(const char *path, const void **data, uint32_t *size) {
   if (!archive || !path || !data || !size)
