@@ -5,7 +5,7 @@ OBJ_DIR := $(BIN_DIR)/obj/fs/fat32
 MODULE_DIR := $(BIN_DIR)/modules
 TARGET_SO := $(MODULE_DIR)/fat32.so
 
-OBJECTS := $(OBJ_DIR)/fat32.o
+OBJECTS := $(OBJ_DIR)/fat32.o $(OBJ_DIR)/fat32_mount.o
 
 CPPFLAGS += -I$(ROOT_DIR)/src
 MOD_CFLAGS := $(KMOD_SO_CFLAGS)
