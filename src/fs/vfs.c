@@ -9,18 +9,11 @@ static mutex_t vfs_mutex;
 #include "../kernel/time/wallclock.h"
 #include "../lib/string.h"
 #include "../mm/pmm.h"
-#include "./ext2/include/ext2.h"
-#include "./ext2/include/ext2_block.h"
-#include "./ext2/include/ext2_debug.h"
-#include "./ext2/include/ext2_dir.h"
-#include "./ext2/include/ext2_inode.h"
-#include "./ext2/include/ext2_types.h"
+#include "fs_registry.h"
 #include "initramfs.h"
 #include "vfs.h"
 #include "vfs_alias.h"
 #include "vfs_backends.h"
-#include "vfs_fat32.h"
-#include "ext2/include/ext2_bcache.h"
 #include "vfs_mount.h"
 #include "vfs_path.h"
 #include "vfs_perm.h"
@@ -148,7 +141,8 @@ static void ensure_mounts(void) {
     return;
   }
   mounts_ready = true;
-  (void)vfs_mount_replace("/", &vfs_ext2_ops, 0, "ext2", 0);
+  (void)vfs_mount_replace("/", &vfs_initramfs_ops, 0, "initramfs",
+                          VFS_MOUNT_READ_ONLY);
   (void)vfs_mount_replace("/kernel", &vfs_kernelfs_ops, 0, "kernelfs",
                           VFS_MOUNT_READ_ONLY);
   (void)vfs_mount_replace("/dev", &vfs_devfs_ops, 0, "devfs", 0);
@@ -179,9 +173,14 @@ static void set_root_ops(uint8_t fs_type) {
   if (fs_type == VFS_FS_INITRAMFS)
     (void)vfs_mount_replace("/", &vfs_initramfs_ops, 0, "initramfs",
                             VFS_MOUNT_READ_ONLY);
-  else
-    (void)vfs_mount_replace("/", &vfs_ext2_ops, 0,
-                            ext2_is_mounted() ? ext2_device_name() : "ext2", 0);
+  else {
+    struct fs_driver *root = fs_driver_root();
+    if (root)
+      (void)vfs_mount_replace("/", root->ops, 0,
+                              root->device_name ? root->device_name()
+                                                : root->name,
+                              0);
+  }
   log_mount("/");
   sync_tmpfs_mounts();
 }
@@ -576,8 +575,10 @@ static struct vfs_handle *get_handle(int32_t descriptor) {
 
 const char *vfs_fs_type_name(uint8_t fs_type) {
   MUTEX_SCOPE(&vfs_mutex);
-  if (fs_type == VFS_FS_EXT2)
-    return "ext2";
+  if (fs_type == VFS_FS_EXT2) {
+    struct fs_driver *root = fs_driver_root();
+    return root ? root->name : "ext2";
+  }
   if (fs_type == VFS_FS_INITRAMFS)
     return "initramfs";
   return "unknown";
@@ -610,7 +611,7 @@ bool vfs_mount_root_with_fs(uint8_t fs_type) {
   MUTEX_SCOPE(&vfs_mutex);
   if (fs_type != VFS_FS_EXT2 && fs_type != VFS_FS_AUTO)
     return false;
-  if (ext2_init_root()) {
+  if (fs_driver_probe_root()) {
     set_root_ops(VFS_FS_EXT2);
     return true;
   }
@@ -621,14 +622,15 @@ bool vfs_is_root_mounted(void) {
   MUTEX_SCOPE(&vfs_mutex);
   if (vfs_active_fs == VFS_FS_INITRAMFS)
     return initramfs_is_mounted();
-  return ext2_is_mounted();
+  return fs_driver_root() != 0;
 }
 
 const char *vfs_root_device_name(void) {
   MUTEX_SCOPE(&vfs_mutex);
   if (vfs_active_fs == VFS_FS_INITRAMFS)
     return "initramfs";
-  return ext2_device_name();
+  struct fs_driver *root = fs_driver_root();
+  return root && root->device_name ? root->device_name() : "none";
 }
 
 static int32_t vfs_open_checked(const char *path, bool check) {
@@ -1570,8 +1572,9 @@ int32_t vfs_write_file(const char *path, const void *buffer, uint32_t count) {
   if (is_klog_path(resolved.path)) {
     if (count == 0)
       raw_log_truncate();
-    int32_t r = ext2_is_mounted()
-                    ? ext2_write_file(resolved.path, buffer, count)
+    struct fs_driver *root = fs_driver_root();
+    int32_t r = root && root->ops->write_file
+                    ? root->ops->write_file(0, resolved.path, buffer, count)
                     : FS_ERROR_NOT_FOUND;
     if (r >= 0) {
       (void)raw_log_write(buffer, count);
@@ -1601,8 +1604,9 @@ int32_t vfs_append_file(const char *path, const void *buffer, uint32_t count) {
   if (status < 0)
     return status;
   if (is_klog_path(resolved.path)) {
-    int32_t r = ext2_is_mounted()
-                    ? ext2_append_file(resolved.path, buffer, count)
+    struct fs_driver *root = fs_driver_root();
+    int32_t r = root && root->ops->append_file
+                    ? root->ops->append_file(0, resolved.path, buffer, count)
                     : FS_ERROR_NOT_FOUND;
     if (r >= 0) {
       (void)raw_log_write(buffer, count);
@@ -2027,19 +2031,14 @@ static int32_t make_super(const char *source, const char *fstype,
     *flags |= VFS_MOUNT_READ_ONLY;
   } else if (strcmp(fstype, "devtmpfs") == 0 || strcmp(fstype, "devfs") == 0) {
     ops = &vfs_devfs_ops;
-  } else if (strcmp(fstype, "ext2") == 0) {
-    if (!ext2_is_mounted() ||
-        strcmp(device_basename(source), ext2_device_name()) != 0)
-      return -KERR_NODEV;
-    ops = &vfs_ext2_ops;
-  } else if (strcmp(fstype, "vfat") == 0 || strcmp(fstype, "fat32") == 0) {
-    int32_t device = block_device_find(device_basename(source));
-    if (device < 0)
-      return -KERR_NODEV;
-    if (!vfs_fat32_open_device((uint32_t)device, &ops, &context))
-      return -KERR_BUSY;
   } else {
-    return -KERR_NODEV;
+    struct fs_driver *driver = fs_driver_request(fstype);
+    if (!driver || !driver->open_device)
+      return -KERR_NODEV;
+    if (block_device_find(device_basename(source)) < 0)
+      return -KERR_NODEV;
+    if (!driver->open_device(device_basename(source), &ops, &context))
+      return -KERR_BUSY;
   }
   struct vfs_super *super = vfs_super_create(ops, context, source, destroy);
   if (!super) {
@@ -2150,6 +2149,9 @@ int32_t vfs_format_device_ex(const char *device_name,
     return FS_ERROR_INVALID;
   if (fs_type != VFS_FS_EXT2)
     return FS_ERROR_UNSUPPORTED;
+  struct fs_driver *format = fs_driver_request("ext2");
+  if (!format || !format->format_device || !format->format_partition)
+    return FS_ERROR_UNSUPPORTED;
   uint32_t length = (uint32_t)strlen(device_name);
   uint32_t digits = 0;
   while (digits < length && device_name[length - 1 - digits] >= '0' &&
@@ -2165,11 +2167,11 @@ int32_t vfs_format_device_ex(const char *device_name,
     uint32_t number = 0;
     for (uint32_t i = base; i < length; i++)
       number = number * 10 + (uint32_t)(device_name[i] - '0');
-    return ext2_format_partition_device(disk, number, serial_confirmation,
-                                        erase_confirmation);
+    return format->format_partition(disk, number, serial_confirmation,
+                                    erase_confirmation);
   }
-  return ext2_format_device(device_name, serial_confirmation,
-                            erase_confirmation);
+  return format->format_device(device_name, serial_confirmation,
+                               erase_confirmation);
 }
 
 int32_t vfs_install_device(const char *device_name,
@@ -2292,7 +2294,8 @@ int32_t vfs_save_klog_to_device(const char *device, const char *path) {
     mounted = vfs_is_root_mounted();
   else {
     if (block_device_select((uint32_t)dev_idx)) {
-      if (ext2_mount_specific(device)) {
+      struct fs_driver *target = fs_driver_request("ext2");
+      if (target && target->mount_device && target->mount_device(device)) {
         set_root_ops(VFS_FS_EXT2);
         mounted = true;
       } else
@@ -2357,33 +2360,38 @@ int32_t vfs_save_klog_to_device(const char *device, const char *path) {
 
 int32_t vfs_ext2_stat(const char *path, struct ext2_stat_info *out) {
   MUTEX_SCOPE(&vfs_mutex);
-  if (vfs_active_fs != VFS_FS_EXT2 || !ext2_is_mounted())
+  struct fs_driver *root = fs_driver_root();
+  if (vfs_active_fs != VFS_FS_EXT2 || !root || !root->query)
     return FS_ERROR_UNSUPPORTED;
-  return ext2_stat_path(path, out);
+  return root->query(FS_QUERY_STAT_PATH, path, 0, out);
 }
 int32_t vfs_ext2_inode(uint32_t ino, struct ext2_stat_info *out) {
   MUTEX_SCOPE(&vfs_mutex);
-  if (vfs_active_fs != VFS_FS_EXT2 || !ext2_is_mounted())
+  struct fs_driver *root = fs_driver_root();
+  if (vfs_active_fs != VFS_FS_EXT2 || !root || !root->query)
     return FS_ERROR_UNSUPPORTED;
-  return ext2_stat_ino(ino, out);
+  return root->query(FS_QUERY_STAT_INODE, 0, ino, out);
 }
 int32_t vfs_ext2_super(struct ext2_super_info *out) {
   MUTEX_SCOPE(&vfs_mutex);
-  if (vfs_active_fs != VFS_FS_EXT2 || !ext2_is_mounted())
+  struct fs_driver *root = fs_driver_root();
+  if (vfs_active_fs != VFS_FS_EXT2 || !root || !root->query)
     return FS_ERROR_UNSUPPORTED;
-  return ext2_super_info(out);
+  return root->query(FS_QUERY_SUPER, 0, 0, out);
 }
 int32_t vfs_ext2_blocks(const char *path, struct ext2_blocks_info *out) {
   MUTEX_SCOPE(&vfs_mutex);
-  if (vfs_active_fs != VFS_FS_EXT2 || !ext2_is_mounted())
+  struct fs_driver *root = fs_driver_root();
+  if (vfs_active_fs != VFS_FS_EXT2 || !root || !root->query)
     return FS_ERROR_UNSUPPORTED;
-  return ext2_file_blocks(path, out);
+  return root->query(FS_QUERY_BLOCKS_PATH, path, 0, out);
 }
 int32_t vfs_ext2_inode_blocks(uint32_t ino, struct ext2_blocks_info *out) {
   MUTEX_SCOPE(&vfs_mutex);
-  if (vfs_active_fs != VFS_FS_EXT2 || !ext2_is_mounted())
+  struct fs_driver *root = fs_driver_root();
+  if (vfs_active_fs != VFS_FS_EXT2 || !root || !root->query)
     return FS_ERROR_UNSUPPORTED;
-  return ext2_inode_blocks(ino, out);
+  return root->query(FS_QUERY_BLOCKS_INODE, 0, ino, out);
 }
 
 static bool selftest_stat(const char *path, bool directory) {
@@ -2467,7 +2475,7 @@ void vfs_selftest(void) {
 
 int32_t vfs_sync(void) {
   MUTEX_SCOPE(&vfs_mutex);
-  return ext2_bcache_checkpoint() ? 0 : FS_ERROR_IO;
+  return fs_driver_checkpoint() ? 0 : FS_ERROR_IO;
 }
 
 static void vfs_writeback_thread(void *arg) {
@@ -2475,12 +2483,12 @@ static void vfs_writeback_thread(void *arg) {
   for (;;) {
     scheduler_sleep(1000);
     MUTEX_SCOPE(&vfs_mutex);
-    ext2_bcache_tick();
+    fs_driver_tick();
   }
 }
 
 void vfs_writeback_start(void) {
-  int tid = scheduler_create_thread(vfs_writeback_thread, 0, "ext2-writeback", 3, -1);
+  int tid = scheduler_create_thread(vfs_writeback_thread, 0, "fs-writeback", 3, -1);
   if (tid < 0)
     klog(KLOG_WARN, "vfs: writeback thread not started, dirty blocks flush on pressure only");
 }
