@@ -12,6 +12,18 @@
 
 struct usb_scan_status;
 
+struct block_partition
+{
+    uint32_t number;
+    uint32_t lba;
+    uint32_t sectors;
+    bool gpt;
+    uint8_t type[16];
+};
+
+typedef bool (*block_partition_fn)(const struct block_partition *partition,
+                                   void *arg);
+
 struct block_driver
 {
     const char *name;
@@ -57,4 +69,7 @@ bool block_device_write_sectors(uint32_t lba, const void *buffer,
 bool block_device_raw_run(uint32_t device_index, bool write, uint32_t lba,
                           void *buffer, uint32_t count);
 bool block_device_flush(void);
+bool block_device_raw_flush(uint32_t device_index);
 const char *block_device_name(void);
+bool block_partition_scan(uint32_t device_index, block_partition_fn visit,
+                         void *arg);

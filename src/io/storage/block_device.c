@@ -569,6 +569,42 @@ bool block_device_raw_run(uint32_t device_index, bool write, uint32_t lba,
     return ok;
 }
 
+bool block_device_raw_flush(uint32_t device_index)
+{
+    uint32_t local;
+    struct block_driver *driver = locate(device_index, &local);
+    if (!driver)
+        return false;
+    if (!driver->flush)
+        return true;
+    struct block_driver *saved_driver;
+    uint32_t saved_index;
+    bool ok;
+    if (driver_usb(driver))
+    {
+        usb_rescan_lock();
+        saved_driver = active_driver;
+        saved_index = active_index;
+        ok = select_in(driver, local) && driver->flush();
+        if (saved_driver && driver_usb(saved_driver))
+            (void)select_in(saved_driver, saved_index);
+        active_driver = saved_driver;
+        active_index = saved_index;
+        usb_rescan_unlock();
+        return ok;
+    }
+    bool held = io_dev_lock();
+    saved_driver = active_driver;
+    saved_index = active_index;
+    ok = select_in(driver, local) && driver->flush();
+    active_driver = saved_driver;
+    active_index = saved_index;
+    if (saved_driver && !driver_usb(saved_driver))
+        (void)select_in(saved_driver, saved_index);
+    io_dev_unlock(held);
+    return ok;
+}
+
 bool block_device_flush(void)
 {
     if (!active_driver)
@@ -590,4 +626,89 @@ const char *block_device_name(void)
     if (active_driver && active_driver->device_name)
         return active_driver->device_name();
     return "none";
+}
+
+static uint32_t partition_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+static uint64_t partition_le64(const uint8_t *p)
+{
+    return (uint64_t)partition_le32(p) | ((uint64_t)partition_le32(p + 4) << 32);
+}
+
+bool block_partition_scan(uint32_t device_index, block_partition_fn visit,
+                          void *arg)
+{
+    struct storage_device_info info;
+    if (!visit || !block_device_get_info(device_index, &info))
+        return false;
+    uint8_t sector[BLOCK_SECTOR_SIZE];
+    struct block_partition part;
+    memset(&part, 0, sizeof(part));
+    bool has_gpt =
+        block_device_raw_run(device_index, false, 1, sector, 1) &&
+        memcmp(sector, "EFI PART", 8) == 0;
+    if (has_gpt)
+    {
+        uint64_t entries_lba = partition_le64(sector + 72);
+        uint32_t entry_count = partition_le32(sector + 80);
+        uint32_t entry_size = partition_le32(sector + 84);
+        if (!entry_count || entry_size != 128 || entries_lba > UINT32_MAX)
+            return false;
+        uint32_t per = BLOCK_SECTOR_SIZE / 128;
+        for (uint32_t i = 0; i < entry_count; i++)
+        {
+            if (i % per == 0 &&
+                !block_device_raw_run(device_index, false,
+                                      (uint32_t)entries_lba + i / per, sector, 1))
+                break;
+            const uint8_t *entry = sector + (i % per) * 128;
+            bool used = false;
+            for (int b = 0; b < 16; b++)
+                if (entry[b])
+                    used = true;
+            if (!used)
+                continue;
+            uint64_t first = partition_le64(entry + 32);
+            uint64_t last = partition_le64(entry + 40);
+            if (first > UINT32_MAX || last < first || last > UINT32_MAX)
+                continue;
+            part.number = i + 1;
+            part.lba = (uint32_t)first;
+            part.sectors = (uint32_t)(last - first + 1);
+            part.gpt = true;
+            memcpy(part.type, entry, 16);
+            if (visit(&part, arg))
+                return true;
+        }
+        return false;
+    }
+    part.number = 0;
+    part.lba = 0;
+    part.sectors =
+        info.sector_count > UINT32_MAX ? UINT32_MAX : (uint32_t)info.sector_count;
+    if (visit(&part, arg))
+        return true;
+    if (!block_device_raw_run(device_index, false, 0, sector, 1))
+        return false;
+    for (uint32_t i = 0; i < 4; i++)
+    {
+        const uint8_t *entry = sector + 446 + i * 16;
+        if (entry[4] != 0x83)
+            continue;
+        uint32_t lba = partition_le32(entry + 8);
+        if (!lba)
+            continue;
+        part.number = i + 1;
+        part.lba = lba;
+        part.sectors = partition_le32(entry + 12);
+        part.gpt = false;
+        memset(part.type, 0, sizeof(part.type));
+        if (visit(&part, arg))
+            return true;
+    }
+    return false;
 }

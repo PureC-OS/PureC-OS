@@ -34,7 +34,7 @@ bool ext2_mount_specific(const char *device)
     {
         return false;
     }
-    uint8_t *sec = ext2_scratch_sector();
+    uint8_t *sec = ext2_scratch_sector(vol);
     bool has_gpt = block_device_read(1, sec) && memcmp(sec, "EFI PART", 8) == 0;
     if (!has_gpt)
     {
@@ -111,7 +111,6 @@ bool ext2_mount_specific(const char *device)
 
 bool ext2_init(void)
 {
-    struct ext2_volume *vol = ext2_volume();
     if (vol->mounted)
     {
         return true;
@@ -137,7 +136,7 @@ bool ext2_init(void)
 
 static bool superblock_uuid_matches(uint32_t partition_lba, const uint8_t uuid[16])
 {
-    uint8_t *sec = ext2_scratch_sector();
+    uint8_t *sec = ext2_scratch_sector(vol);
     if (!block_device_read(partition_lba + 2, sec))
         return false;
     if (ext2_read_u16(sec + 56) != EXT2_MAGIC || ext2_read_u32(sec + 76) < 1)
@@ -152,7 +151,7 @@ static bool mount_by_uuid(const uint8_t uuid[16])
     {
         if (!block_device_select(d))
             continue;
-        uint8_t *sec = ext2_scratch_sector();
+        uint8_t *sec = ext2_scratch_sector(vol);
         bool has_gpt = block_device_read(1, sec) && memcmp(sec, "EFI PART", 8) == 0;
         if (!has_gpt)
         {
@@ -173,7 +172,7 @@ static bool mount_by_uuid(const uint8_t uuid[16])
         uint32_t per = BLOCK_SECTOR_SIZE / 128;
         for (uint32_t i = 0; i < entry_count; i++)
         {
-            sec = ext2_scratch_sector();
+            sec = ext2_scratch_sector(vol);
             if (!block_device_read((uint32_t)entries_lba + i / per, sec))
                 break;
             const uint8_t *entry = sec + (i % per) * 128;
@@ -200,7 +199,6 @@ static bool mount_by_uuid(const uint8_t uuid[16])
 
 bool ext2_probe_root(const uint8_t uuid[16])
 {
-    struct ext2_volume *vol = ext2_volume();
     if (vol->mounted)
         return true;
     if (!block_device_init())
@@ -211,7 +209,7 @@ bool ext2_probe_root(const uint8_t uuid[16])
 
 bool ext2_is_mounted(void)
 {
-    return ext2_volume()->mounted;
+    return vol->mounted;
 }
 
 const char *ext2_device_name(void)
@@ -221,92 +219,92 @@ const char *ext2_device_name(void)
 
 int32_t ext2_open(const char *path)
 {
-    return ext2_file_open(path);
+    return ext2_file_open(vol, path);
 }
 
 int32_t ext2_read(int32_t d, void *b, uint32_t c)
 {
-    return ext2_file_read(d, b, c);
+    return ext2_file_read(vol, d, b, c);
 }
 
 int64_t ext2_seek(int32_t d, int64_t offset, uint32_t whence)
 {
-    return ext2_file_seek(d, offset, whence);
+    return ext2_file_seek(vol, d, offset, whence);
 }
 
 int32_t ext2_close(int32_t d)
 {
-    return ext2_file_close(d);
+    return ext2_file_close(vol, d);
 }
 
-int32_t ext2_list(const char *path, struct fs_directory_entry *entries, uint32_t capacity)
+int32_t ext2_list(struct ext2_volume *vol, const char *path, struct fs_directory_entry *entries, uint32_t capacity)
 {
     if (!entries || capacity == 0)
     {
         return -3;
     }
     uint32_t ino;
-    int32_t st = ext2_dir_resolve(path, &ino);
+    int32_t st = ext2_dir_resolve(vol, path, &ino);
     if (st < 0)
     {
         return st;
     }
-    return ext2_dir_list(ino, entries, capacity);
+    return ext2_dir_list(vol, ino, entries, capacity);
 }
 
-int32_t ext2_list_long(const char *path, struct fs_directory_entry_long *entries, uint32_t capacity)
+int32_t ext2_list_long(struct ext2_volume *vol, const char *path, struct fs_directory_entry_long *entries, uint32_t capacity)
 {
     if (!entries || capacity == 0)
     {
         return -3;
     }
     uint32_t ino;
-    int32_t st = ext2_dir_resolve(path, &ino);
+    int32_t st = ext2_dir_resolve(vol, path, &ino);
     if (st < 0)
     {
         return st;
     }
-    return ext2_dir_list_long(ino, entries, capacity);
+    return ext2_dir_list_long(vol, ino, entries, capacity);
 }
 
 int32_t ext2_create_file(const char *path)
 {
-    return ext2_file_create(path);
+    return ext2_file_create(vol, path);
 }
 
 int32_t ext2_write_file(const char *path, const void *buffer, uint32_t count)
 {
-    return ext2_file_write(path, buffer, count);
+    return ext2_file_write(vol, path, buffer, count);
 }
 
 int32_t ext2_append_file(const char *path, const void *buffer, uint32_t count)
 {
-    return ext2_file_append(path, buffer, count);
+    return ext2_file_append(vol, path, buffer, count);
 }
 
 int32_t ext2_create_directory(const char *path)
 {
-    return ext2_file_create_dir(path);
+    return ext2_file_create_dir(vol, path);
 }
 
 int32_t ext2_delete(const char *path)
 {
-    return ext2_unlink_path(path);
+    return ext2_unlink_path(vol, path);
 }
 
 int32_t ext2_rename(const char *path, const char *n)
 {
-    return ext2_rename_path(path, n);
+    return ext2_rename_path(vol, path, n);
 }
 
 int32_t ext2_move(const char *a, const char *b)
 {
-    return ext2_move_path(a, b);
+    return ext2_move_path(vol, a, b);
 }
 
 int32_t ext2_format_device(const char *device_name, const char *serial_confirmation, const char *erase_confirmation)
 {
-    bool had_root = ext2_volume()->mounted;
+    bool had_root = vol->mounted;
     int32_t r = ext2_format_device_impl(device_name, serial_confirmation, erase_confirmation);
     if (r == 0 && !had_root)
         (void)fs_driver_probe_root();
@@ -316,7 +314,7 @@ int32_t ext2_format_device(const char *device_name, const char *serial_confirmat
 int32_t ext2_format_partition_device(const char *device_name, uint32_t number,
                                      const char *serial_confirmation, const char *erase_confirmation)
 {
-    bool had_root = ext2_volume()->mounted;
+    bool had_root = vol->mounted;
     int32_t r = ext2_format_partition(device_name, number, serial_confirmation, erase_confirmation);
     if (r == 0 && !had_root)
         (void)fs_driver_probe_root();

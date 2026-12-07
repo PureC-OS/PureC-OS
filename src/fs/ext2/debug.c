@@ -27,41 +27,38 @@ static void fill_stat_from_inode(uint32_t ino, const uint8_t *ib, struct ext2_st
     out->dir_acl = ext2_read_u32(ib + 108);
 }
 
-int32_t ext2_stat_path(const char *path, struct ext2_stat_info *out)
+int32_t ext2_stat_path(struct ext2_volume *vol, const char *path, struct ext2_stat_info *out)
 {
     if (!path || !out)
         return -3;
-    struct ext2_volume *vol = ext2_volume();
     if (!vol->mounted)
         return -1;
     uint32_t ino;
-    int32_t st = ext2_dir_resolve(path, &ino);
+    int32_t st = ext2_dir_resolve(vol, path, &ino);
     if (st < 0)
         return st;
-    return ext2_stat_ino(ino, out);
+    return ext2_stat_ino(vol, ino, out);
 }
 
-int32_t ext2_stat_ino(uint32_t ino, struct ext2_stat_info *out)
+int32_t ext2_stat_ino(struct ext2_volume *vol, uint32_t ino, struct ext2_stat_info *out)
 {
     if (!out)
         return -3;
-    struct ext2_volume *vol = ext2_volume();
     if (!vol->mounted)
         return -1;
     if (ino == 0 || ino > vol->total_inodes)
         return -2;
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     fill_stat_from_inode(ino, ib, out);
     return 0;
 }
 
-int32_t ext2_super_info(struct ext2_super_info *out)
+int32_t ext2_super_info(struct ext2_volume *vol, struct ext2_super_info *out)
 {
     if (!out)
         return -3;
-    struct ext2_volume *vol = ext2_volume();
     if (!vol->mounted)
         return -1;
     memset(out, 0, sizeof(*out));
@@ -80,14 +77,14 @@ int32_t ext2_super_info(struct ext2_super_info *out)
     for (uint32_t g = 0; g < vol->groups_count; g++)
     {
         uint8_t gd[32];
-        if (!ext2_group_desc_read(g, gd))
+        if (!ext2_group_desc_read(vol, g, gd))
             continue;
         free_blocks += ext2_read_u16(gd + 12);
         free_inodes += ext2_read_u16(gd + 14);
     }
     out->free_blocks = free_blocks;
     out->free_inodes = free_inodes;
-    uint8_t *sec = ext2_scratch_sector();
+    uint8_t *sec = ext2_scratch_sector(vol);
     uint32_t sb_lba = vol->partition_lba + 1024 / BLOCK_SECTOR_SIZE;
     if (block_device_read(sb_lba, sec))
     {
@@ -99,31 +96,29 @@ int32_t ext2_super_info(struct ext2_super_info *out)
     return 0;
 }
 
-int32_t ext2_file_blocks(const char *path, struct ext2_blocks_info *out)
+int32_t ext2_file_blocks(struct ext2_volume *vol, const char *path, struct ext2_blocks_info *out)
 {
     if (!path || !out)
         return -3;
-    struct ext2_volume *vol = ext2_volume();
     if (!vol->mounted)
         return -1;
     uint32_t ino;
-    int32_t st = ext2_dir_resolve(path, &ino);
+    int32_t st = ext2_dir_resolve(vol, path, &ino);
     if (st < 0)
         return st;
-    return ext2_inode_blocks(ino, out);
+    return ext2_inode_blocks(vol, ino, out);
 }
 
-int32_t ext2_inode_blocks(uint32_t ino, struct ext2_blocks_info *out)
+int32_t ext2_inode_blocks(struct ext2_volume *vol, uint32_t ino, struct ext2_blocks_info *out)
 {
     if (!out)
         return -3;
-    struct ext2_volume *vol = ext2_volume();
     if (!vol->mounted)
         return -1;
     if (ino == 0 || ino > vol->total_inodes)
         return -2;
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     memset(out, 0, sizeof(*out));
     out->ino = ino;
@@ -134,7 +129,7 @@ int32_t ext2_inode_blocks(uint32_t ino, struct ext2_blocks_info *out)
     out->logical_count = bcnt;
     for (uint32_t i = 0; i < bcnt; i++)
     {
-        out->blocks[i] = ext2_inode_block_ptr(ib, i);
+        out->blocks[i] = ext2_inode_block_ptr(vol, ib, i);
     }
     return 0;
 }

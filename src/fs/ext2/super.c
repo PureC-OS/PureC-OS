@@ -9,8 +9,7 @@
 
 bool ext2_super_read(uint32_t partition_lba)
 {
-    struct ext2_volume *vol = ext2_volume();
-    uint8_t *sector = ext2_scratch_sector();
+    uint8_t *sector = ext2_scratch_sector(vol);
     uint32_t sb_lba = partition_lba + 1024 / BLOCK_SECTOR_SIZE;
     uint32_t off = 1024 % BLOCK_SECTOR_SIZE;
     if (!block_device_read(sb_lba, sector))
@@ -87,18 +86,16 @@ bool ext2_super_mount_at(uint32_t lba)
     {
         return false;
     }
-    struct ext2_volume *vol = ext2_volume();
     ext2_bcache_reset(false);
     ext2_bcache_bind(block_device_name());
     vol->mounted = true;
     ext2_file_handles_reset();
-    ext2_orphans_cleanup();
+    ext2_orphans_cleanup(vol);
     return true;
 }
 
-static bool super_sector(uint32_t offset, uint32_t *lba, uint32_t *in_sector)
+static bool super_sector(struct ext2_volume *vol, uint32_t offset, uint32_t *lba, uint32_t *in_sector)
 {
-    struct ext2_volume *vol = ext2_volume();
     if (offset + 4 > 1024)
         return false;
     uint32_t byte = 1024 + offset;
@@ -107,21 +104,21 @@ static bool super_sector(uint32_t offset, uint32_t *lba, uint32_t *in_sector)
     return *in_sector + 4 <= BLOCK_SECTOR_SIZE;
 }
 
-bool ext2_super_get_u32(uint32_t offset, uint32_t *value)
+bool ext2_super_get_u32(struct ext2_volume *vol, uint32_t offset, uint32_t *value)
 {
     uint32_t lba, at;
     uint8_t sector[BLOCK_SECTOR_SIZE];
-    if (!super_sector(offset, &lba, &at) || !block_device_read(lba, sector))
+    if (!super_sector(vol, offset, &lba, &at) || !block_device_read(lba, sector))
         return false;
     *value = ext2_read_u32(sector + at);
     return true;
 }
 
-bool ext2_super_set_u32(uint32_t offset, uint32_t value)
+bool ext2_super_set_u32(struct ext2_volume *vol, uint32_t offset, uint32_t value)
 {
     uint32_t lba, at;
     uint8_t sector[BLOCK_SECTOR_SIZE];
-    if (!super_sector(offset, &lba, &at) || !block_device_read(lba, sector))
+    if (!super_sector(vol, offset, &lba, &at) || !block_device_read(lba, sector))
         return false;
     ext2_write_u32(sector + at, value);
     return block_device_write(lba, sector);

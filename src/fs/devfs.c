@@ -5,11 +5,7 @@
 #include "../kernel/diagnostics/klog.h"
 #include "../kernel/random/krandom.h"
 #include "../lib/string.h"
-
-#define DEVFS_MAX_OPEN 32
-#define DEVFS_MAX_BLOCK 16
-#define DEVFS_SECTOR_MAX 4096
-#define DEVFS_KMSG_WRITE_MAX 255
+#include "../mm/kmalloc.h"
 
 enum devfs_kind {
   DEVFS_NULL,
@@ -27,7 +23,6 @@ struct devfs_node {
 };
 
 struct devfs_file {
-  bool used;
   enum devfs_kind kind;
   char block_name[STORAGE_DEVICE_NAME_CAPACITY];
   uint64_t block_size;
@@ -47,8 +42,8 @@ static const struct devfs_node char_nodes[] = {
 
 #define CHAR_NODE_COUNT (sizeof(char_nodes) / sizeof(char_nodes[0]))
 
-static struct devfs_file files[DEVFS_MAX_OPEN];
-static uint8_t sector_buffer[DEVFS_SECTOR_MAX];
+static struct devfs_file **files;
+static uint32_t file_capacity;
 static bool block_info_for(const char *name, struct storage_device_info *info) {
   int32_t index = block_device_find(name);
   return index >= 0 && block_device_get_info((uint32_t)index, info);
@@ -80,9 +75,9 @@ static int32_t lookup(const char *path, enum devfs_kind *kind,
 }
 
 static struct devfs_file *get_file(int32_t descriptor) {
-  if (descriptor < 0 || descriptor >= DEVFS_MAX_OPEN || !files[descriptor].used)
+  if (descriptor < 0 || (uint32_t)descriptor >= file_capacity)
     return 0;
-  return &files[descriptor];
+  return files[descriptor];
 }
 
 static int32_t devfs_open(void *context, const char *path) {
@@ -92,24 +87,34 @@ static int32_t devfs_open(void *context, const char *path) {
   int32_t status = lookup(path, &kind, &block);
   if (status < 0)
     return status;
-  for (int32_t i = 0; i < DEVFS_MAX_OPEN; i++) {
-    if (files[i].used)
-      continue;
-    memset(&files[i], 0, sizeof(files[i]));
-    files[i].used = true;
-    files[i].kind = kind;
-    if (kind == DEVFS_BLOCK) {
-      strncpy(files[i].block_name, block.name, sizeof(files[i].block_name) - 1);
-      files[i].sector_size = block.sector_size ? block.sector_size : 512;
-      files[i].block_size = block.sector_count * files[i].sector_size;
-    }
-    if (kind == DEVFS_KMSG) {
-      uint64_t total = klog_total_bytes();
-      files[i].klog_cursor = total > 65536 ? total - 65536 : 0;
-    }
-    return i;
+  uint32_t slot = 0;
+  while (slot < file_capacity && files[slot])
+    slot++;
+  if (slot >= file_capacity) {
+    uint32_t capacity = file_capacity ? file_capacity * 2 : 16;
+    struct devfs_file **grown = krealloc(files, sizeof(struct devfs_file *) * capacity);
+    if (!grown)
+      return FS_ERROR_NO_SPACE;
+    memset(grown + file_capacity, 0,
+           sizeof(struct devfs_file *) * (capacity - file_capacity));
+    files = grown;
+    file_capacity = capacity;
   }
-  return FS_ERROR_NO_SPACE;
+  struct devfs_file *file = kzalloc(sizeof(*file));
+  if (!file)
+    return FS_ERROR_NO_SPACE;
+  file->kind = kind;
+  if (kind == DEVFS_BLOCK) {
+    strncpy(file->block_name, block.name, sizeof(file->block_name) - 1);
+    file->sector_size = block.sector_size ? block.sector_size : 512;
+    file->block_size = block.sector_count * file->sector_size;
+  }
+  if (kind == DEVFS_KMSG) {
+    uint64_t total = klog_total_bytes();
+    file->klog_cursor = total > 65536 ? total - 65536 : 0;
+  }
+  files[slot] = file;
+  return (int32_t)slot;
 }
 
 static int32_t devfs_close(void *context, int32_t descriptor) {
@@ -117,14 +122,13 @@ static int32_t devfs_close(void *context, int32_t descriptor) {
   struct devfs_file *file = get_file(descriptor);
   if (!file)
     return FS_ERROR_INVALID;
-  file->used = false;
+  kfree(file);
+  files[descriptor] = 0;
   return 0;
 }
 
 static int32_t block_read(struct devfs_file *file, uint8_t *buffer,
                           uint32_t count) {
-  if (file->sector_size > DEVFS_SECTOR_MAX)
-    return FS_ERROR_UNSUPPORTED;
   if (file->position >= file->block_size)
     return 0;
   if (count > file->block_size - file->position)
@@ -132,11 +136,16 @@ static int32_t block_read(struct devfs_file *file, uint8_t *buffer,
   int32_t index = block_device_find(file->block_name);
   if (index < 0)
     return FS_ERROR_NOT_FOUND;
+  uint8_t *sector_buffer = kmalloc(file->sector_size);
+  if (!sector_buffer)
+    return FS_ERROR_NO_SPACE;
   char previous[STORAGE_DEVICE_NAME_CAPACITY];
   strncpy(previous, block_device_name(), sizeof(previous) - 1);
   previous[sizeof(previous) - 1] = '\0';
-  if (!block_device_select((uint32_t)index))
+  if (!block_device_select((uint32_t)index)) {
+    kfree(sector_buffer);
     return FS_ERROR_IO;
+  }
   uint32_t done = 0;
   int32_t status = 0;
   while (done < count) {
@@ -156,6 +165,7 @@ static int32_t block_read(struct devfs_file *file, uint8_t *buffer,
   int32_t restore = block_device_find(previous);
   if (restore >= 0 && restore != index)
     (void)block_device_select((uint32_t)restore);
+  kfree(sector_buffer);
   if (status < 0 && done == 0)
     return status;
   return (int32_t)done;
@@ -245,8 +255,15 @@ static int32_t devfs_stat(void *context, const char *path,
   return 0;
 }
 
-static uint32_t block_names(struct storage_device_info *devices) {
-  int32_t count = block_device_list(devices, DEVFS_MAX_BLOCK);
+static uint32_t block_names(struct storage_device_info **devices) {
+  uint32_t total = block_device_count();
+  *devices = 0;
+  if (!total)
+    return 0;
+  *devices = kmalloc(sizeof(struct storage_device_info) * total);
+  if (!*devices)
+    return 0;
+  int32_t count = block_device_list(*devices, total);
   return count > 0 ? (uint32_t)count : 0;
 }
 
@@ -264,8 +281,8 @@ static int32_t devfs_list(void *context, const char *path,
     entries[count].size = 0;
     entries[count].attributes = FS_ATTRIBUTE_CHAR_DEVICE;
   }
-  struct storage_device_info devices[DEVFS_MAX_BLOCK];
-  uint32_t blocks = block_names(devices);
+  struct storage_device_info *devices;
+  uint32_t blocks = block_names(&devices);
   for (uint32_t i = 0; i < blocks && count < capacity; i++, count++) {
     strncpy(entries[count].name, devices[i].name,
             FS_DIRECTORY_NAME_CAPACITY - 1);
@@ -274,6 +291,7 @@ static int32_t devfs_list(void *context, const char *path,
                                      (devices[i].sector_size ? devices[i].sector_size : 512));
     entries[count].attributes = FS_ATTRIBUTE_BLOCK_DEVICE;
   }
+  kfree(devices);
   return (int32_t)count;
 }
 
@@ -290,8 +308,8 @@ static int32_t devfs_list_long(void *context, const char *path,
     entries[count].size = 0;
     entries[count].attributes = FS_ATTRIBUTE_CHAR_DEVICE;
   }
-  struct storage_device_info devices[DEVFS_MAX_BLOCK];
-  uint32_t blocks = block_names(devices);
+  struct storage_device_info *devices;
+  uint32_t blocks = block_names(&devices);
   for (uint32_t i = 0; i < blocks && count < capacity; i++, count++) {
     strncpy(entries[count].name, devices[i].name, FS_LONG_NAME_CAPACITY - 1);
     entries[count].name[FS_LONG_NAME_CAPACITY - 1] = '\0';
@@ -299,6 +317,7 @@ static int32_t devfs_list_long(void *context, const char *path,
                                      (devices[i].sector_size ? devices[i].sector_size : 512));
     entries[count].attributes = FS_ATTRIBUTE_BLOCK_DEVICE;
   }
+  kfree(devices);
   return (int32_t)count;
 }
 
@@ -320,14 +339,17 @@ static int32_t devfs_write_file(void *context, const char *path,
     krandom_mix(buffer, count);
     return (int32_t)count;
   case DEVFS_KMSG: {
-    char message[DEVFS_KMSG_WRITE_MAX + 1];
-    uint32_t length = count < DEVFS_KMSG_WRITE_MAX ? count : DEVFS_KMSG_WRITE_MAX;
+    uint32_t length = count;
+    char *message = kmalloc((size_t)length + 1);
+    if (!message)
+      return FS_ERROR_NO_SPACE;
     memcpy(message, buffer, length);
     while (length && (message[length - 1] == '\n' || message[length - 1] == '\r'))
       length--;
     message[length] = '\0';
     if (length)
       klog(KLOG_INFO, message);
+    kfree(message);
     return (int32_t)count;
   }
   case DEVFS_BLOCK:

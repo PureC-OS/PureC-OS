@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include "../../types/fs_types.h"
 
+struct ext2_volume;
+
 typedef void (*ext2_progress_callback)(uint32_t progress, const char *stage);
 
 bool ext2_init(void);
@@ -17,8 +19,8 @@ int32_t ext2_close(int32_t descriptor);
 int32_t ext2_delete(const char *path);
 int32_t ext2_rename(const char *path, const char *new_name);
 int32_t ext2_move(const char *path, const char *destination_directory);
-int32_t ext2_list(const char *path, struct fs_directory_entry *entries, uint32_t capacity);
-int32_t ext2_list_long(const char *path, struct fs_directory_entry_long *entries, uint32_t capacity);
+int32_t ext2_list(struct ext2_volume *vol, const char *path, struct fs_directory_entry *entries, uint32_t capacity);
+int32_t ext2_list_long(struct ext2_volume *vol, const char *path, struct fs_directory_entry_long *entries, uint32_t capacity);
 int32_t ext2_create_file(const char *path);
 int32_t ext2_write_file(const char *path, const void *buffer, uint32_t count);
 int32_t ext2_append_file(const char *path, const void *buffer, uint32_t count);

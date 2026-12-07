@@ -83,14 +83,14 @@ static bool name_valid(const char *name)
     return true;
 }
 
-int32_t ext2_meta_get(const char *path, struct ext2_meta *out)
+int32_t ext2_meta_get(struct ext2_volume *vol, const char *path, struct ext2_meta *out)
 {
     uint32_t ino;
-    int32_t status = ext2_dir_resolve(path, &ino);
+    int32_t status = ext2_dir_resolve(vol, path, &ino);
     if (status < 0)
         return status;
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     uint16_t mode = ext2_read_u16(ib + INODE_MODE);
     out->mode = mode & EXT2_PERM_MASK;
@@ -107,15 +107,15 @@ int32_t ext2_meta_get(const char *path, struct ext2_meta *out)
     return 0;
 }
 
-int32_t ext2_meta_set(const char *path, int32_t mode, uint32_t uid,
+int32_t ext2_meta_set(struct ext2_volume *vol, const char *path, int32_t mode, uint32_t uid,
                       uint32_t gid)
 {
     uint32_t ino;
-    int32_t status = ext2_dir_resolve(path, &ino);
+    int32_t status = ext2_dir_resolve(vol, path, &ino);
     if (status < 0)
         return status;
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     if (mode >= 0)
     {
@@ -135,42 +135,41 @@ int32_t ext2_meta_set(const char *path, int32_t mode, uint32_t uid,
         ext2_write_u16(ib + INODE_GID_HIGH, (uint16_t)(gid >> 16));
     }
     ext2_stamp_changed(ib);
-    return ext2_write_inode(ino, ib) ? 0 : -1;
+    return ext2_write_inode(vol, ino, ib) ? 0 : -1;
 }
 
-int32_t ext2_meta_set_times(const char *path, uint32_t atime, uint32_t mtime)
+int32_t ext2_meta_set_times(struct ext2_volume *vol, const char *path, uint32_t atime, uint32_t mtime)
 {
     uint32_t ino;
-    int32_t status = ext2_dir_resolve(path, &ino);
+    int32_t status = ext2_dir_resolve(vol, path, &ino);
     if (status < 0)
         return status;
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     ext2_write_u32(ib + EXT2_INODE_ATIME, atime);
     ext2_write_u32(ib + EXT2_INODE_MTIME, mtime);
     ext2_write_u32(ib + EXT2_INODE_CTIME, ext2_now());
-    return ext2_write_inode(ino, ib) ? 0 : -1;
+    return ext2_write_inode(vol, ino, ib) ? 0 : -1;
 }
 
-static int32_t dir_remove_entry(uint32_t dir_ino, const char *name)
+static int32_t dir_remove_entry(struct ext2_volume *vol, uint32_t dir_ino, const char *name)
 {
     uint8_t dib[256];
-    if (!ext2_inode_read(dir_ino, dib))
+    if (!ext2_inode_read(vol, dir_ino, dib))
         return -1;
     if ((ext2_read_u16(dib) & EXT2_TYPE_MASK) != EXT2_S_IFDIR)
         return -7;
-    struct ext2_volume *vol = ext2_volume();
     uint32_t size = ext2_read_u32(dib + 4);
     uint32_t blocks = (size + vol->block_size - 1) / vol->block_size;
     uint32_t nlen = (uint32_t)strlen(name);
     for (uint32_t logical = 0; logical < blocks; logical++)
     {
-        uint32_t block = ext2_inode_block_ptr(dib, logical);
+        uint32_t block = ext2_inode_block_ptr(vol, dib, logical);
         if (!block)
             continue;
-        uint8_t *blk = ext2_scratch_block();
-        if (!ext2_read_block(block, blk))
+        uint8_t *blk = ext2_scratch_block(vol);
+        if (!ext2_read_block(vol, block, blk))
             return -1;
         uint32_t offset = 0;
         uint32_t previous = 0xFFFFFFFFu;
@@ -197,7 +196,7 @@ static int32_t dir_remove_entry(uint32_t dir_ino, const char *name)
                     ext2_write_u32(entry, 0);
                     entry[6] = 0;
                 }
-                return ext2_write_block(block, blk) ? 0 : -1;
+                return ext2_write_block(vol, block, blk) ? 0 : -1;
             }
             previous = offset;
             offset += rec;
@@ -206,21 +205,20 @@ static int32_t dir_remove_entry(uint32_t dir_ino, const char *name)
     return -2;
 }
 
-static int32_t dir_is_empty(uint32_t dir_ino)
+static int32_t dir_is_empty(struct ext2_volume *vol, uint32_t dir_ino)
 {
     uint8_t dib[256];
-    if (!ext2_inode_read(dir_ino, dib))
+    if (!ext2_inode_read(vol, dir_ino, dib))
         return -1;
-    struct ext2_volume *vol = ext2_volume();
     uint32_t size = ext2_read_u32(dib + 4);
     uint32_t blocks = (size + vol->block_size - 1) / vol->block_size;
     for (uint32_t logical = 0; logical < blocks; logical++)
     {
-        uint32_t block = ext2_inode_block_ptr(dib, logical);
+        uint32_t block = ext2_inode_block_ptr(vol, dib, logical);
         if (!block)
             continue;
-        uint8_t *blk = ext2_scratch_block();
-        if (!ext2_read_block(block, blk))
+        uint8_t *blk = ext2_scratch_block(vol);
+        if (!ext2_read_block(vol, block, blk))
             return -1;
         uint32_t offset = 0;
         while (offset + 8 <= vol->block_size)
@@ -248,39 +246,38 @@ static int32_t dir_is_empty(uint32_t dir_ino)
 
 #define SUPER_LAST_ORPHAN 232
 
-static int32_t orphan_add(uint32_t ino)
+static int32_t orphan_add(struct ext2_volume *vol, uint32_t ino)
 {
     uint32_t head = 0;
-    if (!ext2_super_get_u32(SUPER_LAST_ORPHAN, &head))
+    if (!ext2_super_get_u32(vol, SUPER_LAST_ORPHAN, &head))
         head = 0;
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     ext2_write_u32(ib + EXT2_INODE_DTIME, head);
     ext2_stamp_changed(ib);
-    if (!ext2_write_inode(ino, ib))
+    if (!ext2_write_inode(vol, ino, ib))
         return -1;
-    ext2_super_set_u32(SUPER_LAST_ORPHAN, ino);
+    ext2_super_set_u32(vol, SUPER_LAST_ORPHAN, ino);
     return 0;
 }
 
-static void orphan_remove(uint32_t ino)
+static void orphan_remove(struct ext2_volume *vol, uint32_t ino)
 {
-    struct ext2_volume *vol = ext2_volume();
     uint32_t head = 0;
-    if (!ext2_super_get_u32(SUPER_LAST_ORPHAN, &head) || !head)
+    if (!ext2_super_get_u32(vol, SUPER_LAST_ORPHAN, &head) || !head)
         return;
     uint8_t ib[256];
     if (head == ino)
     {
-        uint32_t next = ext2_inode_read(ino, ib) ? ext2_read_u32(ib + EXT2_INODE_DTIME) : 0;
-        ext2_super_set_u32(SUPER_LAST_ORPHAN, next <= vol->total_inodes ? next : 0);
+        uint32_t next = ext2_inode_read(vol, ino, ib) ? ext2_read_u32(ib + EXT2_INODE_DTIME) : 0;
+        ext2_super_set_u32(vol, SUPER_LAST_ORPHAN, next <= vol->total_inodes ? next : 0);
         return;
     }
     uint32_t prev = head;
     for (uint32_t guard = 0; prev && guard < vol->total_inodes; guard++)
     {
-        if (!ext2_inode_read(prev, ib))
+        if (!ext2_inode_read(vol, prev, ib))
             return;
         uint32_t cur = ext2_read_u32(ib + EXT2_INODE_DTIME);
         if (!cur || cur > vol->total_inodes)
@@ -288,75 +285,74 @@ static void orphan_remove(uint32_t ino)
         if (cur == ino)
         {
             uint8_t victim[256];
-            uint32_t next = ext2_inode_read(ino, victim) ? ext2_read_u32(victim + EXT2_INODE_DTIME) : 0;
+            uint32_t next = ext2_inode_read(vol, ino, victim) ? ext2_read_u32(victim + EXT2_INODE_DTIME) : 0;
             ext2_write_u32(ib + EXT2_INODE_DTIME, next <= vol->total_inodes ? next : 0);
-            ext2_write_inode(prev, ib);
+            ext2_write_inode(vol, prev, ib);
             return;
         }
         prev = cur;
     }
 }
 
-static int32_t free_unlinked(uint32_t ino)
+static int32_t free_unlinked(struct ext2_volume *vol, uint32_t ino)
 {
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
-    ext2_inode_free_blocks(ib);
+    ext2_inode_free_blocks(vol, ib);
     memset(ib, 0, sizeof(ib));
     ext2_write_u32(ib + EXT2_INODE_DTIME, ext2_now());
-    if (!ext2_write_inode(ino, ib))
+    if (!ext2_write_inode(vol, ino, ib))
         return -1;
-    return ext2_free_inode(ino) ? 0 : -1;
+    return ext2_free_inode(vol, ino) ? 0 : -1;
 }
 
-int32_t ext2_inode_release_if_orphan(uint32_t ino)
+int32_t ext2_inode_release_if_orphan(struct ext2_volume *vol, uint32_t ino)
 {
-    if (ino <= 11 || ext2_file_inode_open(ino))
+    if (ino <= 11 || ext2_file_inode_open(vol, ino))
         return 0;
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     if (ext2_read_u16(ib + INODE_MODE) == 0 || ext2_read_u16(ib + INODE_LINKS) != 0)
         return 0;
-    orphan_remove(ino);
-    return free_unlinked(ino);
+    orphan_remove(vol, ino);
+    return free_unlinked(vol, ino);
 }
 
-void ext2_orphans_cleanup(void)
+void ext2_orphans_cleanup(struct ext2_volume *vol)
 {
-    struct ext2_volume *vol = ext2_volume();
     uint32_t ino = 0;
-    if (!ext2_super_get_u32(SUPER_LAST_ORPHAN, &ino) || !ino)
+    if (!ext2_super_get_u32(vol, SUPER_LAST_ORPHAN, &ino) || !ino)
         return;
-    ext2_super_set_u32(SUPER_LAST_ORPHAN, 0);
+    ext2_super_set_u32(vol, SUPER_LAST_ORPHAN, 0);
     for (uint32_t guard = 0; ino && guard < vol->total_inodes; guard++)
     {
         if (ino <= 11 || ino > vol->total_inodes)
             break;
         uint8_t ib[256];
-        if (!ext2_inode_read(ino, ib))
+        if (!ext2_inode_read(vol, ino, ib))
             break;
         uint32_t next = ext2_read_u32(ib + EXT2_INODE_DTIME);
         if (ext2_read_u16(ib + INODE_MODE) != 0 && ext2_read_u16(ib + INODE_LINKS) == 0)
-            free_unlinked(ino);
+            free_unlinked(vol, ino);
         ino = next;
     }
 }
 
-static int32_t adjust_links(uint32_t ino, int32_t delta)
+static int32_t adjust_links(struct ext2_volume *vol, uint32_t ino, int32_t delta)
 {
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     int32_t links = (int32_t)ext2_read_u16(ib + INODE_LINKS) + delta;
     if (links < 0)
         links = 0;
     ext2_write_u16(ib + INODE_LINKS, (uint16_t)links);
-    return ext2_write_inode(ino, ib) ? links : -1;
+    return ext2_write_inode(vol, ino, ib) ? links : -1;
 }
 
-int32_t ext2_unlink_path(const char *path)
+int32_t ext2_unlink_path(struct ext2_volume *vol, const char *path)
 {
     char parent[512];
     char base[EXT2_NAME_MAX + 1];
@@ -365,53 +361,53 @@ int32_t ext2_unlink_path(const char *path)
     if (!name_valid(base))
         return -3;
     uint32_t parent_ino;
-    int32_t status = ext2_dir_resolve(parent, &parent_ino);
+    int32_t status = ext2_dir_resolve(vol, parent, &parent_ino);
     if (status < 0)
         return status;
     uint32_t ino;
-    status = ext2_dir_find(parent_ino, base, &ino, 0);
+    status = ext2_dir_find(vol, parent_ino, base, &ino, 0);
     if (status < 0)
         return status;
     if (ino <= 11)
         return -9;
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     bool directory = (ext2_read_u16(ib) & EXT2_TYPE_MASK) == EXT2_S_IFDIR;
     if (directory)
     {
-        int32_t empty = dir_is_empty(ino);
+        int32_t empty = dir_is_empty(vol, ino);
         if (empty < 0)
             return empty;
         if (empty == 0)
             return -9;
     }
-    status = dir_remove_entry(parent_ino, base);
+    status = dir_remove_entry(vol, parent_ino, base);
     if (status < 0)
         return status;
-    if (directory && adjust_links(parent_ino, -1) < 0)
+    if (directory && adjust_links(vol, parent_ino, -1) < 0)
         return -1;
-    int32_t links = adjust_links(ino, directory ? -2 : -1);
+    int32_t links = adjust_links(vol, ino, directory ? -2 : -1);
     if (links < 0)
         return -1;
-    if (links == 0 && !directory && ext2_file_inode_open(ino))
-        return orphan_add(ino);
+    if (links == 0 && !directory && ext2_file_inode_open(vol, ino))
+        return orphan_add(vol, ino);
     if (links == 0)
     {
-        if (!ext2_inode_read(ino, ib))
+        if (!ext2_inode_read(vol, ino, ib))
             return -1;
-        ext2_inode_free_blocks(ib);
+        ext2_inode_free_blocks(vol, ib);
         memset(ib, 0, sizeof(ib));
         ext2_write_u32(ib + EXT2_INODE_DTIME, ext2_now());
-        if (!ext2_write_inode(ino, ib))
+        if (!ext2_write_inode(vol, ino, ib))
             return -1;
-        if (!ext2_free_inode(ino))
+        if (!ext2_free_inode(vol, ino))
             return -1;
     }
     return 0;
 }
 
-int32_t ext2_rename_path(const char *path, const char *new_name)
+int32_t ext2_rename_path(struct ext2_volume *vol, const char *path, const char *new_name)
 {
     char parent[512];
     char base[EXT2_NAME_MAX + 1];
@@ -422,43 +418,43 @@ int32_t ext2_rename_path(const char *path, const char *new_name)
     if (strcmp(base, new_name) == 0)
         return 0;
     uint32_t parent_ino;
-    int32_t status = ext2_dir_resolve(parent, &parent_ino);
+    int32_t status = ext2_dir_resolve(vol, parent, &parent_ino);
     if (status < 0)
         return status;
     uint32_t ino;
     uint8_t type;
-    status = ext2_dir_find(parent_ino, base, &ino, &type);
+    status = ext2_dir_find(vol, parent_ino, base, &ino, &type);
     if (status < 0)
         return status;
     if (ino <= 11)
         return -9;
-    if (ext2_dir_find(parent_ino, new_name, 0, 0) == 0)
+    if (ext2_dir_find(vol, parent_ino, new_name, 0, 0) == 0)
         return -5;
-    status = ext2_dir_add_entry(parent_ino, new_name, ino, type);
+    status = ext2_dir_add_entry(vol, parent_ino, new_name, ino, type);
     if (status < 0)
         return status;
-    return dir_remove_entry(parent_ino, base);
+    return dir_remove_entry(vol, parent_ino, base);
 }
 
-static int32_t set_dotdot(uint32_t dir_ino, uint32_t parent_ino)
+static int32_t set_dotdot(struct ext2_volume *vol, uint32_t dir_ino, uint32_t parent_ino)
 {
     uint8_t dib[256];
-    if (!ext2_inode_read(dir_ino, dib))
+    if (!ext2_inode_read(vol, dir_ino, dib))
         return -1;
-    uint32_t block = ext2_inode_block_ptr(dib, 0);
+    uint32_t block = ext2_inode_block_ptr(vol, dib, 0);
     if (!block)
         return -1;
-    uint8_t *blk = ext2_scratch_block();
-    if (!ext2_read_block(block, blk))
+    uint8_t *blk = ext2_scratch_block(vol);
+    if (!ext2_read_block(vol, block, blk))
         return -1;
     uint16_t first = ext2_read_u16(blk + 4);
-    if (first < 12 || (uint32_t)first + 8 > ext2_volume()->block_size)
+    if (first < 12 || (uint32_t)first + 8 > vol->block_size)
         return -3;
     uint8_t *second = blk + first;
     if (second[6] != 2 || second[8] != '.' || second[9] != '.')
         return -3;
     ext2_write_u32(second, parent_ino);
-    return ext2_write_block(block, blk) ? 0 : -1;
+    return ext2_write_block(vol, block, blk) ? 0 : -1;
 }
 
 static bool path_is_inside(const char *path, const char *ancestor)
@@ -471,7 +467,7 @@ static bool path_is_inside(const char *path, const char *ancestor)
     return path[length] == '\0' || path[length] == '/';
 }
 
-int32_t ext2_move_path(const char *path, const char *destination_directory)
+int32_t ext2_move_path(struct ext2_volume *vol, const char *path, const char *destination_directory)
 {
     char parent[512];
     char base[EXT2_NAME_MAX + 1];
@@ -481,48 +477,48 @@ int32_t ext2_move_path(const char *path, const char *destination_directory)
         destination_directory[0] != '/')
         return -3;
     uint32_t source_parent;
-    int32_t status = ext2_dir_resolve(parent, &source_parent);
+    int32_t status = ext2_dir_resolve(vol, parent, &source_parent);
     if (status < 0)
         return status;
     uint32_t ino;
     uint8_t type;
-    status = ext2_dir_find(source_parent, base, &ino, &type);
+    status = ext2_dir_find(vol, source_parent, base, &ino, &type);
     if (status < 0)
         return status;
     if (ino <= 11)
         return -9;
     uint32_t target_dir;
-    status = ext2_dir_resolve(destination_directory, &target_dir);
+    status = ext2_dir_resolve(vol, destination_directory, &target_dir);
     if (status < 0)
         return status;
     uint8_t tb[256];
-    if (!ext2_inode_read(target_dir, tb))
+    if (!ext2_inode_read(vol, target_dir, tb))
         return -1;
     if ((ext2_read_u16(tb) & EXT2_TYPE_MASK) != EXT2_S_IFDIR)
         return -7;
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     bool directory = (ext2_read_u16(ib) & EXT2_TYPE_MASK) == EXT2_S_IFDIR;
     if (directory && path_is_inside(destination_directory, path))
         return -3;
     if (target_dir == source_parent)
         return 0;
-    if (ext2_dir_find(target_dir, base, 0, 0) == 0)
+    if (ext2_dir_find(vol, target_dir, base, 0, 0) == 0)
         return -5;
-    status = ext2_dir_add_entry(target_dir, base, ino, type);
+    status = ext2_dir_add_entry(vol, target_dir, base, ino, type);
     if (status < 0)
         return status;
-    status = dir_remove_entry(source_parent, base);
+    status = dir_remove_entry(vol, source_parent, base);
     if (status < 0)
         return status;
     if (directory)
     {
-        status = set_dotdot(ino, target_dir);
+        status = set_dotdot(vol, ino, target_dir);
         if (status < 0)
             return status;
-        if (adjust_links(source_parent, -1) < 0 ||
-            adjust_links(target_dir, 1) < 0)
+        if (adjust_links(vol, source_parent, -1) < 0 ||
+            adjust_links(vol, target_dir, 1) < 0)
             return -1;
     }
     return 0;
@@ -536,34 +532,34 @@ bool ext2_inode_is_fast_symlink(const uint8_t *inode)
            ext2_read_u32(inode + 4) < EXT2_FAST_LINK_MAX;
 }
 
-static int32_t link_target_of(const uint8_t *ib, char *out, uint32_t capacity)
+static int32_t link_target_of(struct ext2_volume *vol, const uint8_t *ib, char *out, uint32_t capacity)
 {
     uint32_t size = ext2_read_u32(ib + 4);
     if (size == 0 || size > EXT2_SYMLINK_MAX || size >= capacity)
         return -3;
     if (ext2_inode_is_fast_symlink(ib))
         memcpy(out, ib + 40, size);
-    else if (ext2_inode_read_data(ib, 0, out, size) != (int32_t)size)
+    else if (ext2_inode_read_data(vol, ib, 0, out, size) != (int32_t)size)
         return -1;
     out[size] = '\0';
     return (int32_t)size;
 }
 
-int32_t ext2_readlink_path(const char *path, char *out, uint32_t capacity)
+int32_t ext2_readlink_path(struct ext2_volume *vol, const char *path, char *out, uint32_t capacity)
 {
     uint32_t ino;
-    int32_t status = ext2_dir_resolve(path, &ino);
+    int32_t status = ext2_dir_resolve(vol, path, &ino);
     if (status < 0)
         return status;
     uint8_t ib[256];
-    if (!ext2_inode_read(ino, ib))
+    if (!ext2_inode_read(vol, ino, ib))
         return -1;
     if ((ext2_read_u16(ib + INODE_MODE) & EXT2_TYPE_MASK) != EXT2_S_IFLNK)
         return -3;
-    return link_target_of(ib, out, capacity);
+    return link_target_of(vol, ib, out, capacity);
 }
 
-int32_t ext2_symlink_path(const char *path, const char *target)
+int32_t ext2_symlink_path(struct ext2_volume *vol, const char *path, const char *target)
 {
     char parent[512];
     char base[EXT2_NAME_MAX + 1];
@@ -576,16 +572,15 @@ int32_t ext2_symlink_path(const char *path, const char *target)
         !name_valid(base))
         return -3;
     uint32_t parent_ino;
-    int32_t status = ext2_dir_resolve(parent, &parent_ino);
+    int32_t status = ext2_dir_resolve(vol, parent, &parent_ino);
     if (status < 0)
         return status;
     uint32_t existing;
-    if (ext2_dir_find(parent_ino, base, &existing, 0) == 0)
+    if (ext2_dir_find(vol, parent_ino, base, &existing, 0) == 0)
         return -5;
-    struct ext2_volume *vol = ext2_volume();
     if (length >= EXT2_FAST_LINK_MAX && length > vol->block_size)
         return -3;
-    uint32_t ino = ext2_alloc_inode();
+    uint32_t ino = ext2_alloc_inode(vol);
     if (!ino)
         return -4;
     uint8_t ib[256];
@@ -599,41 +594,40 @@ int32_t ext2_symlink_path(const char *path, const char *target)
     }
     else
     {
-        uint32_t block = ext2_alloc_block();
+        uint32_t block = ext2_alloc_block(vol);
         if (!block)
         {
-            ext2_free_inode(ino);
+            ext2_free_inode(vol, ino);
             return -4;
         }
-        uint8_t *data = ext2_scratch_block();
+        uint8_t *data = ext2_scratch_block(vol);
         memset(data, 0, vol->block_size);
         memcpy(data, target, length);
-        if (!ext2_write_block(block, data))
+        if (!ext2_write_block(vol, block, data))
         {
-            ext2_free_block(block);
-            ext2_free_inode(ino);
+            ext2_free_block(vol, block);
+            ext2_free_inode(vol, ino);
             return -1;
         }
         ext2_write_u32(ib + 40, block);
         ext2_write_u32(ib + 28, vol->block_size / 512);
     }
     ext2_stamp_new(ib);
-    if (!ext2_write_inode(ino, ib))
+    if (!ext2_write_inode(vol, ino, ib))
         return -1;
-    status = ext2_dir_add_entry(parent_ino, base, ino, EXT2_FT_SYMLINK);
+    status = ext2_dir_add_entry(vol, parent_ino, base, ino, EXT2_FT_SYMLINK);
     if (status < 0)
     {
-        ext2_inode_free_blocks(ib);
-        ext2_free_inode(ino);
+        ext2_inode_free_blocks(vol, ib);
+        ext2_free_inode(vol, ino);
         return status;
     }
     return 0;
 }
 
-int32_t ext2_link_walk(const char *path, bool follow_last, char *target,
+int32_t ext2_link_walk(struct ext2_volume *vol, const char *path, bool follow_last, char *target,
                        uint32_t capacity, uint32_t *consumed)
 {
-    struct ext2_volume *vol = ext2_volume();
     if (!vol->mounted || !path)
         return 0;
     const char *p = path;
@@ -662,15 +656,15 @@ int32_t ext2_link_walk(const char *path, bool follow_last, char *target,
             }
         uint32_t next;
         uint8_t type = 0;
-        if (ext2_dir_find(cur, comp, &next, &type) < 0)
+        if (ext2_dir_find(vol, cur, comp, &next, &type) < 0)
             return 0;
         uint8_t ib[256];
-        if (!ext2_inode_read(next, ib))
+        if (!ext2_inode_read(vol, next, ib))
             return 0;
         uint16_t kind = ext2_read_u16(ib + INODE_MODE) & EXT2_TYPE_MASK;
         if (kind == EXT2_S_IFLNK && (!last || follow_last))
         {
-            int32_t got = link_target_of(ib, target, capacity);
+            int32_t got = link_target_of(vol, ib, target, capacity);
             if (got < 0)
                 return got;
             *consumed = (uint32_t)(p - path);

@@ -6,16 +6,10 @@
 #include "../kernel/smp/cpu.h"
 #include "../lib/format.h"
 #include "../lib/string.h"
+#include "../mm/kmalloc.h"
 
 extern const char kernel_name[];
 extern const char kernel_version[];
-
-#define SYSFS_MAX_OPEN 16
-#define SYSFS_BUFFER 512
-#define SYSFS_MAX_NODES 512
-#define SYSFS_PATH_CAPACITY 64
-#define SYSFS_MAX_PCI 48
-#define SYSFS_MAX_BLOCK 16
 
 enum node_kind {
   KIND_DIR,
@@ -34,120 +28,171 @@ enum node_kind {
 };
 
 struct node {
-  char path[SYSFS_PATH_CAPACITY];
+  char *path;
   uint8_t kind;
-  uint8_t index;
+  uint32_t index;
+};
+
+struct snapshot {
+  struct node *nodes;
+  uint32_t node_count;
+  uint32_t node_capacity;
+  struct storage_device_info *block_devices;
+  int32_t block_count;
 };
 
 struct sysfs_file {
-  bool used;
+  char *data;
   uint32_t length;
   uint32_t position;
-  char data[SYSFS_BUFFER];
 };
 
-static struct sysfs_file files[SYSFS_MAX_OPEN];
-static struct node nodes[SYSFS_MAX_NODES];
-static uint32_t node_count;
-static struct pci_device_info pci_devices[SYSFS_MAX_PCI];
+static struct sysfs_file **files;
+static uint32_t file_capacity;
+static struct pci_device_info *pci_devices;
 static uint32_t pci_count;
+static uint32_t pci_capacity;
 static bool pci_scanned;
-static struct storage_device_info block_devices[SYSFS_MAX_BLOCK];
-static int32_t block_count;
 
 static void collect_pci(const struct pci_device_info *device, void *context) {
   (void)context;
-  if (pci_count < SYSFS_MAX_PCI)
-    pci_devices[pci_count++] = *device;
+  if (pci_count == pci_capacity) {
+    uint32_t capacity = pci_capacity ? pci_capacity * 2 : 32;
+    struct pci_device_info *grown =
+        krealloc(pci_devices, sizeof(struct pci_device_info) * capacity);
+    if (!grown)
+      return;
+    pci_devices = grown;
+    pci_capacity = capacity;
+  }
+  pci_devices[pci_count++] = *device;
 }
 
-static void add_node(const char *path, uint8_t kind, uint8_t index) {
-  if (node_count >= SYSFS_MAX_NODES)
+static void add_node(struct snapshot *snap, char *path, uint8_t kind,
+                     uint32_t index) {
+  if (!path)
     return;
-  struct node *node = &nodes[node_count++];
-  strncpy(node->path, path, SYSFS_PATH_CAPACITY - 1);
-  node->path[SYSFS_PATH_CAPACITY - 1] = '\0';
+  if (snap->node_count == snap->node_capacity) {
+    uint32_t capacity = snap->node_capacity ? snap->node_capacity * 2 : 64;
+    struct node *grown = krealloc(snap->nodes, sizeof(struct node) * capacity);
+    if (!grown) {
+      kfree(path);
+      return;
+    }
+    snap->nodes = grown;
+    snap->node_capacity = capacity;
+  }
+  struct node *node = &snap->nodes[snap->node_count++];
+  node->path = path;
   node->kind = kind;
   node->index = index;
 }
 
-static void add_child(const char *directory, const char *name, uint8_t kind,
-                      uint8_t index) {
-  char path[SYSFS_PATH_CAPACITY];
-  kformat(path, sizeof(path), "%s/%s", directory, name);
-  add_node(path, kind, index);
+static char *join(const char *directory, const char *name) {
+  size_t length = strlen(directory) + strlen(name) + 2;
+  char *path = kmalloc(length);
+  if (path)
+    kformat(path, (uint32_t)length, "%s/%s", directory, name);
+  return path;
 }
 
-static void build_tree(void) {
-  node_count = 0;
+static void add_child(struct snapshot *snap, const char *directory,
+                      const char *name, uint8_t kind, uint32_t index) {
+  add_node(snap, join(directory, name), kind, index);
+}
+
+static void free_snapshot(struct snapshot *snap) {
+  for (uint32_t i = 0; i < snap->node_count; i++)
+    kfree(snap->nodes[i].path);
+  kfree(snap->nodes);
+  kfree(snap->block_devices);
+}
+
+static void build_tree(struct snapshot *snap) {
+  memset(snap, 0, sizeof(*snap));
   if (!pci_scanned) {
     pci_scanned = true;
     pci_enumerate(collect_pci, 0);
   }
-  add_node("/", KIND_DIR, 0);
-  add_node("/kernel", KIND_DIR, 0);
-  add_node("/kernel/version", KIND_KERNEL_VERSION, 0);
-  add_node("/kernel/release", KIND_KERNEL_RELEASE, 0);
-  add_node("/devices", KIND_DIR, 0);
-  add_node("/devices/system", KIND_DIR, 0);
-  add_node("/devices/system/cpu", KIND_DIR, 0);
+  add_node(snap, kstrdup("/"), KIND_DIR, 0);
+  add_node(snap, kstrdup("/kernel"), KIND_DIR, 0);
+  add_node(snap, kstrdup("/kernel/version"), KIND_KERNEL_VERSION, 0);
+  add_node(snap, kstrdup("/kernel/release"), KIND_KERNEL_RELEASE, 0);
+  add_node(snap, kstrdup("/devices"), KIND_DIR, 0);
+  add_node(snap, kstrdup("/devices/system"), KIND_DIR, 0);
+  add_node(snap, kstrdup("/devices/system/cpu"), KIND_DIR, 0);
   uint32_t cpus = cpu_registered_count();
   for (uint32_t id = 0; id < cpus; id++) {
-    char name[16], directory[SYSFS_PATH_CAPACITY];
+    char name[16];
     kformat(name, sizeof(name), "cpu%u", id);
-    kformat(directory, sizeof(directory), "/devices/system/cpu/%s", name);
-    add_node(directory, KIND_DIR, 0);
-    add_child(directory, "online", KIND_CPU_ONLINE, (uint8_t)id);
-    add_child(directory, "apicid", KIND_CPU_APICID, (uint8_t)id);
+    char *directory = join("/devices/system/cpu", name);
+    if (!directory)
+      continue;
+    add_child(snap, "/devices/system/cpu", name, KIND_DIR, 0);
+    add_child(snap, directory, "online", KIND_CPU_ONLINE, id);
+    add_child(snap, directory, "apicid", KIND_CPU_APICID, id);
+    kfree(directory);
   }
-  add_node("/bus", KIND_DIR, 0);
-  add_node("/bus/pci", KIND_DIR, 0);
-  add_node("/bus/pci/devices", KIND_DIR, 0);
+  add_node(snap, kstrdup("/bus"), KIND_DIR, 0);
+  add_node(snap, kstrdup("/bus/pci"), KIND_DIR, 0);
+  add_node(snap, kstrdup("/bus/pci/devices"), KIND_DIR, 0);
   for (uint32_t i = 0; i < pci_count; i++) {
-    char name[16], directory[SYSFS_PATH_CAPACITY];
+    char name[16];
     kformat(name, sizeof(name), "%02x:%02x.%u", pci_devices[i].bus,
             pci_devices[i].slot, pci_devices[i].function);
-    kformat(directory, sizeof(directory), "/bus/pci/devices/%s", name);
-    add_node(directory, KIND_DIR, 0);
-    add_child(directory, "vendor", KIND_PCI_VENDOR, (uint8_t)i);
-    add_child(directory, "device", KIND_PCI_DEVICE, (uint8_t)i);
-    add_child(directory, "class", KIND_PCI_CLASS, (uint8_t)i);
-    add_child(directory, "revision", KIND_PCI_REVISION, (uint8_t)i);
+    char *directory = join("/bus/pci/devices", name);
+    if (!directory)
+      continue;
+    add_child(snap, "/bus/pci/devices", name, KIND_DIR, 0);
+    add_child(snap, directory, "vendor", KIND_PCI_VENDOR, i);
+    add_child(snap, directory, "device", KIND_PCI_DEVICE, i);
+    add_child(snap, directory, "class", KIND_PCI_CLASS, i);
+    add_child(snap, directory, "revision", KIND_PCI_REVISION, i);
+    kfree(directory);
   }
-  add_node("/block", KIND_DIR, 0);
-  block_count = block_device_is_ready()
-                    ? block_device_list(block_devices, SYSFS_MAX_BLOCK)
-                    : 0;
-  if (block_count < 0)
-    block_count = 0;
-  for (int32_t i = 0; i < block_count; i++) {
-    char directory[SYSFS_PATH_CAPACITY];
-    kformat(directory, sizeof(directory), "/block/%s", block_devices[i].name);
-    add_node(directory, KIND_DIR, 0);
-    add_child(directory, "size", KIND_BLOCK_SIZE, (uint8_t)i);
-    add_child(directory, "sector_size", KIND_BLOCK_SECTOR_SIZE, (uint8_t)i);
-    add_child(directory, "model", KIND_BLOCK_MODEL, (uint8_t)i);
-    add_child(directory, "ro", KIND_BLOCK_RO, (uint8_t)i);
+  add_node(snap, kstrdup("/block"), KIND_DIR, 0);
+  uint32_t total = block_device_is_ready() ? block_device_count() : 0;
+  if (total) {
+    snap->block_devices = kmalloc(sizeof(struct storage_device_info) * total);
+    if (snap->block_devices)
+      snap->block_count = block_device_list(snap->block_devices, total);
+  }
+  if (snap->block_count < 0)
+    snap->block_count = 0;
+  for (int32_t i = 0; i < snap->block_count; i++) {
+    char *directory = join("/block", snap->block_devices[i].name);
+    if (!directory)
+      continue;
+    add_child(snap, "/block", snap->block_devices[i].name, KIND_DIR, 0);
+    add_child(snap, directory, "size", KIND_BLOCK_SIZE, (uint32_t)i);
+    add_child(snap, directory, "sector_size", KIND_BLOCK_SECTOR_SIZE, (uint32_t)i);
+    add_child(snap, directory, "model", KIND_BLOCK_MODEL, (uint32_t)i);
+    add_child(snap, directory, "ro", KIND_BLOCK_RO, (uint32_t)i);
+    kfree(directory);
   }
 }
 
-static const struct node *find_node(const char *path) {
+static const struct node *find_node(struct snapshot *snap, const char *path) {
   if (!path || path[0] != '/')
     return 0;
-  build_tree();
-  char normalized[SYSFS_PATH_CAPACITY];
-  strncpy(normalized, path, sizeof(normalized) - 1);
-  normalized[sizeof(normalized) - 1] = '\0';
+  char *normalized = kstrdup(path);
+  if (!normalized)
+    return 0;
   uint32_t length = strlen(normalized);
   while (length > 1 && normalized[length - 1] == '/')
     normalized[--length] = '\0';
-  for (uint32_t i = 0; i < node_count; i++)
-    if (strcmp(nodes[i].path, normalized) == 0)
-      return &nodes[i];
-  return 0;
+  const struct node *found = 0;
+  for (uint32_t i = 0; i < snap->node_count; i++)
+    if (strcmp(snap->nodes[i].path, normalized) == 0) {
+      found = &snap->nodes[i];
+      break;
+    }
+  kfree(normalized);
+  return found;
 }
 
-static void generate(const struct node *node, char *out, uint32_t capacity) {
+static void generate(const struct snapshot *snap, const struct node *node, char *out,
+                     uint32_t capacity) {
   uint32_t index = node->index;
   out[0] = '\0';
   switch (node->kind) {
@@ -180,16 +225,16 @@ static void generate(const struct node *node, char *out, uint32_t capacity) {
     kformat(out, capacity, "0x%02x\n", pci_devices[index].revision);
     break;
   case KIND_BLOCK_SIZE:
-    kformat(out, capacity, "%llu\n", block_devices[index].sector_count);
+    kformat(out, capacity, "%llu\n", snap->block_devices[index].sector_count);
     break;
   case KIND_BLOCK_SECTOR_SIZE:
-    kformat(out, capacity, "%u\n", block_devices[index].sector_size);
+    kformat(out, capacity, "%u\n", snap->block_devices[index].sector_size);
     break;
   case KIND_BLOCK_MODEL:
-    kformat(out, capacity, "%s\n", block_devices[index].model);
+    kformat(out, capacity, "%s\n", snap->block_devices[index].model);
     break;
   case KIND_BLOCK_RO:
-    kformat(out, capacity, "%d\n", block_devices[index].writable ? 0 : 1);
+    kformat(out, capacity, "%d\n", snap->block_devices[index].writable ? 0 : 1);
     break;
   default:
     break;
@@ -198,27 +243,65 @@ static void generate(const struct node *node, char *out, uint32_t capacity) {
 
 static int32_t sysfs_open(void *context, const char *path) {
   (void)context;
-  const struct node *node = find_node(path);
+  struct snapshot snap;
+  build_tree(&snap);
+  const struct node *node = find_node(&snap, path);
+  int32_t status = 0;
+  char *data = 0;
   if (!node)
-    return FS_ERROR_NOT_FOUND;
-  if (node->kind == KIND_DIR)
-    return FS_ERROR_NOT_FILE;
-  for (int32_t i = 0; i < SYSFS_MAX_OPEN; i++) {
-    if (files[i].used)
-      continue;
-    generate(node, files[i].data, SYSFS_BUFFER);
-    files[i].used = true;
-    files[i].length = strlen(files[i].data);
-    files[i].position = 0;
-    return i;
+    status = FS_ERROR_NOT_FOUND;
+  else if (node->kind == KIND_DIR)
+    status = FS_ERROR_NOT_FILE;
+  else {
+    uint32_t capacity = 128;
+    for (;;) {
+      char *grown = krealloc(data, capacity);
+      if (!grown) {
+        status = FS_ERROR_NO_SPACE;
+        break;
+      }
+      data = grown;
+      generate(&snap, node, data, capacity);
+      if (strlen(data) + 1 < capacity || capacity >= 65536)
+        break;
+      capacity *= 2;
+    }
   }
-  return FS_ERROR_NO_SPACE;
+  free_snapshot(&snap);
+  if (status < 0) {
+    kfree(data);
+    return status;
+  }
+  uint32_t slot = 0;
+  while (slot < file_capacity && files[slot])
+    slot++;
+  if (slot >= file_capacity) {
+    uint32_t capacity = file_capacity ? file_capacity * 2 : 16;
+    struct sysfs_file **grown = krealloc(files, sizeof(struct sysfs_file *) * capacity);
+    if (!grown) {
+      kfree(data);
+      return FS_ERROR_NO_SPACE;
+    }
+    memset(grown + file_capacity, 0,
+           sizeof(struct sysfs_file *) * (capacity - file_capacity));
+    files = grown;
+    file_capacity = capacity;
+  }
+  struct sysfs_file *file = kzalloc(sizeof(*file));
+  if (!file) {
+    kfree(data);
+    return FS_ERROR_NO_SPACE;
+  }
+  file->data = data;
+  file->length = strlen(data);
+  files[slot] = file;
+  return (int32_t)slot;
 }
 
 static struct sysfs_file *get_file(int32_t descriptor) {
-  if (descriptor < 0 || descriptor >= SYSFS_MAX_OPEN || !files[descriptor].used)
+  if (descriptor < 0 || (uint32_t)descriptor >= file_capacity)
     return 0;
-  return &files[descriptor];
+  return files[descriptor];
 }
 
 static int32_t sysfs_read(void *context, int32_t descriptor, void *buffer,
@@ -259,19 +342,26 @@ static int32_t sysfs_close(void *context, int32_t descriptor) {
   struct sysfs_file *file = get_file(descriptor);
   if (!file)
     return FS_ERROR_INVALID;
-  file->used = false;
+  kfree(file->data);
+  kfree(file);
+  files[descriptor] = 0;
   return 0;
 }
 
 static int32_t sysfs_stat(void *context, const char *path,
                           struct file_stat_info *out) {
   (void)context;
-  const struct node *node = find_node(path);
-  if (!node)
+  struct snapshot snap;
+  build_tree(&snap);
+  const struct node *node = find_node(&snap, path);
+  if (!node) {
+    free_snapshot(&snap);
     return FS_ERROR_NOT_FOUND;
+  }
   out->size = 0;
   out->is_directory = node->kind == KIND_DIR;
   out->reserved = FS_NODE_FILE;
+  free_snapshot(&snap);
   return 0;
 }
 
@@ -297,19 +387,25 @@ static bool child_name(const struct node *node, const char *directory,
 
 static int32_t list_node(const char *path, void *entries, uint32_t capacity,
                          bool long_names) {
-  const struct node *self = find_node(path);
-  if (!self)
+  struct snapshot snap;
+  build_tree(&snap);
+  const struct node *self = find_node(&snap, path);
+  if (!self) {
+    free_snapshot(&snap);
     return FS_ERROR_NOT_FOUND;
-  if (self->kind != KIND_DIR)
+  }
+  if (self->kind != KIND_DIR) {
+    free_snapshot(&snap);
     return FS_ERROR_NOT_DIR;
+  }
   const char *directory = self->path;
   uint32_t directory_length = strlen(directory);
   uint32_t count = 0;
-  for (uint32_t i = 0; i < node_count && count < capacity; i++) {
+  for (uint32_t i = 0; i < snap.node_count && count < capacity; i++) {
     const char *name;
-    if (!child_name(&nodes[i], directory, directory_length, &name))
+    if (!child_name(&snap.nodes[i], directory, directory_length, &name))
       continue;
-    uint8_t attributes = nodes[i].kind == KIND_DIR ? FS_ATTRIBUTE_DIRECTORY : 0;
+    uint8_t attributes = snap.nodes[i].kind == KIND_DIR ? FS_ATTRIBUTE_DIRECTORY : 0;
     if (long_names) {
       struct fs_directory_entry_long *entry =
           &((struct fs_directory_entry_long *)entries)[count];
@@ -327,6 +423,7 @@ static int32_t list_node(const char *path, void *entries, uint32_t capacity,
     }
     count++;
   }
+  free_snapshot(&snap);
   return (int32_t)count;
 }
 

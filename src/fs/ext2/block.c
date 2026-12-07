@@ -17,27 +17,27 @@ struct ext2_volume *ext2_volume(void)
     return &g_vol;
 }
 
-uint8_t *ext2_scratch_sector(void)
+uint8_t *ext2_scratch_sector(struct ext2_volume *vol)
 {
     return g_sector;
 }
 
-uint8_t *ext2_scratch_block(void)
+uint8_t *ext2_scratch_block(struct ext2_volume *vol)
 {
     return g_block;
 }
 
-uint8_t *ext2_scratch_block2(void)
+uint8_t *ext2_scratch_block2(struct ext2_volume *vol)
 {
     return g_block2;
 }
 
-uint8_t *ext2_scratch_block3(void)
+uint8_t *ext2_scratch_block3(struct ext2_volume *vol)
 {
     return g_block3;
 }
 
-uint8_t *ext2_scratch_group(void)
+uint8_t *ext2_scratch_group(struct ext2_volume *vol)
 {
     return g_group_block;
 }
@@ -66,7 +66,7 @@ void ext2_write_u32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v >> 24);
 }
 
-static bool block_number_valid(uint32_t block)
+static bool block_number_valid(struct ext2_volume *vol, uint32_t block)
 {
     if (!g_vol.mounted || !g_vol.total_blocks)
         return false;
@@ -80,9 +80,9 @@ static bool block_number_valid(uint32_t block)
     return true;
 }
 
-bool ext2_read_block(uint32_t block, void *out)
+bool ext2_read_block(struct ext2_volume *vol, uint32_t block, void *out)
 {
-    if (!block_number_valid(block))
+    if (!block_number_valid(vol, block))
     {
         return false;
     }
@@ -93,9 +93,9 @@ bool ext2_read_block(uint32_t block, void *out)
     return block_device_read_sectors(lba, out, spb);
 }
 
-bool ext2_write_block(uint32_t block, const void *in)
+bool ext2_write_block(struct ext2_volume *vol, uint32_t block, const void *in)
 {
-    if (!block_number_valid(block))
+    if (!block_number_valid(vol, block))
     {
         klogf(KLOG_ERROR,
               "ext2: reject wild block write block=%u total=%u", block,
@@ -109,11 +109,11 @@ bool ext2_write_block(uint32_t block, const void *in)
     return block_device_write_sectors(lba, in, spb);
 }
 
-bool ext2_write_blocks(uint32_t block, const void *in, uint32_t count)
+bool ext2_write_blocks(struct ext2_volume *vol, uint32_t block, const void *in, uint32_t count)
 {
     if (!count)
         return true;
-    if (!block_number_valid(block) || !block_number_valid(block + count - 1))
+    if (!block_number_valid(vol, block) || !block_number_valid(vol, block + count - 1))
     {
         klogf(KLOG_ERROR,
               "ext2: reject wild run write block=%u count=%u total=%u", block,
@@ -127,20 +127,20 @@ bool ext2_write_blocks(uint32_t block, const void *in, uint32_t count)
     return block_device_write_sectors(lba, in, count * spb);
 }
 
-bool ext2_group_write(uint32_t group, const uint8_t *gd)
+bool ext2_group_write(struct ext2_volume *vol, uint32_t group, const uint8_t *gd)
 {
     uint32_t gd_block = (g_vol.block_size == 1024) ? 2 : 1;
     uint32_t per = g_vol.block_size / 32;
     uint32_t block = gd_block + group / per;
     uint32_t idx = group % per;
-    if (!ext2_read_block(block, g_group_block))
+    if (!ext2_read_block(vol, block, g_group_block))
         return false;
     for (int i = 0; i < 32; i++)
         g_group_block[idx * 32 + i] = gd[i];
-    return ext2_write_block(block, g_group_block);
+    return ext2_write_block(vol, block, g_group_block);
 }
 
-bool ext2_write_inode(uint32_t ino, const uint8_t *in)
+bool ext2_write_inode(struct ext2_volume *vol, uint32_t ino, const uint8_t *in)
 {
     if (ino == 0 || ino > g_vol.total_inodes)
         return false;
@@ -151,7 +151,7 @@ bool ext2_write_inode(uint32_t ino, const uint8_t *in)
     uint32_t per = g_vol.block_size / 32;
     uint32_t b = gd_block + group / per;
     uint32_t idx = group % per;
-    if (!ext2_read_block(b, g_block))
+    if (!ext2_read_block(vol, b, g_block))
         return false;
     for (int i = 0; i < 32; i++)
         gd[i] = g_block[idx * 32 + i];
@@ -159,14 +159,14 @@ bool ext2_write_inode(uint32_t ino, const uint8_t *in)
     uint32_t blk_off = index / g_vol.inodes_per_block;
     uint32_t off = (index % g_vol.inodes_per_block) * g_vol.inode_size;
     uint32_t block = table + blk_off;
-    if (!ext2_read_block(block, g_block))
+    if (!ext2_read_block(vol, block, g_block))
         return false;
     for (uint32_t i = 0; i < g_vol.inode_size; i++)
         g_block[off + i] = in[i];
-    return ext2_write_block(block, g_block);
+    return ext2_write_block(vol, block, g_block);
 }
 
-static uint32_t ext2_metadata_blocks_per_group(void)
+static uint32_t ext2_metadata_blocks_per_group(struct ext2_volume *vol)
 {
     uint32_t itb = (g_vol.inodes_per_group + g_vol.inodes_per_block - 1) / g_vol.inodes_per_block;
     if (itb == 0)
@@ -174,9 +174,9 @@ static uint32_t ext2_metadata_blocks_per_group(void)
     return 2 + itb;
 }
 
-static uint32_t ext2_group_reserved_blocks(uint32_t group)
+static uint32_t ext2_group_reserved_blocks(struct ext2_volume *vol, uint32_t group)
 {
-    uint32_t meta = ext2_metadata_blocks_per_group();
+    uint32_t meta = ext2_metadata_blocks_per_group(vol);
     if (group != 0)
         return meta;
     uint32_t bsz = g_vol.block_size ? g_vol.block_size : 1024;
@@ -185,7 +185,7 @@ static uint32_t ext2_group_reserved_blocks(uint32_t group)
     return 2 + gd_blocks + meta + 1;
 }
 
-static uint32_t ext2_group_end(uint32_t g, uint32_t groups)
+static uint32_t ext2_group_end(struct ext2_volume *vol, uint32_t g, uint32_t groups)
 {
     uint32_t end = g_vol.blocks_per_group;
     if (g == groups - 1)
@@ -199,7 +199,7 @@ static uint32_t ext2_group_end(uint32_t g, uint32_t groups)
     return end;
 }
 
-static uint32_t ext2_alloc_run_internal(uint32_t want, uint32_t *count, bool zero)
+static uint32_t ext2_alloc_run_internal(struct ext2_volume *vol, uint32_t want, uint32_t *count, bool zero)
 {
     uint32_t groups = g_vol.groups_count;
     if (groups == 0)
@@ -209,7 +209,7 @@ static uint32_t ext2_alloc_run_internal(uint32_t want, uint32_t *count, bool zer
     for (uint32_t g = 0; g < groups; g++)
     {
         uint8_t gd[32];
-        if (!ext2_group_desc_read(g, gd))
+        if (!ext2_group_desc_read(vol, g, gd))
             continue;
         if (ext2_read_u16(gd + 12) == 0)
             continue;
@@ -217,10 +217,10 @@ static uint32_t ext2_alloc_run_internal(uint32_t want, uint32_t *count, bool zer
         if (!bmb)
             continue;
         uint8_t bmp[4096];
-        if (!ext2_read_block(bmb, bmp))
+        if (!ext2_read_block(vol, bmb, bmp))
             continue;
-        uint32_t start = ext2_group_reserved_blocks(g);
-        uint32_t end = ext2_group_end(g, groups);
+        uint32_t start = ext2_group_reserved_blocks(vol, g);
+        uint32_t end = ext2_group_end(vol, g, groups);
         for (uint32_t b = start; b < end; b++)
         {
             if (bmp[b / 8] & (1u << (b % 8)))
@@ -232,17 +232,17 @@ static uint32_t ext2_alloc_run_internal(uint32_t want, uint32_t *count, bool zer
                 bmp[(b + n) / 8] |= (uint8_t)(1u << ((b + n) % 8));
                 n++;
             }
-            if (!ext2_write_block(bmb, bmp))
+            if (!ext2_write_block(vol, bmb, bmp))
                 return 0;
             uint16_t free = ext2_read_u16(gd + 12);
             ext2_write_u16(gd + 12, free > n ? (uint16_t)(free - n) : 0);
-            ext2_group_write(g, gd);
+            ext2_group_write(vol, g, gd);
             uint32_t abs = g * g_vol.blocks_per_group + b;
             if (zero)
             {
                 static const uint8_t zero_block[4096];
                 for (uint32_t i = 0; i < n; i++)
-                    ext2_write_block(abs + i, zero_block);
+                    ext2_write_block(vol, abs + i, zero_block);
             }
             if (count)
                 *count = n;
@@ -253,17 +253,17 @@ static uint32_t ext2_alloc_run_internal(uint32_t want, uint32_t *count, bool zer
     return 0;
 }
 
-uint32_t ext2_alloc_block(void)
+uint32_t ext2_alloc_block(struct ext2_volume *vol)
 {
-    return ext2_alloc_run_internal(1, 0, true);
+    return ext2_alloc_run_internal(vol, 1, 0, true);
 }
 
-uint32_t ext2_alloc_block_run(uint32_t want, uint32_t *count)
+uint32_t ext2_alloc_block_run(struct ext2_volume *vol, uint32_t want, uint32_t *count)
 {
-    return ext2_alloc_run_internal(want, count, false);
+    return ext2_alloc_run_internal(vol, want, count, false);
 }
 
-bool ext2_free_block(uint32_t block)
+bool ext2_free_block(struct ext2_volume *vol, uint32_t block)
 {
     if (block == 0 || block >= g_vol.total_blocks)
         return false;
@@ -271,20 +271,20 @@ bool ext2_free_block(uint32_t block)
     if (g >= g_vol.groups_count)
         return false;
     uint32_t off = block % g_vol.blocks_per_group;
-    uint32_t reserved = ext2_group_reserved_blocks(g);
+    uint32_t reserved = ext2_group_reserved_blocks(vol, g);
     if (off < reserved)
     {
         klogf(KLOG_WARN, "ext2_free_block: attempt to free reserved block %u", block);
         return false;
     }
     uint8_t gd[32];
-    if (!ext2_group_desc_read(g, gd))
+    if (!ext2_group_desc_read(vol, g, gd))
         return false;
     uint32_t bmb = ext2_read_u32(gd);
     if (!bmb)
         return false;
     uint8_t bmp[4096];
-    if (!ext2_read_block(bmb, bmp))
+    if (!ext2_read_block(vol, bmb, bmp))
         return false;
     uint32_t byte = off / 8;
     uint32_t bit = off % 8;
@@ -296,14 +296,14 @@ bool ext2_free_block(uint32_t block)
         return true;
     }
     bmp[byte] &= (uint8_t)~(1u << bit);
-    if (!ext2_write_block(bmb, bmp))
+    if (!ext2_write_block(vol, bmb, bmp))
         return false;
     uint16_t free = ext2_read_u16(gd + 12);
     ext2_write_u16(gd + 12, free + 1);
-    return ext2_group_write(g, gd);
+    return ext2_group_write(vol, g, gd);
 }
 
-uint32_t ext2_alloc_inode(void)
+uint32_t ext2_alloc_inode(struct ext2_volume *vol)
 {
     uint32_t groups = g_vol.groups_count;
     if (groups == 0)
@@ -311,13 +311,13 @@ uint32_t ext2_alloc_inode(void)
     for (uint32_t g = 0; g < groups; g++)
     {
         uint8_t gd[32];
-        if (!ext2_group_desc_read(g, gd))
+        if (!ext2_group_desc_read(vol, g, gd))
             continue;
         uint32_t imb = ext2_read_u32(gd + 4);
         if (!imb)
             continue;
         uint8_t bmp[4096];
-        if (!ext2_read_block(imb, bmp))
+        if (!ext2_read_block(vol, imb, bmp))
             continue;
         uint32_t start = (g == 0) ? 11 : 0;
         for (uint32_t i = start; i < g_vol.inodes_per_group; i++)
@@ -327,12 +327,12 @@ uint32_t ext2_alloc_inode(void)
             if ((bmp[byte] & (1u << bit)) == 0)
             {
                 bmp[byte] |= (1u << bit);
-                if (!ext2_write_block(imb, bmp))
+                if (!ext2_write_block(vol, imb, bmp))
                     return 0;
                 uint16_t free = ext2_read_u16(gd + 14);
                 if (free)
                     ext2_write_u16(gd + 14, free - 1);
-                ext2_group_write(g, gd);
+                ext2_group_write(vol, g, gd);
                 return g * g_vol.inodes_per_group + i + 1;
             }
         }
@@ -341,7 +341,7 @@ uint32_t ext2_alloc_inode(void)
     return 0;
 }
 
-bool ext2_free_inode(uint32_t ino)
+bool ext2_free_inode(struct ext2_volume *vol, uint32_t ino)
 {
     if (ino == 0 || ino > g_vol.total_inodes)
         return false;
@@ -353,13 +353,13 @@ bool ext2_free_inode(uint32_t ino)
     uint32_t g = (ino - 1) / g_vol.inodes_per_group;
     uint32_t idx = (ino - 1) % g_vol.inodes_per_group;
     uint8_t gd[32];
-    if (!ext2_group_desc_read(g, gd))
+    if (!ext2_group_desc_read(vol, g, gd))
         return false;
     uint32_t imb = ext2_read_u32(gd + 4);
     if (!imb)
         return false;
     uint8_t bmp[4096];
-    if (!ext2_read_block(imb, bmp))
+    if (!ext2_read_block(vol, imb, bmp))
         return false;
     uint32_t byte = idx / 8;
     uint32_t bit = idx % 8;
@@ -369,12 +369,12 @@ bool ext2_free_inode(uint32_t ino)
         return true;
     }
     bmp[byte] &= (uint8_t)~(1u << bit);
-    if (!ext2_write_block(imb, bmp))
+    if (!ext2_write_block(vol, imb, bmp))
         return false;
     uint16_t free = ext2_read_u16(gd + 14);
     ext2_write_u16(gd + 14, free + 1);
-    if (!ext2_group_write(g, gd))
+    if (!ext2_group_write(vol, g, gd))
         return false;
     uint8_t zero[256] = {0};
-    return ext2_write_inode(ino, zero);
+    return ext2_write_inode(vol, ino, zero);
 }

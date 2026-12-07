@@ -42,6 +42,12 @@ struct vfs_super *vfs_super_create(const struct vfs_fs_ops *ops, void *context,
   return super;
 }
 
+void vfs_super_set_owner(struct vfs_super *super, void *owner,
+                         void (*release)(void *owner)) {
+  super->owner = owner;
+  super->release = release;
+}
+
 struct vfs_super *vfs_super_get(struct vfs_super *super) {
   if (super)
     __atomic_fetch_add(&super->refcount, 1, __ATOMIC_RELAXED);
@@ -55,6 +61,8 @@ void vfs_super_put(struct vfs_super *super) {
     return;
   if (super->destroy)
     super->destroy(super->context);
+  if (super->release)
+    super->release(super->owner);
   free_text(super->source);
   kfree(super);
 }
@@ -173,6 +181,12 @@ int32_t vfs_mount_replace(const char *path, const struct vfs_fs_ops *ops,
   }
   vfs_super_put(super);
   return status;
+}
+
+int32_t vfs_mount_replace_super(const char *path, struct vfs_super *super,
+                                uint32_t flags) {
+  MUTEX_SCOPE(&mnt_lock);
+  return add_locked(&init_mnt_ns, path, super, 0, flags, true);
 }
 
 static bool under(const char *path, const char *prefix) {

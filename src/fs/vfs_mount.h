@@ -15,6 +15,8 @@ struct vfs_super {
   void *context;
   char *source;
   void (*destroy)(void *context);
+  void *owner;
+  void (*release)(void *owner);
 };
 
 struct vfs_mount {
@@ -32,6 +34,8 @@ struct vfs_mount {
 struct vfs_super *vfs_super_create(const struct vfs_fs_ops *ops, void *context,
                                    const char *source,
                                    void (*destroy)(void *context));
+void vfs_super_set_owner(struct vfs_super *super, void *owner,
+                         void (*release)(void *owner));
 struct vfs_super *vfs_super_get(struct vfs_super *super);
 void vfs_super_put(struct vfs_super *super);
 
@@ -40,6 +44,8 @@ int32_t vfs_mount_add_super(struct mnt_namespace *ns, const char *path,
                             uint32_t flags);
 int32_t vfs_mount_replace(const char *path, const struct vfs_fs_ops *ops,
                           void *context, const char *source, uint32_t flags);
+int32_t vfs_mount_replace_super(const char *path, struct vfs_super *super,
+                                uint32_t flags);
 int32_t vfs_mount_remove(const char *path);
 int32_t vfs_mount_bind(struct mnt_namespace *ns, struct vfs_mount *source,
                        const char *source_path, const char *source_root,
