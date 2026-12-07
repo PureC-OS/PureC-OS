@@ -7,6 +7,36 @@
 #define BLOCK_SECTOR_SIZE 512
 #define BLOCK_MULTI_MAX_SECTORS 32
 
+#define BLOCK_DRIVER_FIXED 1u
+#define BLOCK_DRIVER_USB 2u
+
+struct usb_scan_status;
+
+struct block_driver
+{
+    const char *name;
+    uint32_t order;
+    uint32_t flags;
+    uint32_t max_run_sectors;
+    bool (*init)(uint32_t name_base);
+    uint32_t (*device_count)(void);
+    bool (*get_device_info)(uint32_t index, struct storage_device_info *info);
+    bool (*select_device)(uint32_t index);
+    bool (*read_sectors)(uint32_t lba, void *buffer, uint32_t count);
+    bool (*write_sectors)(uint32_t lba, const void *buffer, uint32_t count);
+    bool (*flush)(void);
+    const char *(*device_name)(void);
+    bool (*rescan)(uint32_t name_base);
+    bool (*topology_changed)(void);
+    void (*report)(void);
+    struct block_driver *next;
+};
+
+bool block_driver_register(struct block_driver *driver);
+bool block_driver_unregister(struct block_driver *driver);
+bool block_driver_register_usb_status(void (*fill)(struct usb_scan_status *status,
+                                                    bool verbose));
+void block_device_usb_status(struct usb_scan_status *status, bool verbose);
 bool block_device_init(void);
 bool block_device_is_ready(void);
 uint32_t block_device_rescan_usb(void);

@@ -601,11 +601,6 @@ static uint64_t kmod_load_image(const char *modname, const void *image,
   if (!as)
     return 0;
   uint64_t pages = (end - first) / PMM_PAGE_SIZE;
-  if (pages > KMOD_UNWIND_CAP)
-  {
-    klogf(KLOG_ERROR, "kmod: %s: image too large", modname);
-    return 0;
-  }
   uint64_t block = kmod_alloc_block(pages);
   uint64_t unw_phys = 0;
   uint64_t *unw = 0;
@@ -627,6 +622,11 @@ static uint64_t kmod_load_image(const char *modname, const void *image,
   }
   else
   {
+    if (pages > KMOD_UNWIND_CAP)
+    {
+      klogf(KLOG_ERROR, "kmod: %s: no contiguous memory for image", modname);
+      return 0;
+    }
     unw_phys = pmm_allocate_page();
     if (!unw_phys)
       return 0;
