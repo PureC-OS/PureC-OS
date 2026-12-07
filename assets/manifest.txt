@@ -16,7 +16,7 @@
 #   - installer: for each line, boot_get_module(<module>) -> write <dest>
 #     (via alias when set) -> verify. No per-file C code needed.
 #
-# Rules: no spaces inside fields; lines starting with # are comments;
+# Rules: @KVER@ in any field expands to KERNEL_VERSION; no spaces inside fields; lines starting with # are comments;
 # (module,dest) pairs must be unique; a module may feed several dests.
 # The installer fetches /manifest.txt directly, so it needs no entry here.
 
@@ -101,6 +101,7 @@
 /etc/sudoers /etc/sudoers - 0 rootfs/etc/sudoers
 /etc/shells /etc/shells - 0 rootfs/etc/shells
 /etc/services /etc/services - 0 rootfs/etc/services
+/etc/kernel/manifest.conf /etc/kernel/manifest.conf - 0 rootfs/etc/kernel/manifest.conf
 /etc/resolv.conf /etc/resolv.conf - 0 rootfs/etc/resolv.conf
 /etc/hosts /etc/hosts - 0 rootfs/etc/hosts
 /etc/resolved.conf /etc/resolved.conf - 0 rootfs/etc/resolved.conf
@@ -127,15 +128,19 @@
 /usr/lib/init/system/rescue.target.wants/getty@tty1.service /usr/lib/init/system/rescue.target.wants/getty@tty1.service - 0 rootfs/usr/lib/init/system/rescue.target.wants/getty@tty1.service
 /etc/issue /etc/issue - 0 rootfs/etc/issue
 
-# --- kernel modules (loaded by the device manager from /lib/modules) ---
-/lib/modules/e1000.so /lib/modules/e1000.so - 0 bin/modules/e1000.so
-/lib/modules/e1000_82543gc.so /lib/modules/e1000_82543gc.so - 0 bin/modules/e1000_82543gc.so
-/lib/modules/pcnet_am79c970a.so /lib/modules/pcnet_am79c970a.so - 0 bin/modules/pcnet_am79c970a.so
-/lib/modules/ar9285.so /lib/modules/ar9285.so - 0 bin/modules/ar9285.so
-/lib/modules/ext2.so /lib/modules/ext2.so - 0 bin/modules/ext2.so
-/lib/modules/fat32.so /lib/modules/fat32.so - 0 bin/modules/fat32.so
-/lib/modules/wolf.so /lib/modules/wolf.so - 0 bin/modules/wolf.so
-/lib/modules/random.so /lib/modules/random.so - 0 bin/modules/random.so
+# --- kernel modules (versioned: @KVER@ expands to KERNEL_VERSION from src/kernel/kconfig) ---
+/lib/modules/@KVER@/e1000.so /lib/modules/@KVER@/e1000.so - 0 bin/modules/e1000.so
+/lib/modules/@KVER@/e1000_82543gc.so /lib/modules/@KVER@/e1000_82543gc.so - 0 bin/modules/e1000_82543gc.so
+/lib/modules/@KVER@/pcnet_am79c970a.so /lib/modules/@KVER@/pcnet_am79c970a.so - 0 bin/modules/pcnet_am79c970a.so
+/lib/modules/@KVER@/ar9285.so /lib/modules/@KVER@/ar9285.so - 0 bin/modules/ar9285.so
+/lib/modules/@KVER@/ahci.so /lib/modules/@KVER@/ahci.so - 1 bin/modules/ahci.so
+/lib/modules/@KVER@/ata.so /lib/modules/@KVER@/ata.so - 1 bin/modules/ata.so
+/lib/modules/@KVER@/xhci.so /lib/modules/@KVER@/xhci.so - 1 bin/modules/xhci.so
+/lib/modules/@KVER@/ehci.so /lib/modules/@KVER@/ehci.so - 1 bin/modules/ehci.so
+/lib/modules/@KVER@/ext2.so /lib/modules/@KVER@/ext2.so - 1 bin/modules/ext2.so
+/lib/modules/@KVER@/fat32.so /lib/modules/@KVER@/fat32.so - 1 bin/modules/fat32.so
+/lib/modules/@KVER@/wolf.so /lib/modules/@KVER@/wolf.so - 0 bin/modules/wolf.so
+/lib/modules/@KVER@/random.so /lib/modules/@KVER@/random.so - 0 bin/modules/random.so
 
 # --- firmware ---
 /lib/firmware/iwx-so-a0-hr-b0-77 /lib/firmware/iwx-so-a0-hr-b0-77 - 0 third_party/openbsd-iwx/firmware/iwx-so-a0-hr-b0-77

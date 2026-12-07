@@ -450,6 +450,8 @@ core-stage: programs
 	$(MAKE) -C programs/purec-os-pkg host
 	sh mk/pkg/stage.sh "$(ROOT_DIR)" "$(BIN_DIR)/core-repo" "$(BIN_DIR)/stage" "$(ROOT_DIR)/programs/purec-os-pkg/build/host/pkg"
 
+ISO_KERNEL_VERSION := $(shell sed -n 's/^KERNEL_VERSION=//p' $(ROOT_DIR)/src/kernel/kconfig)
+
 iso: kernel programs core-stage
 	@set -eu; \
 	limine_share=""; \
@@ -465,7 +467,7 @@ iso: kernel programs core-stage
 	fi; \
 	rm -rf "$(ISO_ROOT)"; \
 	mkdir -p "$(ISO_ROOT)/boot/limine" "$(ISO_ROOT)/EFI/BOOT" \
-		"$(ISO_ROOT)/bin/program" "$(ISO_ROOT)/lib/modules" \
+		"$(ISO_ROOT)/bin/program" "$(ISO_ROOT)/lib/modules/$(ISO_KERNEL_VERSION)" \
 		"$(ISO_ROOT)/lib/firmware"; \
 	command -v python3 >/dev/null || { echo "python3 required (mk/gen_assets.py)" >&2; exit 1; }; \
 	python3 "$(ROOT_DIR)/mk/gen_assets.py" --root "$(ROOT_DIR)" --iso "$(ISO_ROOT)" --staged "$(BIN_DIR)/staged" --modules "$(BIN_DIR)/modules" --stage "$(BIN_DIR)/stage"; \
@@ -478,7 +480,9 @@ iso: kernel programs core-stage
 			[ -f "$$f" ] && cp "$$f" "$(ISO_ROOT)/lib/modules/$$mod.$$ext" || true; \
 		done; \
 	done; \
-	[ -d "$(BIN_DIR)/modules" ] && cp -r "$(BIN_DIR)/modules/"* "$(ISO_ROOT)/lib/modules/" 2>/dev/null || true; \
+	for f in "$(BIN_DIR)"/modules/*.so; do \
+		[ -f "$$f" ] && cp "$$f" "$(ISO_ROOT)/lib/modules/$(ISO_KERNEL_VERSION)/" || true; \
+	done; \
 	cp "$$limine_share/$(ARCH_EFI_NAME)"              "$(ISO_ROOT)/EFI/BOOT/$(ARCH_EFI_NAME)"; \
 	sh "$(ROOT_DIR)/mk/make_esp_image.sh" "$(ISO_ROOT)" "$(ISO_ROOT)/boot/esp.img"; \
 	cp "$(LIMINE_CONFIG)"                        "$(ISO_ROOT)/boot/limine/limine.conf"; \

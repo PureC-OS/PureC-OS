@@ -120,12 +120,23 @@ def write_initramfs(path, files, cache_dir, overrides):
     return saved
 
 
-def parse_manifest(path):
+INITRAMFS_MODULES = ("ahci", "ata", "xhci", "ehci", "ext2", "fat32")
+
+
+def kernel_version(root):
+    with open(os.path.join(root, "src", "kernel", "kconfig"), "r", encoding="utf-8") as handle:
+        for raw in handle:
+            if raw.startswith("KERNEL_VERSION="):
+                return raw.split("=", 1)[1].strip()
+    raise SystemExit("KERNEL_VERSION missing in src/kernel/kconfig")
+
+
+def parse_manifest(path, version):
     entries = []
     seen = set()
     with open(path, "r", encoding="utf-8") as handle:
         for lineno, raw in enumerate(handle, 1):
-            line = raw.strip()
+            line = raw.strip().replace("@KVER@", version)
             if not line or line.startswith("#"):
                 continue
             cols = line.split()
@@ -158,7 +169,7 @@ def parse_manifest(path):
     return entries
 
 
-BOOT_MODULES = ("ext2", "crypt", "acpi")
+BOOT_MODULES = ("crypt", "acpi")
 
 
 def main():
@@ -171,7 +182,8 @@ def main():
     args = parser.parse_args()
 
     manifest_path = os.path.join(args.root, "assets", MANIFEST_NAME)
-    entries = parse_manifest(manifest_path)
+    version = kernel_version(args.root)
+    entries = parse_manifest(manifest_path, version)
 
     os.makedirs(args.staged, exist_ok=True)
     staged_modules = {}
@@ -192,7 +204,7 @@ def main():
         staged_modules[module] = True
         initramfs_files[module] = src
     with open(manifest_path, "r", encoding="utf-8") as handle:
-        manifest_text = handle.read()
+        manifest_text = handle.read().replace("@KVER@", version)
     if args.stage:
         generated = ["", "# --- generated from the package staging root: %s ---" % args.stage]
         known = {entry["module"] for entry in entries}
@@ -212,6 +224,17 @@ def main():
                 shutil.copyfile(full, dst)
                 staged_modules[module] = True
         manifest_text = manifest_text.rstrip("\n") + "\n" + "\n".join(generated) + "\n"
+    modules_list = os.path.join(args.staged, "initramfs.modules")
+    with open(modules_list, "w", encoding="utf-8") as handle:
+        handle.write("# loaded in order from /lib/modules/%s/<name>.so before the root mount\n" % version)
+        for name in INITRAMFS_MODULES:
+            handle.write(name + "\n")
+    if "/etc/initramfs.modules" not in initramfs_files:
+        initramfs_files["/etc/initramfs.modules"] = modules_list
+        dst = os.path.join(args.iso, "etc", "initramfs.modules")
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(modules_list, dst)
+        staged_modules["/etc/initramfs.modules"] = True
     staged_manifest = os.path.join(args.staged, MANIFEST_NAME)
     with open(staged_manifest, "w", encoding="utf-8") as handle:
         handle.write(manifest_text)
