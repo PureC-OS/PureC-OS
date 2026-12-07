@@ -14,8 +14,6 @@ struct ehci_probe_stats
     uint32_t last_stage;
 };
 
-void ehci_set_address_mapping(uint64_t hhdm_offset, uint64_t kernel_physical_base,
-                              uint64_t kernel_virtual_base);
 bool ehci_init(uint32_t linux_name_base);
 bool ehci_rescan(uint32_t linux_name_base);
 bool ehci_topology_changed(void);

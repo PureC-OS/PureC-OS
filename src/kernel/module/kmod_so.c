@@ -496,6 +496,24 @@ static bool kmod_apply_table(uint64_t as, uint64_t bias,
   return true;
 }
 
+static uint64_t kmod_alloc_block(uint64_t pages)
+{
+  uint64_t unit = KMOD_ALIGN / PMM_PAGE_SIZE;
+  uint64_t span = pages + unit;
+  uint64_t raw = pmm_allocate_contiguous(span);
+  if (!raw)
+    return 0;
+  uint64_t base = (raw + KMOD_ALIGN - 1) & ~(KMOD_ALIGN - 1);
+  uint64_t head = (base - raw) / PMM_PAGE_SIZE;
+  if (head)
+    pmm_free_contiguous(raw, head);
+  uint64_t tail_start = base + pages * PMM_PAGE_SIZE;
+  uint64_t tail = (raw + span * PMM_PAGE_SIZE - tail_start) / PMM_PAGE_SIZE;
+  if (tail)
+    pmm_free_contiguous(tail_start, tail);
+  return base;
+}
+
 static uint64_t kmod_region_base(void)
 {
   uint64_t base = ((uint64_t)_kernel_end + KMOD_ALIGN - 1) & ~(KMOD_ALIGN - 1);
@@ -588,7 +606,7 @@ static uint64_t kmod_load_image(const char *modname, const void *image,
     klogf(KLOG_ERROR, "kmod: %s: image too large", modname);
     return 0;
   }
-  uint64_t block = pmm_allocate_contiguous(pages);
+  uint64_t block = kmod_alloc_block(pages);
   uint64_t unw_phys = 0;
   uint64_t *unw = 0;
   uint64_t nunw = 0;

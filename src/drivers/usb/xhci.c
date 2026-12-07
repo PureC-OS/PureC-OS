@@ -5,6 +5,7 @@
 #include "../../io/storage/storage_probe.h"
 #include "../../arch/x86_64/mmio.h"
 #include "../../kernel/diagnostics/klog.h"
+#include "../../mm/vmm.h"
 #include "../../kernel/sync/spinlock.h"
 #include "../../lib/string.h"
 #include "../mouse/usb_mouse.h"
@@ -161,8 +162,6 @@ static volatile uint8_t *mmio_base;
 static volatile uint32_t *operational;
 static volatile uint32_t *doorbells;
 static volatile uint32_t *runtime;
-static uint64_t kernel_physical_base;
-static uint64_t kernel_virtual_base;
 static uint16_t event_index;
 static uint8_t event_cycle;
 static uint8_t context_size;
@@ -171,7 +170,6 @@ static uint8_t device_count;
 static uint8_t slot_count;
 static uint8_t selected_device = XHCI_NO_DEVICE;
 static uint32_t bot_tag = 1;
-static bool mapping_ready;
 static bool probe_complete;
 static uint64_t known_port_bitmap;
 static struct xhci_probe_stats probe_stats;
@@ -243,18 +241,9 @@ static void delay_ms(uint32_t milliseconds)
         arch_cpu_relax();
 }
 
-void xhci_set_address_mapping(uint64_t direct_map_offset, uint64_t physical_base,
-                              uint64_t virtual_base)
-{
-    (void)direct_map_offset;
-    kernel_physical_base = physical_base;
-    kernel_virtual_base = virtual_base;
-    mapping_ready = true;
-}
-
 static uint64_t physical_address(const void *pointer)
 {
-    return (uint64_t)(uintptr_t)pointer - kernel_virtual_base + kernel_physical_base;
+    return vmm_translate(vmm_kernel_address_space(), (uint64_t)(uintptr_t)pointer);
 }
 
 static uint32_t read_be32(const uint8_t *data)
@@ -1457,11 +1446,6 @@ static bool xhci_init_locked(uint32_t linux_name_base)
         return device_count > 0;
     }
     probe_complete = true;
-    if (!mapping_ready)
-    {
-        klog(KLOG_ERROR, "xhci: init mapping not ready");
-        return false;
-    }
     bool was_screen = klog_is_screen_enabled();
     klog_set_screen_enabled(false);
     struct storage_controller_info controllers[8];
@@ -1506,11 +1490,6 @@ static bool xhci_init_locked(uint32_t linux_name_base)
 
 static bool xhci_rescan_locked(uint32_t linux_name_base)
 {
-    if (!mapping_ready)
-    {
-        klog(KLOG_ERROR, "xhci: rescan mapping not ready");
-        return false;
-    }
     selected_device = XHCI_NO_DEVICE;
     usb_mouse_detach();
     slot_count = 0;

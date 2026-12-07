@@ -5,6 +5,7 @@
 #include "../../io/storage/storage_probe.h"
 #include "../../arch/x86_64/mmio.h"
 #include "../../kernel/diagnostics/klog.h"
+#include "../../mm/vmm.h"
 #include "../../lib/string.h"
 
 #define EHCI_DEVICE_LIMIT 4
@@ -115,15 +116,12 @@ static struct ehci_device devices[EHCI_DEVICE_LIMIT];
 
 static volatile uint8_t *capability_base;
 static volatile uint32_t *operational;
-static uint64_t kernel_physical_base;
-static uint64_t kernel_virtual_base;
 static uint32_t dma_segment;
 static uint32_t bot_tag = 1;
 static uint8_t controller_number;
 static uint8_t device_count;
 static uint8_t selected_device = EHCI_NO_DEVICE;
 static uint8_t root_port_count;
-static bool mapping_ready;
 static bool probe_complete;
 static uint16_t known_port_bitmap;
 static struct ehci_probe_stats probe_stats;
@@ -146,18 +144,9 @@ bool ehci_topology_changed(void)
     return operational && connected_port_bitmap() != known_port_bitmap;
 }
 
-void ehci_set_address_mapping(uint64_t direct_map_offset, uint64_t physical_base,
-                              uint64_t virtual_base)
-{
-    (void)direct_map_offset;
-    kernel_physical_base = physical_base;
-    kernel_virtual_base = virtual_base;
-    mapping_ready = true;
-}
-
 static uint64_t physical_address(const void *pointer)
 {
-    return (uint64_t)(uintptr_t)pointer - kernel_virtual_base + kernel_physical_base;
+    return vmm_translate(vmm_kernel_address_space(), (uint64_t)(uintptr_t)pointer);
 }
 
 static uint32_t read_be32(const uint8_t *data)
@@ -777,11 +766,6 @@ bool ehci_init(uint32_t linux_name_base)
         return device_count > 0;
     }
     probe_complete = true;
-    if (!mapping_ready)
-    {
-        klog(KLOG_ERROR, "ehci: mapping not ready");
-        return false;
-    }
     bool was_screen = klog_is_screen_enabled();
     klog_set_screen_enabled(false);
     struct storage_controller_info controllers[8];
@@ -822,11 +806,6 @@ bool ehci_init(uint32_t linux_name_base)
 
 bool ehci_rescan(uint32_t linux_name_base)
 {
-    if (!mapping_ready)
-    {
-        klog(KLOG_ERROR, "ehci: rescan mapping not ready");
-        return false;
-    }
     selected_device = EHCI_NO_DEVICE;
     device_count = 0;
     memset(devices, 0, sizeof(devices));
