@@ -106,7 +106,7 @@ void syscall_init(void)
     {
       klogf(KLOG_OK, "vfs: root mounted from %s", vfs_root_device_name());
       root_switch_from_initramfs();
-      fs_driver_mount_boot();
+      vfs_mount_boot(-1);
       audio_restore_system_settings();
       wallclock_load_zone();
       {
@@ -171,7 +171,7 @@ void syscall_init(void)
     }
     else
     {
-      fs_driver_mount_boot();
+      vfs_mount_boot(-1);
       klog(KLOG_WARN, "vfs: no ext2 root found (use 'install' or "
                       "'mkfs' to create)");
     }

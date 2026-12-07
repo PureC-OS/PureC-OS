@@ -65,7 +65,7 @@ static void install_worker(void *argument)
   if (result >= 0)
   {
     int32_t target = block_device_find(install_device);
-    if (target < 0 || !fs_driver_mount_boot_device((uint32_t)target))
+    if (target < 0 || !vfs_mount_boot(target))
       klog(KLOG_WARN, "install: new EFI partition not mounted on /boot");
   }
   filesystem_syscall_unlock();

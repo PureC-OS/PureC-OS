@@ -80,24 +80,6 @@ struct fs_driver *fs_driver_request(const char *name) {
 
 struct fs_driver *fs_driver_first(void) { return drivers; }
 
-bool fs_driver_mount_boot(void) {
-  (void)fs_driver_request("fat32");
-  bool any = false;
-  for (struct fs_driver *d = drivers; d; d = d->next)
-    if (d->mount_boot)
-      any = d->mount_boot() || any;
-  return any;
-}
-
-bool fs_driver_mount_boot_device(uint32_t device) {
-  (void)fs_driver_request("fat32");
-  for (struct fs_driver *d = drivers; d; d = d->next)
-    if (d->mount_boot_device && d->mount_boot_device(device))
-      return true;
-  return false;
-}
-
-
 static bool source_bind(struct fs_source *source) {
   int32_t index = block_device_find(source->device);
   if (index < 0)
@@ -450,6 +432,50 @@ static bool cmdline_root_uuid(uint8_t out[16]) {
         strncmp(p, key, sizeof(key) - 1) == 0)
       return parse_uuid(p + sizeof(key) - 1, out);
   return false;
+}
+
+static const uint8_t esp_type_guid[16] = {0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8,
+                                          0xD2, 0x11, 0xBA, 0x4B, 0x00, 0xA0,
+                                          0xC9, 0x3E, 0xC9, 0x3B};
+
+struct esp_search {
+  struct fs_driver *driver;
+  struct fs_source base;
+  struct fs_instance *result;
+};
+
+static bool esp_visit(const struct block_partition *part, void *arg) {
+  struct esp_search *search = arg;
+  if (!part->gpt || memcmp(part->type, esp_type_guid, 16) != 0)
+    return false;
+  struct fs_source candidate = search->base;
+  candidate.lba = part->lba;
+  candidate.sectors = part->sectors;
+  search->result = fs_instance_get(search->driver, &candidate, 0);
+  return search->result != 0;
+}
+
+struct fs_instance *fs_instance_get_esp(struct fs_driver *driver,
+                                        int32_t device) {
+  if (!driver || !driver->mount)
+    return 0;
+  if (!block_device_init())
+    return 0;
+  uint32_t first = device < 0 ? 0 : (uint32_t)device;
+  uint32_t last = device < 0 ? block_device_count() : first + 1;
+  for (uint32_t index = first; index < last; index++) {
+    struct storage_device_info info;
+    if (!block_device_get_info(index, &info))
+      continue;
+    struct esp_search search;
+    memset(&search, 0, sizeof(search));
+    search.driver = driver;
+    source_set_device(&search.base, info.name, index);
+    (void)block_partition_scan(index, esp_visit, &search);
+    if (search.result)
+      return search.result;
+  }
+  return 0;
 }
 
 struct fs_instance *fs_instance_probe_root(void) {

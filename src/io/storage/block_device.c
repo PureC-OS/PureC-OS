@@ -697,7 +697,7 @@ bool block_partition_scan(uint32_t device_index, block_partition_fn visit,
     for (uint32_t i = 0; i < 4; i++)
     {
         const uint8_t *entry = sector + 446 + i * 16;
-        if (entry[4] != 0x83)
+        if (entry[4] != 0x83 && entry[4] != 0x0B && entry[4] != 0x0C)
             continue;
         uint32_t lba = partition_le32(entry + 8);
         if (!lba)

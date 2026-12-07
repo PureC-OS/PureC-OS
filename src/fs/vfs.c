@@ -634,6 +634,26 @@ bool vfs_root_adopt(struct fs_instance *instance) {
   return true;
 }
 
+bool vfs_mount_boot(int32_t device) {
+  MUTEX_SCOPE(&vfs_mutex);
+  struct fs_driver *driver = fs_driver_request("fat32");
+  if (!driver) {
+    klog(KLOG_INFO, "vfs: fat32 driver unavailable, /boot not mounted");
+    return false;
+  }
+  struct fs_instance *instance = fs_instance_get_esp(driver, device);
+  if (!instance) {
+    klog(KLOG_INFO, "vfs: no mountable EFI system partition found");
+    return false;
+  }
+  int32_t status = mount_instance_at("/boot", instance, 0);
+  klogf(status < 0 ? KLOG_WARN : KLOG_OK, "vfs: ESP %s lba %u on /boot: %s",
+        instance->source.device, instance->source.lba,
+        status < 0 ? "failed" : "mounted (rw)");
+  fs_instance_put(instance);
+  return status >= 0;
+}
+
 bool vfs_mount_root(void) {
   MUTEX_SCOPE(&vfs_mutex);
   return vfs_mount_root_with_fs(VFS_FS_AUTO);
@@ -2091,12 +2111,7 @@ static int32_t make_super(const char *source, const char *fstype,
       *out = owned;
       return 0;
     }
-    if (!driver->open_device)
-      return -KERR_NODEV;
-    if (block_device_find(device_basename(source)) < 0)
-      return -KERR_NODEV;
-    if (!driver->open_device(device_basename(source), &ops, &context))
-      return -KERR_BUSY;
+    return -KERR_NODEV;
   }
   struct vfs_super *super = vfs_super_create(ops, context, source, destroy);
   if (!super) {

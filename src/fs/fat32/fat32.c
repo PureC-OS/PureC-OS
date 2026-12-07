@@ -561,13 +561,13 @@ static void touch_fsinfo(struct fat_volume *vol) {
     return;
   vol->fsinfo_touched = true;
   uint8_t info[SECTOR];
-  if (!read_run(vol->fsinfo_lba, info, 1))
+  if (!read_run(vol, vol->fsinfo_lba, info, 1))
     return;
   if (le32(info) != 0x41615252u || le32(info + 484) != 0x61417272u)
     return;
   put32(info + 488, 0xFFFFFFFFu);
   put32(info + 492, 0xFFFFFFFFu);
-  (void)write_run(vol->fsinfo_lba, info, 1);
+  (void)write_run(vol, vol->fsinfo_lba, info, 1);
 }
 
 static bool fat_set(struct fat_volume *vol, uint32_t cluster, uint32_t value) {
@@ -580,7 +580,7 @@ static bool fat_set(struct fat_volume *vol, uint32_t cluster, uint32_t value) {
   uint8_t *entry = vol->fat_sector + offset % SECTOR;
   put32(entry, (le32(entry) & 0xF0000000u) | (value & 0x0FFFFFFFu));
   for (uint32_t copy = 0; copy < vol->fat_count; copy++) {
-    if (!write_run(vol->fat_lba + copy * vol->fat_size + relative,
+    if (!write_run(vol, vol->fat_lba + copy * vol->fat_size + relative,
                    vol->fat_sector, 1))
       return false;
   }

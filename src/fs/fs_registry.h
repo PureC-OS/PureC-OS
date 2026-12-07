@@ -47,10 +47,6 @@ struct fs_driver {
                       uint32_t uid, uint32_t gid);
   bool (*probe)(const struct fs_source *source, uint8_t uuid[16]);
   int32_t (*format)(const struct fs_source *source);
-  bool (*open_device)(const char *device, const struct vfs_fs_ops **ops,
-                      void **context);
-  bool (*mount_boot)(void);
-  bool (*mount_boot_device)(uint32_t device);
   struct fs_driver *next;
 };
 
@@ -59,8 +55,6 @@ bool unregister_filesystem(struct fs_driver *driver);
 struct fs_driver *fs_driver_find(const char *name);
 struct fs_driver *fs_driver_request(const char *name);
 struct fs_driver *fs_driver_first(void);
-bool fs_driver_mount_boot(void);
-bool fs_driver_mount_boot_device(uint32_t device);
 
 bool fs_source_read(struct fs_source *source, uint32_t sector, void *buffer,
                     uint32_t count);
@@ -77,6 +71,8 @@ struct fs_instance *fs_instance_get(struct fs_driver *driver,
 struct fs_instance *fs_instance_get_device(struct fs_driver *driver,
                                            const char *name, uint32_t flags);
 struct fs_instance *fs_instance_probe_root(void);
+struct fs_instance *fs_instance_get_esp(struct fs_driver *driver,
+                                        int32_t device);
 struct fs_instance *fs_instance_ref(struct fs_instance *instance);
 void fs_instance_put(struct fs_instance *instance);
 bool fs_instance_sync(struct fs_instance *instance);

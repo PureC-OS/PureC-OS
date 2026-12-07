@@ -38,6 +38,7 @@ void vfs_set_active_fs(uint8_t fs_type);
 struct fs_instance;
 bool vfs_root_adopt(struct fs_instance *instance);
 bool vfs_root_release_device(const char *device);
+bool vfs_mount_boot(int32_t device);
 const char *vfs_fs_type_name(uint8_t fs_type);
 int32_t vfs_open(const char *path);
 int32_t vfs_read(int32_t descriptor, void *buffer, uint32_t count);
