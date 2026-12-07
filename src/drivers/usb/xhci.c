@@ -9,6 +9,8 @@
 #include "../../kernel/sync/spinlock.h"
 #include "../../lib/string.h"
 #include "../mouse/usb_mouse.h"
+#include "../../io/storage/block_device.h"
+#include "../../kernel/syscall/syscall.h"
 
 #define XHCI_DEVICE_LIMIT 64
 #define XHCI_RING_ENTRIES 64
@@ -1813,4 +1815,79 @@ bool xhci_flush_cache(void)
     bool ok = xhci_flush_cache_locked();
     spin_unlock(&xhci_lock);
     return ok;
+}
+
+static void xhci_fill_status(struct usb_scan_status *status, bool verbose)
+{
+    struct xhci_probe_stats stats;
+    xhci_get_probe_stats(&stats);
+    if (status)
+    {
+        status->xhci_controllers = stats.controllers;
+        status->xhci_connected_ports = stats.connected_ports;
+        status->xhci_addressed_devices = stats.addressed_devices;
+        status->xhci_disks = stats.mass_storage_devices;
+        status->xhci_hid_mice = stats.hid_mice;
+        status->xhci_hid_interfaces = stats.hid_interfaces;
+        status->xhci_hubs = stats.hubs;
+        status->xhci_mouse_transfer_errors = stats.mouse_transfer_errors;
+        status->xhci_failures = stats.failures;
+        status->xhci_stage = stats.last_stage;
+        status->xhci_error = stats.last_error;
+        status->xhci_last_port = stats.last_port;
+        status->xhci_portsc = stats.last_portsc;
+        status->xhci_completion_code = stats.last_completion_code;
+        status->xhci_max_ports = stats.max_ports;
+        status->xhci_usb_status = stats.usb_status;
+        status->xhci_scratchpad_count = stats.scratchpad_count;
+    }
+    if (!verbose)
+        return;
+    klogf(KLOG_INFO,
+          "usb-rescan: xhci connected=%u addressed=%u disks=%u failures=%u "
+          "stage=%u",
+          stats.connected_ports, stats.addressed_devices,
+          stats.mass_storage_devices, stats.failures, stats.last_stage);
+    klogf(KLOG_INFO,
+          "usb-rescan: xhci error=%u scratchpads=%u port=%u portsc=0x%x "
+          "completion=%u usbsts=0x%x",
+          stats.last_error, stats.scratchpad_count, stats.last_port,
+          stats.last_portsc, stats.last_completion_code, stats.usb_status);
+}
+
+static void xhci_report(void)
+{
+    struct xhci_probe_stats stats;
+    xhci_get_probe_stats(&stats);
+    klogf(KLOG_INFO,
+          "xhci: controllers=%u connected=%u addressed=%u usb-storage=%u "
+          "failures=%u stage=%u",
+          stats.controllers, stats.connected_ports, stats.addressed_devices,
+          stats.mass_storage_devices, stats.failures, stats.last_stage);
+    klog(KLOG_DEBUG, "usb stages: 1=pci 2=running 3=port 4=addressed "
+                     "5=bulk-endpoints 6=scsi 7=ready");
+}
+
+static struct block_driver xhci_driver = {
+    .name = "xhci",
+    .order = 2,
+    .flags = BLOCK_DRIVER_USB,
+    .init = xhci_init,
+    .device_count = xhci_device_count,
+    .get_device_info = xhci_get_device_info,
+    .select_device = xhci_select_device,
+    .read_sectors = xhci_read_sectors,
+    .write_sectors = xhci_write_sectors,
+    .flush = xhci_flush_cache,
+    .device_name = xhci_device_name,
+    .rescan = xhci_rescan,
+    .topology_changed = xhci_topology_changed,
+    .report = xhci_report,
+};
+
+void module_init(void)
+{
+    usb_mouse_set_poll(xhci_poll_mouse);
+    (void)block_driver_register_usb_status(xhci_fill_status);
+    (void)block_driver_register(&xhci_driver);
 }

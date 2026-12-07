@@ -8,10 +8,7 @@
 #include <drivers/serial/serial.h>
 #include <drivers/interrupts/timer.h>
 #include <drivers/mouse/ps2_mouse.h>
-#include <io/storage/ahci.h>
 #include <drivers/audio/audio_hda.h>
-#include <drivers/usb/xhci.h>
-#include <drivers/usb/ehci.h>
 #include <arch/x86_64/gdt/include/gdt.h>
 #include <arch/x86_64/idt/include/idt.h>
 #include <arch/x86_64/mmio.h>
@@ -264,17 +261,8 @@ void _start(void) {
         mmio_configure(hhdm_request.response->offset,
                        kernel_address_request.response->physical_base,
                        kernel_address_request.response->virtual_base);
-        ahci_set_address_mapping(hhdm_request.response->offset,
-                                 kernel_address_request.response->physical_base,
-                                 kernel_address_request.response->virtual_base);
         hda_set_address_mapping(kernel_address_request.response->physical_base,
                                 kernel_address_request.response->virtual_base);
-        xhci_set_address_mapping(hhdm_request.response->offset,
-                                 kernel_address_request.response->physical_base,
-                                 kernel_address_request.response->virtual_base);
-        ehci_set_address_mapping(hhdm_request.response->offset,
-                                 kernel_address_request.response->physical_base,
-                                 kernel_address_request.response->virtual_base);
     }
 
     // GOP сначала, VGA только если GOP нет

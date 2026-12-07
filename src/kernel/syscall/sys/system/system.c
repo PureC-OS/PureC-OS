@@ -1,8 +1,6 @@
 #include <drivers/display/gop.h>
 #include <drivers/power/power.h>
 #include <io/storage/block_device.h>
-#include <drivers/usb/ehci.h>
-#include <drivers/usb/xhci.h>
 #include <fs/vfs.h>
 #include <lib/string.h>
 #include <mm/pmm.h>
@@ -303,56 +301,12 @@ long sys_usb_rescan(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   (void)a5;
   (void)a6;
   uint32_t count = block_device_rescan_usb();
-  struct xhci_probe_stats xhci_stats;
-  struct ehci_probe_stats ehci_stats;
-  xhci_get_probe_stats(&xhci_stats);
-  ehci_get_probe_stats(&ehci_stats);
   struct usb_scan_status *status = (struct usb_scan_status *)(uintptr_t)a1;
   if (status && !writable(status, sizeof(*status)))
     return -1;
   if (status)
-  {
-    status->xhci_controllers = xhci_stats.controllers;
-    status->xhci_connected_ports = xhci_stats.connected_ports;
-    status->xhci_addressed_devices = xhci_stats.addressed_devices;
-    status->xhci_disks = xhci_stats.mass_storage_devices;
-    status->xhci_hid_mice = xhci_stats.hid_mice;
-    status->xhci_hid_interfaces = xhci_stats.hid_interfaces;
-    status->xhci_hubs = xhci_stats.hubs;
-    status->xhci_mouse_transfer_errors = xhci_stats.mouse_transfer_errors;
-    status->xhci_failures = xhci_stats.failures;
-    status->xhci_stage = xhci_stats.last_stage;
-    status->xhci_error = xhci_stats.last_error;
-    status->xhci_last_port = xhci_stats.last_port;
-    status->xhci_portsc = xhci_stats.last_portsc;
-    status->xhci_completion_code = xhci_stats.last_completion_code;
-    status->xhci_max_ports = xhci_stats.max_ports;
-    status->xhci_usb_status = xhci_stats.usb_status;
-    status->xhci_scratchpad_count = xhci_stats.scratchpad_count;
-    status->ehci_connected_ports = ehci_stats.connected_ports;
-    status->ehci_high_speed_ports = ehci_stats.high_speed_ports;
-    status->ehci_disks = ehci_stats.mass_storage_devices;
-    status->ehci_failures = ehci_stats.failures;
-    status->ehci_stage = ehci_stats.last_stage;
-  }
-  klogf(KLOG_INFO,
-        "usb-rescan: xhci connected=%u addressed=%u disks=%u failures=%u "
-        "stage=%u",
-        xhci_stats.connected_ports, xhci_stats.addressed_devices,
-        xhci_stats.mass_storage_devices, xhci_stats.failures,
-        xhci_stats.last_stage);
-  klogf(KLOG_INFO,
-        "usb-rescan: xhci error=%u scratchpads=%u port=%u portsc=0x%x "
-        "completion=%u usbsts=0x%x",
-        xhci_stats.last_error, xhci_stats.scratchpad_count,
-        xhci_stats.last_port, xhci_stats.last_portsc,
-        xhci_stats.last_completion_code, xhci_stats.usb_status);
-  klogf(KLOG_INFO,
-        "usb-rescan: ehci connected=%u high-speed=%u disks=%u failures=%u "
-        "stage=%u",
-        ehci_stats.connected_ports, ehci_stats.high_speed_ports,
-        ehci_stats.mass_storage_devices, ehci_stats.failures,
-        ehci_stats.last_stage);
+    memset(status, 0, sizeof(*status));
+  block_device_usb_status(status, true);
   if (count)
   {
     if (!filesystem_syscall_acquire())

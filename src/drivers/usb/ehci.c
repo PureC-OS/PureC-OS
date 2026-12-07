@@ -7,6 +7,8 @@
 #include "../../kernel/diagnostics/klog.h"
 #include "../../mm/vmm.h"
 #include "../../lib/string.h"
+#include "../../io/storage/block_device.h"
+#include "../../kernel/syscall/syscall.h"
 
 #define EHCI_DEVICE_LIMIT 4
 #define EHCI_TIMEOUT 50000000U
@@ -962,4 +964,59 @@ void ehci_get_probe_stats(struct ehci_probe_stats *stats)
 {
     if (stats)
         *stats = probe_stats;
+}
+
+static void ehci_fill_status(struct usb_scan_status *status, bool verbose)
+{
+    struct ehci_probe_stats stats;
+    ehci_get_probe_stats(&stats);
+    if (status)
+    {
+        status->ehci_connected_ports = stats.connected_ports;
+        status->ehci_high_speed_ports = stats.high_speed_ports;
+        status->ehci_disks = stats.mass_storage_devices;
+        status->ehci_failures = stats.failures;
+        status->ehci_stage = stats.last_stage;
+    }
+    if (!verbose)
+        return;
+    klogf(KLOG_INFO,
+          "usb-rescan: ehci connected=%u high-speed=%u disks=%u failures=%u "
+          "stage=%u",
+          stats.connected_ports, stats.high_speed_ports,
+          stats.mass_storage_devices, stats.failures, stats.last_stage);
+}
+
+static void ehci_report(void)
+{
+    struct ehci_probe_stats stats;
+    ehci_get_probe_stats(&stats);
+    klogf(KLOG_INFO,
+          "ehci: controllers=%u connected=%u high-speed=%u usb-storage=%u "
+          "failures=%u stage=%u",
+          stats.controllers, stats.connected_ports, stats.high_speed_ports,
+          stats.mass_storage_devices, stats.failures, stats.last_stage);
+}
+
+static struct block_driver ehci_driver = {
+    .name = "ehci",
+    .order = 3,
+    .flags = BLOCK_DRIVER_USB,
+    .init = ehci_init,
+    .device_count = ehci_device_count,
+    .get_device_info = ehci_get_device_info,
+    .select_device = ehci_select_device,
+    .read_sectors = ehci_read_sectors,
+    .write_sectors = ehci_write_sectors,
+    .flush = ehci_flush_cache,
+    .device_name = ehci_device_name,
+    .rescan = ehci_rescan,
+    .topology_changed = ehci_topology_changed,
+    .report = ehci_report,
+};
+
+void module_init(void)
+{
+    (void)block_driver_register_usb_status(ehci_fill_status);
+    (void)block_driver_register(&ehci_driver);
 }

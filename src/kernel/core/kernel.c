@@ -27,6 +27,7 @@
 #include "../tty/vtcon.h"
 #include "../../mm/pmm.h"
 #include "../../fs/vfs.h"
+#include "../module/kmod_so.h"
 #include "../../mm/vmm.h"
 #include "system_info.h"
 #include "../smp/cpu.h"
@@ -141,6 +142,7 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
   if (!vfs_mount_initramfs())
   // If the initramfs cannot be mounted, the system cannot continue
     kernel_panic("cannot mount /boot/initramfs.cpio");
+  (void)kmod_load_initramfs_modules();
   
   vfs_selftest(); // Test the file system
   fpu_init(); // Initialize the floating-point unit
