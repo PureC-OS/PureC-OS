@@ -17,6 +17,7 @@ kernel-package: iso
 		--desc "PureC OS kernel and its modules" -o "$(KERNEL_PKG_OUT)" \
 		--file $(KERNEL_PKG_DIR)/kernel.elf="$(KERNEL_PKG_OUT)/stage/kernel.elf" \
 		--file $(KERNEL_PKG_DIR)/kconfig="$(KCONFIG)" \
+		--file $(KERNEL_PKG_DIR)/manifest.conf="$(ROOT_DIR)/rootfs/etc/kernel/manifest.conf" \
 		--file $(KERNEL_PKG_DIR)/mkinitcpio="$(PROGRAM_DIR)/mkinitcpio" \
 		--tree $(KERNEL_PKG_DIR)/modules="$(BIN_DIR)/modules" \
 		--hook post-install="$(ROOT_DIR)/mk/kernel/kernel.hook" \
