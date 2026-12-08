@@ -225,6 +225,7 @@ struct format_request {
 
 #define INSTALL_USERS_MAX 8
 #define INSTALL_WHEEL_GID 10
+#define INSTALL_NETDEV_GID 11
 
 struct install_user {
   char name[INSTALL_USER_MAX];

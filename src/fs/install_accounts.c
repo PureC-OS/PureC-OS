@@ -201,6 +201,11 @@ int32_t install_accounts_render(const struct install_account_request *request,
     put_text(&w, request->users[i].name);
     first = false;
   }
+  put_text(&w, "\nnetdev:x:");
+  put_number(&w, INSTALL_NETDEV_GID);
+  put_text(&w, ":");
+  if (count)
+    put_text(&w, request->users[0].name);
   put_text(&w, "\nusers:x:");
   put_number(&w, INSTALL_USERS_GID);
   put_text(&w, ":");
