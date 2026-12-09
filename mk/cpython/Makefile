@@ -6,7 +6,11 @@ BUILD := $(BIN_DIR)/cpython-build
 STAGE := $(BIN_DIR)/cpython-stage
 BUILD_PYTHON ?= $(shell command -v python3.14)
 
+SQLITE_STAGE := $(BIN_DIR)/sqlite-stage
+
 CPYTHON_ENV := PKG_CONFIG=/bin/false MODULE_BUILDTYPE=static \
+	LIBSQLITE3_CFLAGS="-I$(SQLITE_STAGE)/include" \
+	LIBSQLITE3_LIBS="$(SQLITE_STAGE)/lib/libsqlite3.a" \
 	CONFIG_SITE=$(ROOT_DIR)/mk/cpython/config.site \
 	CC=$(ROOT_DIR)/mk/cross/x86_64-purec-gcc AR=$(AR) \
 	RANLIB=$(CROSS)ranlib READELF=$(CROSS)readelf
@@ -23,7 +27,7 @@ all: $(BUILD)/Makefile
 install: all
 	$(MAKE) -C $(BUILD) install DESTDIR=$(STAGE)
 
-configure $(BUILD)/Makefile: $(ROOT_DIR)/mk/cpython/config.site
+configure $(BUILD)/Makefile: $(ROOT_DIR)/mk/cpython/config.site $(SQLITE_STAGE)/lib/libsqlite3.a
 	@mkdir -p $(BUILD)
 	cd $(BUILD) && $(CPYTHON_ENV) $(CPYTHON_SRC)/configure $(CPYTHON_OPTS)
 

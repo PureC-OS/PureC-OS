@@ -31,3 +31,4 @@ cxx-libs/llvm-project
 /gcc/
 /openssl/
 /cpython/
+/sqlite/
