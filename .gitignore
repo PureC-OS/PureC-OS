@@ -30,3 +30,4 @@ cxx-libs/llvm-project
 /binutils/
 /gcc/
 /openssl/
+/cpython/
