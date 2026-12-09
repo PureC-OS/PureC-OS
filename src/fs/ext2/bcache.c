@@ -7,7 +7,7 @@
 #include "../../kernel/sync/mutex.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
-#include "../../mm/oom/oom_reclaim.h"
+#include "../../mm/oom.h"
 #include "../../mm/pmm.h"
 
 #define BCACHE_RUN_BYTES (512u * 1024u)
@@ -372,7 +372,7 @@ static bool setup(struct ext2_bcache *c) {
   global_dirty_limit_bytes = pmm_total_bytes() / 100u * BCACHE_DIRTY_PERCENT;
   if (!__atomic_exchange_n(&hooks_registered, true, __ATOMIC_ACQ_REL)) {
     pmm_set_reclaim_hook(bcache_reclaim);
-    (void)oom_reclaim_register(bcache_shrinker, NULL);
+    (void)oom_shrinker_register(bcache_shrinker, NULL);
   }
   c->ready = true;
   klogf(KLOG_OK, "ext2: page cache on, block %u bytes, dirty limit %u KiB",

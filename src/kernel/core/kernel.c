@@ -15,7 +15,7 @@
 #include "../devices/device_manager.h"
 #include "../diagnostics/boot_diag.h"
 #include "../../arch/x86_64/mmio.h"
-#include "../../mm/oom/oom_gate.h"
+#include "../../mm/oom.h"
 #include "../diagnostics/panic.h"
 #include "../diagnostics/klog.h"
 #include "../syscall/syscall.h"
@@ -77,7 +77,7 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
     kernel_panic("kernel heap initialization failed");
   
   // Initialize the out-of-memory gate
-  oom_gate_init();
+  oom_init();
 
   // Initialize the virtual memory manager
   vmm_init();

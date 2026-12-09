@@ -4,7 +4,7 @@
 #include "../kernel/sync/spinlock.h"
 #include "../kernel/diagnostics/klog.h"
 #include "../lib/string.h"
-#include "oom/oom_pressure.h"
+#include "oom.h"
 #include "pmm.h"
 #include "../io/swap.h"
 
@@ -218,7 +218,7 @@ static bool vmm_map_new_pages_locked(uint64_t address_space,
 {
   if (!page_count)
     return false;
-  if ((flags & VMM_PAGE_USER) && !oom_pressure_user_can_alloc(page_count))
+  if ((flags & VMM_PAGE_USER) && !oom_user_can_alloc(page_count))
     return false;
   for (uint64_t page = 0; page < page_count; page++)
   {

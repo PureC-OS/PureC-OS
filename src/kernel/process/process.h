@@ -94,6 +94,7 @@ struct process
   struct syscall_regs *syscall_regs;
   struct nsproxy *nsproxy;
   struct process_itimer *itimer;
+  uint64_t oom_pages; // сколько страниц на нём записано, крутит oom.c
 };
 
 void process_init(void);
@@ -186,7 +187,8 @@ struct process *process_lookup_by_pid(uint32_t pid);
 uint32_t process_pids_with_stdin(bool (*match)(int32_t object, void *ctx), void *ctx, uint32_t *pids,
                                  uint32_t capacity);
 struct oom_candidate;
-uint32_t process_oom_candidates(struct oom_candidate *out, uint32_t capacity);
+void process_oom_select(struct oom_candidate *best);
+uint32_t process_oom_kill(uint32_t pid);
 struct process_proc_info {
   uint32_t uid;
   uint32_t gid;

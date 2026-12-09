@@ -11,9 +11,7 @@ static mutex_t process_mutex;
 #include "../../fs/vfs_alias.h"
 #include "../../fs/vfs_path.h"
 #include "../../lib/string.h"
-#include "../../mm/oom/oom_account.h"
-#include "../../mm/oom/oom_gate.h"
-#include "../../mm/oom/oom_victim.h"
+#include "../../mm/oom.h"
 #include "../../mm/pmm.h"
 #include "../../mm/shm.h"
 #include "../../mm/vmm.h"
@@ -113,7 +111,7 @@ static void process_node_free(struct process *process)
 {
   if (!process)
     return;
-  oom_gate_remove_process(process->pid);
+  oom_forget(process);
   nsproxy_put(process->nsproxy);
   process->nsproxy = NULL;
   vma_table_destroy(process->vmas);
@@ -650,7 +648,6 @@ static void user_process_entry(void *argument)
   arch_enter_user(process->entry, process->user_stack_top);
 }
 
-static uint32_t oom_reap_zombie(uint32_t pid);
 void process_init(void)
 {
   nsproxy_init();
@@ -658,11 +655,13 @@ void process_init(void)
   next_pid = 1;
   for (uint32_t i = 0; i < PHASH_SIZE; i++)
     phash_buckets[i] = NULL;
-  oom_victim_set_killer(oom_reap_zombie);
   klog(KLOG_OK, "process: dynamic table ready (limit=RAM)");
 }
 
-static uint32_t oom_reap_zombie(uint32_t pid)
+/* Ну OOM выбрал жертву, мы её и валим
+ * Живому SIGKILL, а если уже зомби то сами сносим нахуй
+ */
+uint32_t process_oom_kill(uint32_t pid)
 {
   MUTEX_SCOPE(&process_mutex);
   struct process *target = process_find_by_pid(pid);
@@ -682,23 +681,25 @@ static uint32_t oom_reap_zombie(uint32_t pid)
   return pid;
 }
 
-uint32_t process_oom_candidates(struct oom_candidate *out, uint32_t capacity)
+/* Бежим по всем процессам и oom.c решает кого валить
+ * Раньше был массив на 64 и кто не влез тот не жертва, ну бред же
+ */
+void process_oom_select(struct oom_candidate *best)
 {
   MUTEX_SCOPE(&process_mutex);
-  uint32_t count = 0;
-  for (struct process *p = process_list; p && count < capacity; p = p->next)
+  for (struct process *p = process_list; p; p = p->next)
   {
     if (p->state == PROCESS_FREE || p->state == PROCESS_EXITED)
-      continue;
-    out[count].pid = p->pid;
-    out[count].user_pages = oom_account_used(p->pid);
-    out[count].runtime_ms = scheduler_thread_runtime_ticks(p->thread_id);
-    out[count].is_system =
-        p->pid == 1 || p->address_space == vmm_kernel_address_space() ||
-        __atomic_load_n(&p->exit_group, __ATOMIC_ACQUIRE);
-    count++;
+      continue; // эти и так уже не жильцы
+    struct oom_candidate candidate = {
+        .pid = p->pid,
+        .pages = __atomic_load_n(&p->oom_pages, __ATOMIC_RELAXED),
+        .runtime_ms = scheduler_thread_runtime_ticks(p->thread_id),
+        .is_system = p->pid == 1 || p->address_space == vmm_kernel_address_space() ||
+                     __atomic_load_n(&p->exit_group, __ATOMIC_ACQUIRE),
+    };
+    oom_consider(best, &candidate);
   }
-  return count;
 }
 
 static uint32_t spawn_parent_pid(const struct process *self)
@@ -756,7 +757,7 @@ int32_t process_spawn_elf(const void *image, uint64_t image_size,
 {
   MUTEX_SCOPE(&process_mutex);
   struct process *parent = process_current();
-  if (!oom_gate_can_spawn())
+  if (!oom_can_spawn())
   {
     last_spawn_error = "out of memory";
     klog(KLOG_WARN, "oom: spawn denied, kernel reserve kept");
@@ -791,7 +792,7 @@ int32_t process_spawn_elf(const void *image, uint64_t image_size,
   phash_insert(process);
   {
     uint64_t initial_user_pages = vmm_user_page_count(process->address_space);
-    if (!oom_gate_try_charge_user(process->pid, initial_user_pages))
+    if (!oom_charge(process, initial_user_pages))
     {
       last_spawn_error = "out of memory";
       klogf(KLOG_WARN, "oom: spawn pid charge denied pages=%llu",
@@ -881,7 +882,7 @@ int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags)
   struct process *parent = process_current();
   if (!parent || !process_current_is_user() || !regs)
     return -1;
-  if (!oom_gate_can_spawn())
+  if (!oom_can_spawn())
   {
     klog(KLOG_WARN, "oom: fork denied, kernel reserve kept");
     return -1;
@@ -910,7 +911,7 @@ int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags)
   assign_pid(child);
   phash_insert(child);
   uint64_t pages = vmm_user_page_count(child->address_space);
-  if (!oom_gate_try_charge_user(child->pid, pages))
+  if (!oom_charge(child, pages))
   {
     klogf(KLOG_WARN, "oom: fork pid charge denied pages=%llu",
           (unsigned long long)pages);
@@ -1102,7 +1103,7 @@ int32_t process_spawn_service(void (*entry)(void *arg), void *arg,
   if (!entry || !name)
     return -1;
   MUTEX_SCOPE(&process_mutex);
-  if (!oom_gate_can_spawn())
+  if (!oom_can_spawn())
   {
     last_spawn_error = "out of memory";
     return -1;
@@ -1270,7 +1271,7 @@ uint64_t process_heap_grow(uint64_t size)
           ? (requested_mapping - process->heap_mapped_end + PMM_PAGE_SIZE - 1) /
                 PMM_PAGE_SIZE
           : 0;
-  if (need_pages && !oom_gate_try_charge_user(process->pid, need_pages))
+  if (need_pages && !oom_charge(process, need_pages))
   {
     klogf(KLOG_WARN, "oom: heap grow denied pid=%u pages=%llu", process->pid,
           (unsigned long long)need_pages);
@@ -1283,7 +1284,7 @@ uint64_t process_heap_grow(uint64_t size)
                            VMM_PAGE_USER | VMM_PAGE_WRITABLE | VMM_PAGE_NX))
     {
       if (mapped_pages < need_pages)
-        oom_gate_release_user(process->pid, need_pages - mapped_pages);
+        oom_uncharge(process, need_pages - mapped_pages);
       klogf(KLOG_WARN, "oom: heap map denied pid=%u", process->pid);
       return 0;
     }
@@ -1382,7 +1383,7 @@ int64_t process_mmap_shared(uint64_t address, uint64_t length, uint64_t prot,
       return status;
     uint64_t freed = vmm_unmap_range(process->address_space, base, pages);
     if (freed)
-      oom_gate_release_user(process->pid, freed);
+      oom_uncharge(process, freed);
   }
   else
   {
@@ -1457,7 +1458,7 @@ int64_t process_madvise(uint64_t address, uint64_t length, uint64_t advice)
     return -KERR_NOMEM;
   uint64_t freed = vmm_unmap_range(process->address_space, address, pages);
   if (freed)
-    oom_gate_release_user(process->pid, freed);
+    oom_uncharge(process, freed);
   return 0;
 }
 
@@ -1483,7 +1484,7 @@ int64_t process_munmap(uint64_t address, uint64_t length)
     return status;
   uint64_t freed = vmm_unmap_range(process->address_space, address, pages);
   if (freed)
-    oom_gate_release_user(process->pid, freed);
+    oom_uncharge(process, freed);
   if (address >= MMAP_BASE && address < process->mmap_cursor)
     process->mmap_cursor = address;
   return 0;
@@ -1549,7 +1550,7 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
     uint64_t freed = vmm_unmap_range(process->address_space, cut,
                                      old_pages - new_pages);
     if (freed)
-      oom_gate_release_user(process->pid, freed);
+      oom_uncharge(process, freed);
     return (int64_t)address;
   }
   uint64_t extra = new_pages - old_pages;
@@ -1583,7 +1584,7 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
     if (!vmm_present_count(process->address_space, source, 1))
       continue;
     uint64_t destination = target + page * PMM_PAGE_SIZE;
-    if (!oom_gate_try_charge_user(process->pid, 1))
+    if (!oom_charge(process, 1))
     {
       failed = true;
       break;
@@ -1592,7 +1593,7 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
                            map_flags ? map_flags
                                      : (VMM_PAGE_USER | VMM_PAGE_NX)))
     {
-      oom_gate_release_user(process->pid, 1);
+      oom_uncharge(process, 1);
       failed = true;
       break;
     }
@@ -1611,14 +1612,14 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
   {
     uint64_t freed = vmm_unmap_range(process->address_space, target, new_pages);
     if (freed)
-      oom_gate_release_user(process->pid, freed);
+      oom_uncharge(process, freed);
     vma_unmap(process->vmas, target, target + bytes);
     return -KERR_NOMEM;
   }
   vma_unmap(process->vmas, address, old_end);
   uint64_t freed = vmm_unmap_range(process->address_space, address, old_pages);
   if (freed)
-    oom_gate_release_user(process->pid, freed);
+    oom_uncharge(process, freed);
   (void)moved;
   if (target >= MMAP_BASE && target + bytes <= MMAP_END)
     process->mmap_cursor = target + bytes;
@@ -1646,14 +1647,14 @@ static int lazy_map_page(struct process *process, uint64_t page,
     return 0;
   if ((error & 16) && !(prot & KMAP_PROT_EXEC))
     return 0;
-  if (!oom_gate_try_charge_user_quiet(process->pid, 1))
+  if (!oom_charge_quiet(process, 1))
   {
     bool charged = false;
     scheduler_enter_kernel();
     for (int attempt = 0; attempt < LAZY_FAULT_WAIT_ATTEMPTS; attempt++)
     {
       lazy_fault_exit_if_killed(process);
-      if (oom_gate_try_charge_user(process->pid, 1))
+      if (oom_charge(process, 1))
       {
         charged = true;
         break;
@@ -1673,7 +1674,7 @@ static int lazy_map_page(struct process *process, uint64_t page,
     uint64_t frame = shm_page(shm_id, shm_index);
     if (!frame)
     {
-      oom_gate_release_user(process->pid, 1);
+      oom_uncharge(process, 1);
       return 0;
     }
     mapped = vmm_map_shared_page(process->address_space, page, frame,
@@ -1688,7 +1689,7 @@ static int lazy_map_page(struct process *process, uint64_t page,
   }
   if (mapped != 1)
   {
-    oom_gate_release_user(process->pid, 1);
+    oom_uncharge(process, 1);
     return mapped == 0 ? 1 : -1;
   }
   uint32_t current = 0;
@@ -1696,7 +1697,7 @@ static int lazy_map_page(struct process *process, uint64_t page,
   {
     uint64_t freed = vmm_unmap_range(process->address_space, page, 1);
     if (freed)
-      oom_gate_release_user(process->pid, freed);
+      oom_uncharge(process, freed);
     return 0;
   }
   if (current != prot)
@@ -1870,7 +1871,7 @@ static void process_release_memory(struct process *process,
     self->address_space = vmm_kernel_address_space();
   vmm_switch_address_space(vmm_kernel_address_space());
   vmm_destroy_address_space(space);
-  oom_gate_remove_process(process->pid);
+  oom_forget(process);
   struct vma_table *table = process->vmas;
   process->vmas = NULL;
   vma_table_destroy(table);
@@ -2098,13 +2099,13 @@ bool process_handle_stack_fault(uint64_t address)
   if (page >= process->stack_low)
     return false;
   uint64_t pages = (process->stack_low - page) / PMM_PAGE_SIZE;
-  if (!oom_gate_try_charge_user(process->pid, pages))
+  if (!oom_charge(process, pages))
     return false;
   if (!vmm_map_new_pages_lazy(process->address_space, page, pages,
                               VMM_PAGE_USER | VMM_PAGE_WRITABLE |
                                   VMM_PAGE_NX))
   {
-    oom_gate_release_user(process->pid, pages);
+    oom_uncharge(process, pages);
     return false;
   }
   process->stack_low = page;
@@ -2384,7 +2385,7 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
                                    data_start, resolved, process->ruid,
                                    new_euid, process->rgid, new_egid);
   uint64_t new_pages = vmm_user_page_count(new_space);
-  if (!layout_ok || !oom_gate_try_charge_user(process->pid, new_pages))
+  if (!layout_ok || !oom_charge(process, new_pages))
   {
     vmm_destroy_address_space(new_space);
     pmm_free_contiguous(args.phys, EXEC_ARG_PAGES);
@@ -2416,7 +2417,7 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
   scheduler_set_fs_base(0);
   vmm_switch_address_space(new_space);
   vmm_destroy_address_space(old_space);
-  oom_gate_release_user(process->pid, old_pages);
+  oom_uncharge(process, old_pages);
   vma_table_destroy(process->vmas);
   process->vmas = NULL;
 

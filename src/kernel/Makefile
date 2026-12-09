@@ -82,13 +82,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	mm/kmalloc.c \
 	mm/shm.c \
 	mm/vmm.c \
-	mm/oom/oom.c \
-	mm/oom/oom_account.c \
-	mm/oom/oom_victim.c \
-	mm/oom/oom_pressure.c \
-	mm/oom/oom_reclaim.c \
-	mm/oom/oom_gate.c \
-	mm/oom/oom_info.c \
+	mm/oom.c \
 	kernel/syscall/syscall.c \
 	kernel/syscall/sys/common.c \
 	kernel/syscall/sys/fs/fs.c \
