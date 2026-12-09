@@ -10,7 +10,7 @@ SQLITE_STAGE := $(BIN_DIR)/sqlite-stage
 
 CPYTHON_ENV := PKG_CONFIG=/bin/false MODULE_BUILDTYPE=static \
 	LIBSQLITE3_CFLAGS="-I$(SQLITE_STAGE)/include" \
-	LIBSQLITE3_LIBS="$(SQLITE_STAGE)/lib/libsqlite3.a" \
+	LIBSQLITE3_LIBS="-L$(SQLITE_STAGE)/lib -lsqlite3" \
 	CONFIG_SITE=$(ROOT_DIR)/mk/cpython/config.site \
 	CC=$(ROOT_DIR)/mk/cross/x86_64-purec-gcc AR=$(AR) \
 	RANLIB=$(CROSS)ranlib READELF=$(CROSS)readelf
