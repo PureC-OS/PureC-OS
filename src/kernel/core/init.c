@@ -4,8 +4,6 @@
 #include "../../io/swap.h"
 #include "init.h"
 #include "../../drivers/input/i2c_hid_touchpad/i2c_hid_touchpad.h"
-#include "../../drivers/mouse/ps2_mouse.h"
-#include "../../drivers/mouse/usb_mouse.h"
 #include "../../drivers/serial/serial.h"
 #include "../../net/core/net_service.h"
 #include "../../net/tests/qemu_network_test.h"
@@ -18,62 +16,78 @@
 #include "../process/process.h"
 #include "../process/scheduler.h"
 #include "../smp/cpu.h"
-#include "../smp/smp.h"
 #include "../tty/vtcon.h"
 
 void init_process_start(void)
 {
-  boot_diag_checkpoint(BOOT_STAGE_USERSPACE_INIT,
-                       "about to start init process");
-  klog(KLOG_OK, "Booting init process...");
+  /* Инициализация процесса инициализации 
+   * тут идут инициализационные действия
+   */
+  boot_diag_checkpoint(BOOT_STAGE_USERSPACE_INIT, "start init process");
+  klog(KLOG_OK, "Booting init process");
+  scheduler_init(); /* Ну тут мы инициализируем планировщик */
+  klogf(KLOG_INFO, "sched: %u CPUs online enabling parallel scheduling", cpu_online_count());
 
-  scheduler_init();
-  klogf(KLOG_INFO, "sched: %u CPUs online; enabling parallel scheduling",
-        cpu_online_count());
-
+  /* Создание процесса инициализации 
+   * если не удалось создать процесс, то паника ну бля просто вот так 
+   */
   int32_t init_pid = process_spawn_module("/bin/init", "");
   if (init_pid != 1)
   {
-    klogf(KLOG_ERROR, "process: /bin/init returned pid=%d; expected 1",
-          init_pid);
-    kernel_panic(init_pid < 0 ? process_last_spawn_error()
-                              : "init started with an invalid PID");
+    /* Ну вот тут как раз делаем панику 
+     * Если init сдох сразу паника
+     */
+    klogf(KLOG_ERROR, "process: /bin/init returned pid=%d; expected 1", init_pid);
+    /* Ну блять тут понятно 
+     * Эта хуйня сразу будет в панеке
+     */
+    kernel_panic(init_pid < 0 ? process_last_spawn_error() : "init started with an invalid PID");
   }
-  klog(KLOG_OK, "process: /bin/init started as PID 1");
 
+  /* Если все заебися то мы в klog говорим ок
+   */
+  klog(KLOG_OK, "process PID 1 is running");
+
+  /* Ок ну тут инитуей консоль 
+   * Ок а нахуй тут if я сам не ебу
+   */
   if (!vtcon_ready())
-    klog(KLOG_WARN, "vtcon: no framebuffer text console");
+  klog(KLOG_WARN, "vtcon: no framebuffer text console"); // но тут похуй
   vtcon_start_thread();
-  boot_diag_checkpoint(BOOT_STAGE_USERSPACE_RUN,
-                       "init and consoles ready, starting scheduler");
+  boot_diag_checkpoint(BOOT_STAGE_USERSPACE_RUN, "init and consoles ready, starting scheduler");
 
-  int32_t log_tid =
-      scheduler_create_thread(klog_disk_thread, 0, "kernel-log", 3, -1);
+  int32_t log_tid = scheduler_create_thread(klog_disk_thread, 0, "kernel-log", 3, -1); // ну бля тут делаем старт первых тасок
   if (log_tid >= 0)
-    scheduler_set_qos(log_tid, SCHED_QOS_BACKGROUND);
-  journal_start();
-  vfs_writeback_start();
+  scheduler_set_qos(log_tid, SCHED_QOS_BACKGROUND);
+  /* Запуск journal 
+   * ОООООО Бля а я блять искал где он 
+   * Я рил думал то что это Kernel Thread хуйня
+   */
+  journal_start(); 
+  vfs_writeback_start(); // так ну тут vfs что имено хуй знаеть 
   (void)purec_i2c_hid_touchpad_start();
   acpi_ec_start_event_thread();
+
+  /* Создаём ветку WiFI
+   * Тут кароче если на железы эта хуйня iwx_start под intel ax201
+   * вот тут мы проверяем права (net_service_thread, 0, "net-rx", 2, -1, SCHED_QOS_UTILITY, PROCESS_CAP_NET_ADMIN);
+   */
   (void)iwx_start();
-  int32_t net_pid = process_spawn_service(net_service_thread, 0, "net-rx", 2,
-                                          -1, SCHED_QOS_UTILITY,
-                                          PROCESS_CAP_NET_ADMIN);
+  int32_t net_pid = process_spawn_service(net_service_thread, 0, "net-rx", 2, -1, SCHED_QOS_UTILITY, PROCESS_CAP_NET_ADMIN);
+  // вот опять нахуй тут if ну похуй
   if (net_pid < 0)
-    klog(KLOG_WARN, "net: failed to create service process");
+    klog(KLOG_WARN, "net: failed create service process");
   if (qemu_network_test_requested())
   {
-    int t = scheduler_create_thread(qemu_network_test_thread, 0,
-                                    "qemu-net-test", 3, -1);
+    int t = scheduler_create_thread(qemu_network_test_thread, 0, "qemu-net-test", 3, -1);
     if (t < 0)
       klog(KLOG_ERROR, "[NETTEST] RESULT FAIL stage=thread status=-1");
     else
       scheduler_set_qos(t, SCHED_QOS_BACKGROUND);
   }
   swap_daemon_start();
-  klog(KLOG_OK, "sched: init threads created, starting scheduler");
+  klog(KLOG_OK, "init threads created, starting scheduler");
   serial_write_string("[SCHED] start\n");
   scheduler_start();
-
   scheduler_idle_loop();
 }
