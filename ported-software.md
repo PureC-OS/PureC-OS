@@ -38,8 +38,10 @@ the build system.
 | Freedoom | 0.13.0 | BSD-3-Clause (assets) | `freedoom/`, `assets/doom/` | Data only | inside pkg `doom` | Working (Phase 1) |
 | doomgeneric | unspecified | GPL-2.0 | `src/doom/` (+ external clone) | Userspace | Not shipped | Fallback driver; build skipped without sources |
 | OpenSSL | 4.1.1 | Apache-2.0 | `openssl/` (fetched, see `mk/openssl/fetch.sh`), `mk/openssl/` | Userspace (static libs + tool) | pkg `openssl` 4.1.1-1 (Trusted registry) | Working in VirtualBox: `openssl version`, `rand`, `dgst`, `speed`, TLS 1.3 `s_client` with certificate verification; x86_64 assembler enabled, AVX variants off |
+| CPython | 3.14.10 (tag `v3.14.10`) | PSF-2.0 | `cpython/` (fetched, see `mk/cpython/fetch.sh`), `mk/cpython/` | Userspace | Not packaged yet (installed by hand into `/usr` for testing) | Working in VirtualBox: static `python3` with 83 built-in modules; runs the kernel build scripts `ksyms.py` and `build_db.py` inside the OS |
+| SQLite | 3.55.0 (amalgamation) | Public domain | `sqlite/` (fetched, see `mk/sqlite/fetch.sh`), `mk/sqlite/` | Userspace (static lib + tool) | Not packaged yet | Working in VirtualBox: `sqlite3` shell and the Python `sqlite3` module |
 | libc-dev (PureC libc headers and static libraries) | 2.1.0 | in-house | `programs/PureC-OS-Core-Programs/libc/` | Userspace (headers + static libs) | pkg `libc-dev` 2.1.0-1 (Trusted registry) | Working: hosted headers, `libpurec.a`, `libpurefs.a` and `crt0.o` that `gcc`/`g++` need inside the OS |
-| wolfSSL | 5.9.4 | GPLv2/3 or commercial | `wolfssl/` | Kernel module + lib | `/lib/modules/wolf.*` | Userspace TLS in use by `httpsget`, curl and NetSurf (verified in the VM); kernel module buildable, no kernel consumer |
+| wolfSSL | 5.9.4 | GPLv2/3 or commercial | `wolfssl/` | Userspace (lib) | via consumers | Userspace TLS in use by `httpsget`, curl, git, pkg and NetSurf (verified in the VM); the unused kernel module is no longer built by `make kernel` or shipped |
 | curl | 8.24.0-DEV | curl (MIT-style) | `curl/`, `mk/curl/` | Userspace | `/usr/bin/curl` (base manifest) | Working: HTTP and HTTPS (wolfSSL), gzip; IPv4 only |
 | NetSurf | submodule `netsurf/` (no release tag) | GPL-2.0 | `netsurf/`, `mk/netsurf/` | Userspace | Not shipped | Working: framebuffer frontend in a PureC window, HTTPS, images, Cyrillic; no JavaScript, no SVG |
 | NetSurf libraries (libcss, libdom, libhubbub, libparserutils, libwapcaplet, libnsgif, libnsbmp, libnsutils, libnslog, libnsfb, libutf8proc) | pinned in `mk/netsurf/versions.txt` | MIT | `netsurf-libs/` (fetched, git-ignored) | Userspace (static libs) | Static libs for the NetSurf build; not shipped | Working (built by their own buildsystem into `bin/ns-stage`) |
@@ -544,6 +546,54 @@ the build system.
 - **Verification**: tested on VirtualBox: `openssl version`, `rand`, `dgst`,
   `speed`, and `s_client` to an HTTPS host negotiates TLSv1.3 and verifies the
   certificate against `/etc/ssl/cert.pem`.
+
+## CPython
+
+- **Location**: upstream tree cloned into `cpython/` (git-ignored) by
+  `mk/cpython/fetch.sh` at tag `v3.14.10`; port build hooks in
+  `mk/cpython/Makefile` and `mk/cpython/config.site`.
+- **Upstream**: CPython **3.14.10**, PSF-2.0. The host needs the same
+  `python3.14` for `--with-build-python`.
+- **Scope**: static `python3` (`--disable-shared`, `MODULE_BUILDTYPE=static`),
+  83 built-in extension modules and the pure-Python standard library in
+  `/usr/lib/python3.14`. Built: `_io`, `posix`, `_posixsubprocess`, `select`,
+  `_socket`, `_thread`, `math`, `_decimal`, `_json`, `_pickle`, `pyexpat`,
+  hashlib (HACL*), `_sqlite3` and others. Missing for now: `zlib`, `_ssl`,
+  `_hashlib`, `_ctypes`, `_bz2`, `_lzma`, `readline`, `_curses`, `_uuid`,
+  `grp`, `_multiprocessing`; no `pip` (`--without-ensurepip`).
+- **Code changes**: none in the upstream sources. `configure` runs with
+  `--host=x86_64-pc-linux-musl` (CPython refuses unknown cross hosts, so
+  `sys.platform` is `linux`), `PKG_CONFIG=/bin/false` so host libraries are
+  not picked up, `--with-libm=no`, and the static wrapper
+  `mk/cross/x86_64-purec-gcc`. The libc gained `syslog` facilities and
+  `setlogmask`, `struct flock` with `F_GETLK`/`F_SETLK`/`F_SETLKW` (no-op: the
+  kernel has no record locks yet), `AT_EACCESS`, `AT_SYMLINK_FOLLOW`,
+  `WSTOPSIG`, `RLIM_NLIMITS`, `clock_getres`, and empty `libm.a`,
+  `libpthread.a`, `libdl.a`, `librt.a`, `libutil.a` (as in musl).
+- **Build**: `./mk/cpython/fetch.sh`, `make -C mk/sqlite`, then
+  `make -C mk/cpython install`; out-of-tree directory `bin/cpython-build`,
+  staged into `bin/cpython-stage`.
+- **Verification**: tested on VirtualBox: `sys.version`, `json`, `re`, `math`,
+  `datetime`, `decimal`, `hashlib` (SHA-256 matches the host), `threading`,
+  `subprocess`; the kernel's `make kernel CROSS=` inside the OS runs
+  `ksyms.py` (4231 symbols) and `build_db.py` with it.
+
+## SQLite
+
+- **Location**: amalgamation unpacked into `sqlite/` (git-ignored) by
+  `mk/sqlite/fetch.sh`, which checks the SHA3-256 published on sqlite.org;
+  build in `mk/sqlite/Makefile`.
+- **Upstream**: SQLite **3.55.0**, public domain.
+- **Scope**: static `libsqlite3.a` with headers in `bin/sqlite-stage` and the
+  `sqlite3` shell in `bin/programs/sqlite3`. Options:
+  `SQLITE_THREADSAFE=1`, `SQLITE_OMIT_LOAD_EXTENSION`,
+  `SQLITE_MAX_MMAP_SIZE=0`, FTS5, JSON and math functions.
+- **Code changes**: none in the upstream sources. The libc gained
+  `fchown` and `getrusage` (both stubs for now), `struct rusage` and
+  `memory.h`. File locking relies on the no-op `F_SETLK`, so concurrent
+  writers to one database are not safe yet.
+- **Verification**: tested on VirtualBox: the shell queries a database, the
+  Python `sqlite3` module creates, writes and reads a table.
 
 ## libc-dev
 
