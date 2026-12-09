@@ -39,8 +39,9 @@ void timer_init(uint32_t frequency_hz){
     outb(PIT_CHANNEL0,(uint8_t)(divisor>>8));
     uint8_t mask=inb(0x21);
     outb(0x21,(uint8_t)(mask&~1U));
-    klogf(KLOG_OK,"timer: PIT=%u Hz TSC=%llu Hz monotonic fallback ready",
-          timer_frequency_hz,tsc_frequency_hz);
+    klogf(KLOG_OK,"timer: PIT=%u Hz TSC=%llu Hz (%s) monotonic fallback ready",
+          timer_frequency_hz,tsc_frequency_hz,
+          arch_tsc_hz_calibrated() ? "PIT-calibrated" : "CPUID");
 }
 
 void timer_tick(void){ tick_count++; }

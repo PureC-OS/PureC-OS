@@ -13,6 +13,7 @@
 void arch_cpu_name(char *name, size_t capacity);
 void arch_cpu_brand_string(char brand[49]);
 uint64_t arch_cpuid_tsc_hz(void);
+bool arch_tsc_hz_calibrated(void);
 bool arch_cpu_has_nx(void);
 bool arch_local_timer_start(void);
 void arch_local_timer_stop(void);
