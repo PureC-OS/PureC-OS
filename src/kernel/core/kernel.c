@@ -110,7 +110,7 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
     // Initialize the video mode
     if (pref != 1 && mmio_is_ready())
     {
-      if (svga_init(1024, 768, 32))
+      if (svga_init(1920, 1080, 32))
       {
         void *front3d = 0;
         if (pref != 3 && svga3d_start())

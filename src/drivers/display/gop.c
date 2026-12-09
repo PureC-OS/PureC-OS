@@ -295,6 +295,13 @@ void gop_vt_blit(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
             }
         }
     }
+}
+
+void gop_vt_commit(uint32_t x, uint32_t y, uint32_t w, uint32_t h){
+    if(front_user_owned || !gop.available || !w || !h) return;
+    if(x>=phys_w || y>=phys_h) return;
+    if(w>phys_w-x) w=phys_w-x;
+    if(h>phys_h-y) h=phys_h-y;
     if(svga_is_available()) svga_update(x,y,w,h);
 }
 

@@ -327,9 +327,14 @@ static void flush(void)
         if (ok)
             gop_vt_blit(x0, y, x1 - x0, h, shadow, screen_w);
         spin_unlock_irqrestore(&render_lock, flags);
-        if (!ok)
+        if (!ok) {
+            if (y > y0)
+                gop_vt_commit(x0, y0, x1 - x0, y - y0);
             return;
+        }
     }
+    if (y1 > y0)
+        gop_vt_commit(x0, y0, x1 - x0, y1 - y0);
 }
 
 static void send_replies(struct vtcon *c)
