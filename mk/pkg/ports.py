@@ -66,6 +66,14 @@ BINUTILS_TOOLS = ["as", "ld", "ar", "ranlib", "nm", "objdump", "objcopy", "strip
                   "size", "strings", "addr2line", "c++filt"]
 
 
+def python_version():
+    return grab("cpython/Include/patchlevel.h", r'#define PY_VERSION\s+"([0-9.]+)"', "0")
+
+
+def sqlite_version():
+    return grab("sqlite/sqlite3.h", r'#define SQLITE_VERSION\s+"([0-9.]+)"', "0")
+
+
 def openssl_version():
     v = dict(re.findall(r"^(MAJOR|MINOR|PATCH)=(\d+)", read("openssl/VERSION.dat"), re.M))
     return "%s.%s.%s" % (v.get("MAJOR", "0"), v.get("MINOR", "0"), v.get("PATCH", "0"))
@@ -190,6 +198,15 @@ PORTS = [
      "files": [("usr/bin/openssl", "bin/programs/openssl"), ("usr/lib/libssl.a", "bin/ns-stage/lib/libssl.a"),
                ("usr/lib/libcrypto.a", "bin/ns-stage/lib/libcrypto.a"), ("etc/ssl/openssl.cnf", "openssl/apps/openssl.cnf")]
      + header_files("bin/ns-stage/include/openssl", "usr/include/openssl", r".*\.h$"), "backup": ["etc/ssl/openssl.cnf"]},
+    {"name": "python", "version": python_version, "rel": 1,
+     "desc": "Python 3 programming language (CPython, static build with the standard library)",
+     "files": full_tree("bin/cpython-pkg/usr", "usr"),
+     "links": [("usr/bin/python3", "python3.14"), ("usr/bin/python", "python3")]},
+    {"name": "sqlite", "version": sqlite_version, "rel": 1,
+     "desc": "SQLite database engine: sqlite3 shell, static library and headers",
+     "files": [("usr/bin/sqlite3", "bin/programs/sqlite3"), ("usr/lib/libsqlite3.a", "bin/sqlite-stage/lib/libsqlite3.a"),
+               ("usr/include/sqlite3.h", "bin/sqlite-stage/include/sqlite3.h"),
+               ("usr/include/sqlite3ext.h", "bin/sqlite-stage/include/sqlite3ext.h")]},
     {"name": "tcc", "version": tcc_version, "rel": 1, "desc": "Tiny C compiler",
      "files": [("usr/bin/tcc", "bin/programs/tcc"), ("lib/tcc/libtcc1.a", "bin/lib/tcc/libtcc1.a")]
      + header_files("tcc/include", "lib/tcc/include", r".*\.h$")},
@@ -235,6 +252,8 @@ def main():
             cmd += ["--depend", dep]
         for b in port.get("backup", []):
             cmd += ["--backup", b]
+        for dest, target in port.get("links", []):
+            cmd += ["--link", "%s=%s" % (dest, target)]
         out = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, text=True).stdout.strip().splitlines()[-1]
         asset = os.path.join(args.output, out)
         if args.sign:

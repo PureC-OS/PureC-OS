@@ -29,6 +29,7 @@ $(STAGE)/lib/libsqlite3.a: $(BUILD)/sqlite3.o
 $(PROGRAM_DIR)/sqlite3: $(SQLITE_SRC)/shell.c $(STAGE)/lib/libsqlite3.a
 	@mkdir -p $(PROGRAM_DIR)
 	$(PURE_CC) $(SQLITE_CFLAGS) -I$(SQLITE_SRC) $< $(STAGE)/lib/libsqlite3.a -o $@
+	$(CROSS)strip $@
 
 clean:
 	rm -rf $(BUILD) $(STAGE) $(PROGRAM_DIR)/sqlite3
