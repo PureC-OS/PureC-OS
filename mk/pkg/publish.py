@@ -89,6 +89,8 @@ def main():
         print("signed repository.conf, registry.conf")
     else:
         print("warning: no signing key, repository.conf is not signed", file=sys.stderr)
+    table = os.path.join(os.path.dirname(os.path.abspath(__file__)), "software_table.py")
+    subprocess.check_call([sys.executable, table, "--registry", args.registry])
 
 
 main()
