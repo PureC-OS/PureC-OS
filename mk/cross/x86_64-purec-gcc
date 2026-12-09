@@ -18,5 +18,5 @@ if [ $link = 0 ]; then
 fi
 
 libgcc=$("$cc" -print-libgcc-file-name)
-exec "$cc" $base -nostdlib -static -Wl,-T,"$root/linker-userspace.ld" "$bin/lib/crt0.o" "$@" \
+exec "$cc" $base -nostdlib -static -Wl,-T,"$root/linker-userspace.ld" -L"$bin/lib" "$bin/lib/crt0.o" "$@" \
 	-Wl,--start-group "$bin/lib/libpurefs.a" "$bin/lib/libpurec.a" "$libgcc" -Wl,--end-group
