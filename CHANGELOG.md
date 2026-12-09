@@ -4,7 +4,7 @@
 
 | Версия | Главное |
 |---|---|
-| [V2.2.0](CHANGELOG/V2.2.0.md) | Крошечный initramfs (644 КиБ вместо 24.8 МиБ) и смена корня в ядре; ext2, FAT32, AHCI, ATA, xHCI и EHCI стали модулями; реестр ФС и блочных драйверов; ФС по экземплярам (несколько томов ext2/FAT32 сразу, mount namespaces); `mkinitcpio` по `/etc/kernel/manifest.conf` |
+| [V2.2.0](CHANGELOG/V2.2.0.md) | Крошечный initramfs (644 КиБ вместо 24.8 МиБ) и смена корня в ядре; ext2, FAT32, AHCI, ATA, xHCI и EHCI стали модулями; реестр ФС и блочных драйверов; ФС по экземплярам (несколько томов ext2/FAT32 сразу, mount namespaces); `mkinitcpio` по `/etc/kernel/manifest.conf`; тикless-простой и MWAIT, калибровка TSC по PIT, быстрая консоль на VMSVGA 3D, новый Rust-стол 3.0.0 и Wi-Fi без root |
 | [V2.1.0](CHANGELOG/V2.1.0.md) | Самый большой релиз: `syscall`/`sysret` и таблица вызовов, namespaces и `mount`, `sudo` через setuid, `kmalloc`, page cache, очереди ожидания, динамическая линковка, GCC 16.2 с g++, binutils и NASM внутри ОС (ядро собирается в самой системе), OpenSSL 4.1.1, WPA2 на Intel AX201 |
 | [V2.0.0](CHANGELOG/V2.0.0.md) | Сетевой стек и время в userspace, userland вынесен из ядра, ISO из пакетов, x86_64-код в `src/arch`, pkg 1.3.0, порты пакетами в Trusted |
 | [V1.2.29](CHANGELOG/V1.2.29.md) | Новые драйверы, улучшенный аллокатор, утилиты для сети и времени |
