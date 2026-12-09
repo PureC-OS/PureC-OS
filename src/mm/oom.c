@@ -8,30 +8,31 @@
 #include "../kernel/process/process.h"
 #include "../kernel/sync/spinlock.h"
 
-/* Сколько держим под ядро: 1/32 от RAM, но не меньше 8 МиБ и не больше 64 МиБ
- * Меньше 8 и ядру на fork/page tables не хватает, больше 64 и жалко памяти
+/* Так ну тут резерв под ядро
+ * 1/32 от оперативы но не меньше 8 метров и не больше 64
+ * Меньше 8 и ядро само сдохнет, больше 64 ну жалко бля
  */
 #define OOM_PAGE_SIZE 4096ULL
 #define OOM_RESERVE_MIN_PAGES (8ULL * 1024ULL * 1024ULL / OOM_PAGE_SIZE)
 #define OOM_RESERVE_MAX_PAGES (64ULL * 1024ULL * 1024ULL / OOM_PAGE_SIZE)
 
-/* Сколько страниц ядру нужно на новый процесс */
+// столько ядру надо чтоб родить процесс, 8 вроде хватает
 #define OOM_SPAWN_PAGES 8ULL
 
-/* При низкой памяти юзерспейсу дают только вот столько страниц за раз
- * Чтоб page fault по одной странице жил, а большой malloc получил отказ
+/* Когда памяти мало юзеру даём по 4 страницы не больше
+ * page fault пусть живёт а жирный malloc идёт нахуй
  */
 #define OOM_LOW_MAX_PAGES 4ULL
 
-/* Свап за один раз выгоняет не больше 64 МиБ, иначе зависнем на диске */
+// больше 64 метров за раз в свап не гоним а то повиснем нахуй
 #define OOM_SWAP_BATCH_MAX 16384ULL
 
-/* После убийства ждём полторы секунды: жертва ещё освобождает память
- * Без паузы убийца перебьёт полсистемы, пока первая жертва умирает
+/* Ну после убийства ждём полторы секунды
+ * Труп ещё память не отдал, без паузы эта хуйня перебьёт полсистемы
  */
 #define OOM_KILL_COOLDOWN_MS 1500
 
-/* Шринкеров немного: slab, кэш ext2 и т.п., 16 хватит с запасом */
+// шринкеров у нас кот наплакал, 16 за глаза
 #define OOM_SHRINKER_MAX 16
 
 static bool oom_ready;
@@ -53,7 +54,7 @@ static uint64_t oom_free_pages(void)
   return pmm_available_bytes() / OOM_PAGE_SIZE;
 }
 
-/* Slab ядра тоже шринкер: пустые слабы возвращаем в pmm */
+// slab тоже умеет память отдавать, ну пусть отдаёт
 static uint64_t oom_slab_shrinker(uint64_t want_pages, void *ctx)
 {
   (void)want_pages;
@@ -63,8 +64,8 @@ static uint64_t oom_slab_shrinker(uint64_t want_pages, void *ctx)
 
 void oom_init(void)
 {
-  /* Считаем резерв ядра
-   * Всё, что сверху резерва, может забрать один процесс целиком
+  /* Ну тут считаем резерв
+   * А всё что сверху один процесс может сожрать целиком, похуй
    */
   uint64_t total_pages = pmm_total_bytes() / OOM_PAGE_SIZE;
   uint64_t reserve = total_pages / 32;
@@ -77,9 +78,11 @@ void oom_init(void)
   oom_reserve_pages = reserve;
   oom_proc_limit_pages = usable < OOM_RESERVE_MIN_PAGES ? OOM_RESERVE_MIN_PAGES : usable;
 
-  /* pmm будит своих по тем же порогам: min = резерв, low = 1.5x, high = 2x */
+  /* Говорим pmm пороги
+   * Чтоб он тоже знал когда пиздец близко
+   */
   pmm_set_watermarks(reserve, reserve + reserve / 2, reserve * 2);
-  oom_shrinker_register(oom_slab_shrinker, NULL);
+  oom_shrinker_register(oom_slab_shrinker, NULL); // slab первый на чистку
   oom_ready = true;
 }
 
@@ -88,8 +91,8 @@ uint64_t oom_kernel_reserve_pages(void)
   return oom_reserve_pages;
 }
 
-/* Хватит ли свободной памяти, чтобы после выдачи резерв ядра остался целым
- * До oom_init резерва ещё нет, просто сравниваем со свободным
+/* Влезет ли так чтоб резерв ядра не тронуть
+ * До oom_init резерва нету, там просто смотрим есть ли столько
  */
 static bool oom_fits(uint64_t page_count)
 {
@@ -106,9 +109,9 @@ bool oom_user_can_alloc(uint64_t page_count)
   if (!page_count)
     return true;
 
-  /* Давление памяти
-   * свободно <= резерв     это критично, юзеру ничего
-   * свободно <= 2x резерв  это мало, юзеру только мелочь
+  /* Так ну тут смотрим насколько всё хуёво
+   * свободно меньше резерва это всё, юзеру нихуя
+   * меньше двух резервов даём только мелочь
    */
   uint64_t free_pages = oom_free_pages();
   if (free_pages <= oom_reserve_pages)
@@ -121,13 +124,13 @@ bool oom_user_can_alloc(uint64_t page_count)
 uint64_t oom_alloc_user_page(void)
 {
   if (!oom_fits(1))
-    return 0;
+    return 0; // юзер обломался
   return pmm_allocate_page();
 }
 
 bool oom_can_spawn(void)
 {
-  /* Тут проверяем просто наличие, резерв как раз для этого и держим */
+  // ну резерв как раз для этого и лежит
   return oom_free_pages() >= OOM_SPAWN_PAGES;
 }
 
@@ -135,8 +138,9 @@ int oom_shrinker_register(oom_shrinker_fn fn, void *ctx)
 {
   if (!fn)
     return -1;
-  /* Модули ФС грузятся с разных CPU, поэтому слот ищем под замком
-   * fn публикуем последним: обходчик без замка увидит либо NULL, либо готовый слот
+  /* Модули ФС грузятся с разных ядер, поэтому под замком
+   * fn пишем последним чтоб без замка не увидеть его с мусорным ctx
+   * вот такая хуйня
    */
   int id = -1;
   uint64_t flags = spin_lock_irqsave(&oom_shrinker_lock);
@@ -153,7 +157,9 @@ int oom_shrinker_register(oom_shrinker_fn fn, void *ctx)
   return id;
 }
 
-/* Шаг 1: просим шринкеры отдать память, пока не наберём want_pages */
+/* Шаг 1
+ * Бегаем по шринкерам и клянчим память
+ */
 static void oom_shrink(uint64_t want_pages)
 {
   uint64_t done = 0;
@@ -166,8 +172,9 @@ static void oom_shrink(uint64_t want_pages)
   }
 }
 
-/* Шаг 2: выгоняем страницы в свап, если он есть и не забит
- * Целимся в 2x резерва плюс сам запрос, чтоб сразу не упасть обратно
+/* Шаг 2
+ * Кэши не помогли, гоним в свап если он вообще есть
+ * Берём с запасом чтоб через секунду опять не упереться
  */
 static void oom_swap_out(uint64_t pages)
 {
@@ -188,38 +195,39 @@ static void oom_swap_out(uint64_t pages)
 
 void oom_consider(struct oom_candidate *best, const struct oom_candidate *candidate)
 {
-  /* Кого убивать нельзя: init, ядерные процессы, те кто уже умирают,
-   * и те у кого ноль страниц, с них ничего не взять
+  /* Кого трогать нельзя
+   * init, ядро, тех кто и так дохнет, и у кого нихуя нет
    */
   if (!candidate->pid || candidate->pid == 1 || candidate->is_system || !candidate->pages)
     return;
 
-  /* Убиваем самого жирного, при равенстве самого молодого
-   * Молодой меньше успел сделать, его не так жалко
+  /* Валим самого жирного
+   * Если одинаковые то молодого, его не так жалко
    */
   if (!best->pid || candidate->pages > best->pages ||
       (candidate->pages == best->pages && candidate->runtime_ms < best->runtime_ms))
     *best = *candidate;
 }
 
-/* Шаг 3: шринкеры и свап не помогли, значит кого-то убиваем
- * Сам запрос requester всё равно получит отказ, память освободится позже
+/* Шаг 3
+ * Ну всё ни кэши ни свап не спасли, значит кого-то валим
+ * Сам requester всё равно получит отказ, память будет когда труп остынет
  */
 static void oom_kill_for(uint32_t requester)
 {
   uint64_t now = timer_ticks();
   if (oom_last_victim && now - oom_last_kill_tick < OOM_KILL_COOLDOWN_MS)
-    return;
+    return; // прошлый ещё не остыл
 
   struct oom_candidate victim = {0};
-  process_oom_select(&victim);
+  process_oom_select(&victim); // process.c бежит по всем и зовёт oom_consider
   if (!victim.pid)
   {
     klogf(KLOG_WARN, "oom: pid=%u starved, no killable victim", requester);
     return;
   }
 
-  uint32_t killed = process_oom_kill(victim.pid);
+  uint32_t killed = process_oom_kill(victim.pid); // SIGKILL и до свидания
   oom_last_victim = killed ? victim.pid : 0;
   oom_last_kill_tick = now;
   klogf(KLOG_WARN, "oom: pid=%u starved, kill victim pid=%u pages=%llu %s",
@@ -227,9 +235,9 @@ static void oom_kill_for(uint32_t requester)
         killed ? "SIGKILL sent" : "kill failed");
 }
 
-/* Сама запись страниц на процесс
- * Лимит на процесс это вся память без резерва ядра
- * Счётчик меняем через CAS: потоки одного процесса ловят page fault параллельно
+/* Ну тут записываем страницы на процесс
+ * CAS потому что потоки одного процесса ловят page fault на разных ядрах
+ * Я рил хз как оно без этого раньше жило
  */
 static bool oom_account(struct process *process, uint64_t pages)
 {
@@ -252,8 +260,8 @@ bool oom_charge(struct process *process, uint64_t pages)
   if (!pages)
     return true;
 
-  /* Памяти мало: чистим кэши, потом свап, потом убиваем
-   * После каждого шага проверяем заново, вдруг уже хватает
+  /* Если мало то по очереди кэши, свап, убийство
+   * После каждого смотрим вдруг уже заебись
    */
   if (!oom_user_can_alloc(pages))
   {
@@ -269,6 +277,9 @@ bool oom_charge(struct process *process, uint64_t pages)
   return oom_account(process, pages);
 }
 
+/* Тихая версия без чистки и убийств
+ * Это для page fault первой попытки, дальше он сам зовёт нормальную
+ */
 bool oom_charge_quiet(struct process *process, uint64_t pages)
 {
   if (!process)
@@ -284,7 +295,9 @@ void oom_uncharge(struct process *process, uint64_t pages)
 {
   if (!process || !pages)
     return;
-  /* Снимаем не больше, чем записано: двойной free не уведёт счётчик в минус */
+  /* Снимаем не больше чем записано
+   * Если где-то освободят дважды то хоть в минус не уйдёт
+   */
   uint64_t cur = __atomic_load_n(&process->oom_pages, __ATOMIC_RELAXED);
   uint64_t next;
   do
@@ -293,6 +306,7 @@ void oom_uncharge(struct process *process, uint64_t pages)
                                       __ATOMIC_RELAXED, __ATOMIC_RELAXED));
 }
 
+// адресное пространство снесли, ну и считать нечего
 void oom_forget(struct process *process)
 {
   if (process)
