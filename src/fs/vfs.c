@@ -1621,32 +1621,17 @@ int32_t vfs_create_file(const char *path) {
   return status;
 }
 
-static uint32_t raw_log_base_lba;
-static uint32_t raw_log_next_sector;
-static bool raw_log_inited;
-static int32_t raw_log_write(const void *buffer, uint32_t count);
-static int32_t raw_log_truncate(void);
-
 int32_t vfs_write_file(const char *path, const void *buffer, uint32_t count) {
   MUTEX_SCOPE(&vfs_mutex);
   struct vfs_resolved resolved;
   int32_t status = resolve(path, &resolved);
   if (status < 0)
     return status;
-  if (is_klog_path(resolved.path)) {
-    if (count == 0)
-      raw_log_truncate();
-    int32_t r = root_instance && root_instance->driver->ops->write_file
-                    ? root_instance->driver->ops->write_file(
-                          root_instance->context, resolved.path, buffer, count)
-                    : FS_ERROR_NOT_FOUND;
-    if (r >= 0) {
-      (void)raw_log_write(buffer, count);
-      return r;
-    }
-    (void)raw_log_write(buffer, count);
-    return (int32_t)count;
-  }
+  if (is_klog_path(resolved.path))
+    return root_instance && root_instance->driver->ops->write_file
+               ? root_instance->driver->ops->write_file(
+                     root_instance->context, resolved.path, buffer, count)
+               : FS_ERROR_NOT_FOUND;
   status = check_mutation(resolved.mount, resolved.mount->ops->write_file);
   if (status < 0)
     return status;
@@ -1672,12 +1657,7 @@ int32_t vfs_append_file(const char *path, const void *buffer, uint32_t count) {
                     ? root_instance->driver->ops->append_file(
                           root_instance->context, resolved.path, buffer, count)
                     : FS_ERROR_NOT_FOUND;
-    if (r >= 0) {
-      (void)raw_log_write(buffer, count);
-      return (int32_t)count;
-    }
-    (void)raw_log_write(buffer, count);
-    return (int32_t)count;
+    return r >= 0 ? (int32_t)count : r;
   }
   status = check_mutation(resolved.mount, resolved.mount->ops->append_file);
   if (status < 0)
@@ -2257,96 +2237,6 @@ int32_t vfs_install_device(const char *device_name,
                            install_progress_callback callback) {
   MUTEX_SCOPE(&vfs_mutex);
   return installer_install_device(device_name, serial_confirmation, callback);
-}
-
-static bool raw_log_init(void) {
-  if (raw_log_inited)
-    return true;
-  uint32_t n = block_device_count();
-  if (n == 0)
-    return false;
-  struct storage_device_info info;
-  bool found = false;
-  for (uint32_t i = 0; i < n; i++)
-    if (block_device_get_info(i, &info) && info.selected) {
-      found = true;
-      break;
-    }
-  if (!found)
-    if (!block_device_get_info(0, &info))
-      return false;
-  if (info.sector_count < 4096)
-    return false;
-  raw_log_base_lba = 1024;
-  if (raw_log_base_lba + 2048 > info.sector_count)
-    raw_log_base_lba = info.sector_count - 2048;
-  raw_log_next_sector = 1;
-  raw_log_inited = true;
-  uint8_t hdr[512];
-  hdr[0] = 'K';
-  hdr[1] = 'L';
-  hdr[2] = 'O';
-  hdr[3] = 'G';
-  hdr[4] = 0;
-  hdr[5] = 0;
-  hdr[6] = 0;
-  hdr[7] = 0;
-  for (uint32_t i = 8; i < 512; i++)
-    hdr[i] = 0;
-  (void)block_device_write(raw_log_base_lba, hdr);
-  return true;
-}
-
-static int32_t raw_log_truncate(void) {
-  if (!raw_log_init())
-    return FS_ERROR_INVALID;
-  raw_log_next_sector = 1;
-  uint8_t hdr[512];
-  hdr[0] = 'K';
-  hdr[1] = 'L';
-  hdr[2] = 'O';
-  hdr[3] = 'G';
-  for (uint32_t i = 4; i < 512; i++)
-    hdr[i] = 0;
-  if (!block_device_write(raw_log_base_lba, hdr))
-    return FS_ERROR_IO;
-  return 0;
-}
-
-static int32_t raw_log_write(const void *buffer, uint32_t count) {
-  if (!buffer && count)
-    return FS_ERROR_INVALID;
-  if (count == 0)
-    return 0;
-  if (!raw_log_init())
-    return FS_ERROR_INVALID;
-  const uint8_t *src = (const uint8_t *)buffer;
-  uint32_t written = 0;
-  uint8_t sector[512];
-  while (count > 0) {
-    if (raw_log_next_sector >= 2048)
-      break;
-    uint32_t to_copy = count > 512 ? 512 : count;
-    memset(sector, 0, 512);
-    memcpy(sector, src, to_copy);
-    if (!block_device_write(raw_log_base_lba + raw_log_next_sector, sector))
-      break;
-    raw_log_next_sector++;
-    src += to_copy;
-    count -= to_copy;
-    written += to_copy;
-    if (count == 0) {
-      uint8_t hdr[512];
-      if (block_device_read(raw_log_base_lba, hdr)) {
-        hdr[4] = (uint8_t)(raw_log_next_sector & 0xFF);
-        hdr[5] = (uint8_t)((raw_log_next_sector >> 8) & 0xFF);
-        hdr[6] = (uint8_t)((raw_log_next_sector >> 16) & 0xFF);
-        hdr[7] = (uint8_t)((raw_log_next_sector >> 24) & 0xFF);
-        (void)block_device_write(raw_log_base_lba, hdr);
-      }
-    }
-  }
-  return written ? (int32_t)written : FS_ERROR_IO;
 }
 
 int32_t vfs_save_klog_to_device(const char *device, const char *path) {
