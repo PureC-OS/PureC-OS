@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 import struct
 import subprocess
 import sys
@@ -7,11 +8,12 @@ MAGIC = 0x505552454B53594D
 NAME_LEN = 56
 CAP = 8192
 AREA_SIZE = 8192 * 64 + 64
+CROSS = os.environ.get("CROSS", "x86_64-elf-")
 
 
 def section_info(kernel):
     out = subprocess.run(
-        ["x86_64-elf-readelf", "-S", "-W", kernel],
+        [CROSS + "readelf", "-S", "-W", kernel],
         capture_output=True, text=True, check=True).stdout
     for line in out.splitlines():
         cols = line.split()
@@ -22,7 +24,7 @@ def section_info(kernel):
 
 def symbol_value(kernel, name):
     out = subprocess.run(
-        ["x86_64-elf-nm", kernel],
+        [CROSS + "nm", kernel],
         capture_output=True, text=True, check=True).stdout
     for line in out.splitlines():
         cols = line.split()
