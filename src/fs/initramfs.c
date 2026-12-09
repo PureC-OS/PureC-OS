@@ -131,12 +131,32 @@ static uint32_t indexed_size(const char *name, uint32_t length, uint32_t fallbac
   return fallback;
 }
 
+static bool cpio_module(const void *data, uint64_t size) {
+  return data && size >= CPIO_HEADER_SIZE &&
+         (memcmp(data, "070701", 6) == 0 || memcmp(data, "070702", 6) == 0);
+}
+
 bool initramfs_boot_image(const void **data, uint64_t *size) {
   if (!data || !size)
     return false;
-  return boot_get_module(INITRAMFS_BOOT_PATH, data, size) ||
-         boot_get_module(INITRAMFS_ESP_ALIAS, data, size) ||
-         boot_get_module("/boot/" INITRAMFS_ESP_ALIAS_NAME, data, size);
+  if (boot_get_module(INITRAMFS_BOOT_PATH, data, size) ||
+      boot_get_module(INITRAMFS_ESP_ALIAS, data, size) ||
+      boot_get_module("/boot/" INITRAMFS_ESP_ALIAS_NAME, data, size))
+    return true;
+  uint64_t count = boot_get_module_count();
+  for (uint64_t i = 0; i < count; i++) {
+    const void *module = 0;
+    uint64_t module_size = 0;
+    const char *path = 0;
+    if (boot_get_module_by_index(i, &module, &module_size, &path) &&
+        cpio_module(module, module_size)) {
+      klogf(KLOG_INFO, "initramfs: using CPIO module %s", path ? path : "?");
+      *data = module;
+      *size = module_size;
+      return true;
+    }
+  }
+  return false;
 }
 
 bool initramfs_mount(void) {
