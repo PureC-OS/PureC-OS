@@ -4,6 +4,7 @@
 #include <arch/x86_64/lapic.h>
 #include <kernel/smp/percpu.h>
 #include <arch/x86_64/cpufreq.h>
+#include <arch/x86_64/cpuidle.h>
 #include <kernel/sync/spinlock.h>
 #include <kernel/diagnostics/klog.h>
 #include <kernel/diagnostics/panic.h>
@@ -230,6 +231,7 @@ bool smp_start_cpu(struct limine_smp_response *response,
 void smp_start_all(struct limine_smp_response *response){
     arch_pat_init_bsp();
     cpufreq_init_bsp();
+    cpuidle_init_bsp();
     if(!lapic_init()){
         klog(KLOG_WARN, "smp: LAPIC unavailable; BSP scheduling only");
         return;

@@ -43,6 +43,7 @@ struct scheduler_cpu
   uint64_t rq_min_vruntime;
   uint64_t next_balance;
   uint32_t pending_kick;
+  bool tick_stopped;
 } __attribute__((aligned(64)));
 static struct scheduler_cpu cpu_schedulers[CPU_MAX_COUNT];
 static spinlock_t runqueue_lock = SPINLOCK_INIT;
@@ -1307,6 +1308,11 @@ static void schedule_locked(void)
   next->running_cpu = (int16_t)id;
   cpu->previous = prev;
   cpu->current = next;
+  if (cpu->tick_stopped && !next->idle)
+  {
+    cpu->tick_stopped = false;
+    arch_local_timer_start();
+  }
   sched_publish_current(id, next);
   prev->preempt_saved = cpu->preempt_depth;
   cpu->preempt_depth = next->preempt_saved;
@@ -1591,13 +1597,31 @@ void scheduler_start(void)
   scheduler_yield();
 }
 
+static bool idle_can_stop_tick(struct scheduler_cpu *cpu, uint32_t id)
+{
+  if (id == 0 || boot_nohz_off() || !cpu->started)
+    return false;
+  return cpu->current == cpu->idle && cpu->rq_count == 0 &&
+         !cpu->reschedule_pending;
+}
+
 void scheduler_idle_loop(void)
 {
   for (;;)
   {
     arch_irq_disable();
     scheduler_yield();
-    arch_cpu_idle();
+    uint32_t id = gdt_current_cpu_id();
+    struct scheduler_cpu *cpu = local_scheduler();
+    spin_lock(&runqueue_lock);
+    bool stop = idle_can_stop_tick(cpu, id);
+    if (stop && !cpu->tick_stopped)
+    {
+      cpu->tick_stopped = true;
+      arch_local_timer_stop();
+    }
+    spin_unlock(&runqueue_lock);
+    arch_cpu_idle_state(id, cpu->tick_stopped);
   }
 }
 

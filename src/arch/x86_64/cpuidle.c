@@ -1,6 +1,7 @@
 #include <arch/arch.h>
 #include <arch/x86_64/cpuidle.h>
 #include <boot/boot_options.h>
+#include <kernel/smp/cpu.h>
 #include <kernel/diagnostics/klog.h>
 
 #define CPUID1_ECX_MONITOR (1U << 3)

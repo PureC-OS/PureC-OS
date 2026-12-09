@@ -114,3 +114,8 @@ bool lapic_send(uint32_t id, uint32_t command) {
 bool arch_local_timer_start(void) {
   return lapic_start_timer();
 }
+
+void arch_local_timer_stop(void) {
+  if (ready)
+    write_reg(0x380, 0);
+}
