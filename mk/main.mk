@@ -442,7 +442,6 @@ kernel:
 	@mkdir -p $(BIN_DIR)/lib
 	cp $(CRYPT_DIR)/build/libpurecrypt.a $(BIN_DIR)/lib/libpurecrypt.a
 	$(MAKE) -C $(ACPI_DIR)              module
-	$(MAKE) -C $(WOLFSSL_DIR)           module lib
 	$(MAKE) -C src/drivers/random       module
 
 core-stage: programs
@@ -474,7 +473,7 @@ iso: kernel programs core-stage
 	cp "$(KERNEL_DIR)/kernel-limine.elf"    "$(ISO_ROOT)/boot/kernel.elf"; \
 	cp "$(KERNEL_DIR)/kernel-fallback.elf"  "$(ISO_ROOT)/boot/kernel-fallback.elf"; \
 	[ -f "$(KERNEL_DIR)/kernel.map" ] && cp "$(KERNEL_DIR)/kernel.map" "$(ISO_ROOT)/boot/kernel.map" || true; \
-	for mod in ext2 crypt acpi wolf random e1000 e1000_82543gc pcnet_am79c970a ar9285; do \
+	for mod in ext2 crypt acpi random e1000 e1000_82543gc pcnet_am79c970a ar9285; do \
 		for ext in elf ko; do \
 			f="$(BIN_DIR)/modules/$$mod.$$ext"; \
 			[ -f "$$f" ] && cp "$$f" "$(ISO_ROOT)/lib/modules/$$mod.$$ext" || true; \

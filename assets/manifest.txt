@@ -139,7 +139,6 @@
 /lib/modules/@KVER@/ehci.so /lib/modules/@KVER@/ehci.so - 1 bin/modules/ehci.so
 /lib/modules/@KVER@/ext2.so /lib/modules/@KVER@/ext2.so - 1 bin/modules/ext2.so
 /lib/modules/@KVER@/fat32.so /lib/modules/@KVER@/fat32.so - 1 bin/modules/fat32.so
-/lib/modules/@KVER@/wolf.so /lib/modules/@KVER@/wolf.so - 0 bin/modules/wolf.so
 /lib/modules/@KVER@/random.so /lib/modules/@KVER@/random.so - 0 bin/modules/random.so
 
 # --- firmware ---
