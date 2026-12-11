@@ -2,9 +2,9 @@
 #include <arch/x86_64/boot/limine.h>
 #include <stddef.h>
 #include <stdbool.h>
-#include <drivers/display/gop.h>
+#include <drivers/display/gop/include/gop.h>
 #include <drivers/display/vga.h>
-#include <drivers/display/fb.h>
+#include <drivers/display/gop/include/fb.h>
 #include <drivers/serial/serial.h>
 #include <drivers/interrupts/timer.h>
 #include <drivers/mouse/ps2_mouse.h>
