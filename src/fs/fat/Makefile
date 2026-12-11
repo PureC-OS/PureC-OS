@@ -15,7 +15,7 @@ all: module
 
 module: $(TARGET_SO)
 
-$(OBJ_DIR)/%.o: $(ROOT_DIR)/src/fs/fat32/%.c
+$(OBJ_DIR)/%.o: $(ROOT_DIR)/src/fs/fat/fat32/%.c
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(DEPFLAGS) $(MOD_CFLAGS) -c $< -o $@
 

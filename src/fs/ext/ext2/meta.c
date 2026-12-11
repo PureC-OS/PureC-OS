@@ -6,7 +6,7 @@
 #include "include/ext2_time.h"
 #include "include/ext2_file.h"
 #include "include/ext2_super.h"
-#include "../../lib/string.h"
+#include "../../../lib/string.h"
 
 #define INODE_MODE 0
 #define INODE_UID 2

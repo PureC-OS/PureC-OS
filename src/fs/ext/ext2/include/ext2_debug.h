@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-#include "../../../kernel/syscall/syscall.h"
+#include "../../../../kernel/syscall/syscall.h"
 
 struct ext2_volume;
 

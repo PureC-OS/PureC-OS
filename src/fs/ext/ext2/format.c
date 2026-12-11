@@ -1,8 +1,8 @@
 #include "include/ext2_types.h"
 #include "include/ext2_block.h"
 #include "include/ext2_format.h"
-#include "../../lib/string.h"
-#include "../../kernel/random/krandom.h"
+#include "../../../lib/string.h"
+#include "../../../kernel/random/krandom.h"
 
 static const uint8_t zero_chunk[32 * 512];
 

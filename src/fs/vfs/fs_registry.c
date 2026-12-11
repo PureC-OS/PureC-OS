@@ -1,11 +1,11 @@
 #include "fs_registry.h"
 #include <arch/x86_64/boot/boot_options.h>
-#include "../kernel/devices/device_manager.h"
-#include "../kernel/diagnostics/klog.h"
-#include "../io/storage/block_device.h"
-#include "../kernel/sync/mutex.h"
-#include "../lib/string.h"
-#include "../mm/kmalloc.h"
+#include "../../kernel/devices/device_manager.h"
+#include "../../kernel/diagnostics/klog.h"
+#include "../../io/storage/block_device.h"
+#include "../../kernel/sync/mutex.h"
+#include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 
 #define FS_MODULE_PATH_PREFIX "/lib/modules/"
 #define FS_MODULE_PATH_SUFFIX ".elf"

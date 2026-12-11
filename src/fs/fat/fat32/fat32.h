@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../vfs_ops.h"
+#include "../../vfs/vfs_ops.h"
 #include <stdbool.h>
 #include <stdint.h>
 

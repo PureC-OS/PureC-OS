@@ -1,5 +1,5 @@
 #include "unix.h"
-#include "../../fs/vfs.h"
+#include "../../fs/vfs/vfs.h"
 #include "../../lib/string.h"
 #include "../../mm/pmm.h"
 #include "../process/ofd.h"

@@ -1,5 +1,5 @@
 #include "install_accounts.h"
-#include "types/fs_types.h"
+#include "../../fs/vfs/fs_types.h"
 
 static uint32_t text_length(const char *text) {
   uint32_t length = 0;

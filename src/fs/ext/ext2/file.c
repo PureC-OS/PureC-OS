@@ -1,15 +1,15 @@
 #include "include/ext2_types.h"
 #include "include/ext2_time.h"
-#include "../types/fs_types.h"
+#include "../../vfs/fs_types.h"
 #include "include/ext2_block.h"
 #include "include/ext2_inode.h"
 #include "include/ext2_dir.h"
 #include "include/ext2_file.h"
 #include "include/ext2_meta.h"
-#include "../../lib/string.h"
-#include "../../kernel/diagnostics/klog.h"
-#include "../../mm/kmalloc.h"
-#include "../../mm/pmm.h"
+#include "../../../lib/string.h"
+#include "../../../kernel/diagnostics/klog.h"
+#include "../../../mm/kmalloc.h"
+#include "../../../mm/pmm.h"
 
 static bool ext2_handles_ensure(struct ext2_volume *vol, uint32_t want)
 {

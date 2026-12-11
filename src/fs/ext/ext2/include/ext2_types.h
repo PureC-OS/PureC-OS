@@ -2,8 +2,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "../../../io/storage/block_device.h"
-#include "../../fs_registry.h"
+#include "../../../../io/storage/block_device.h"
+#include "../../../vfs/fs_registry.h"
 
 #define EXT2_MAGIC 0xEF53
 #define EXT2_ROOT_INO 2

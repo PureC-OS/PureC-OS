@@ -1,8 +1,8 @@
 #include "vfs_mount.h"
-#include "../kernel/ns/mnt.h"
-#include "../kernel/sync/mutex.h"
-#include "../lib/string.h"
-#include "../mm/kmalloc.h"
+#include "../../kernel/ns/mnt.h"
+#include "../../kernel/sync/mutex.h"
+#include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 
 static mutex_t mnt_lock;
 

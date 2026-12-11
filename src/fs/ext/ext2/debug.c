@@ -4,7 +4,7 @@
 #include "include/ext2_debug.h"
 #include "include/ext2_dir.h"
 #include "include/ext2_super.h"
-#include "../../lib/string.h"
+#include "../../../lib/string.h"
 
 static void fill_stat_from_inode(uint32_t ino, const uint8_t *ib, struct ext2_stat_info *out)
 {

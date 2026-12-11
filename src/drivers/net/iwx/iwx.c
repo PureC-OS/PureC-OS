@@ -44,7 +44,7 @@
 #include "net/802.11/include/802.h"
 #include "net/core/net_device.h"
 #include "net/wifi/wifi.h"
-#include "fs/vfs.h"
+#include "fs/vfs/vfs.h"
 #include "kernel/module/firmware.h"
 
 #define IWX_DEVICE_FAMILY_AX210 2

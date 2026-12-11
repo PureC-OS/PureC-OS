@@ -1,9 +1,9 @@
 #include "initramfs.h"
 #include <arch/x86_64/boot/install_source.h>
-#include "../kernel/diagnostics/klog.h"
-#include "../lib/string.h"
-#include "vfs.h"
-#include "../mm/pmm.h"
+#include "../../kernel/diagnostics/klog.h"
+#include "../../lib/string.h"
+#include "../vfs/vfs.h"
+#include "../../mm/pmm.h"
 
 #define CPIO_HEADER_SIZE 110u
 #define CPIO_ALIGNMENT 4u

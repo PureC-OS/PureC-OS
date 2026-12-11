@@ -2,9 +2,9 @@
 #include <drivers/audio/audio.h>
 #include <io/storage/block_device.h>
 #include <io/storage/storage_probe.h>
-#include <fs/initramfs.h>
-#include <fs/vfs.h>
-#include <fs/fs_registry.h>
+#include <fs/initramfs/initramfs.h>
+#include <fs/vfs/vfs.h>
+#include <fs/vfs/fs_registry.h>
 #include <kernel/trace/trace.h>
 #include <lib/string.h>
 #include <kernel/time/wallclock.h>

@@ -1,4 +1,4 @@
-#include "../../fs/vfs.h"
+#include "../../fs/vfs/vfs.h"
 #include <acpi/acpi.h>
 #include "../../drivers/net/iwx/iwx.h"
 #include "../../io/swap.h"

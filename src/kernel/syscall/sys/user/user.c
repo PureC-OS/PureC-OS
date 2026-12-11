@@ -1,4 +1,4 @@
-#include <fs/vfs.h>
+#include <fs/vfs/vfs.h>
 #include <kernel/process/process.h>
 #include "../common.h"
 

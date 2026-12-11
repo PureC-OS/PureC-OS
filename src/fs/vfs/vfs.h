@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../kernel/syscall/syscall.h"
-#include "install.h"
-#include "types/fs_types.h"
+#include "../../kernel/syscall/syscall.h"
+#include "../../kernel/install/install.h"
+#include "fs_types.h"
 #include <stdbool.h>
 #include <stdint.h>
 

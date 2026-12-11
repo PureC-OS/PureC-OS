@@ -1,7 +1,7 @@
 #include "vfs_backends.h"
-#include "../io/storage/block_device.h"
-#include "../lib/string.h"
-#include "initramfs.h"
+#include "../../io/storage/block_device.h"
+#include "../../lib/string.h"
+#include "../initramfs/initramfs.h"
 #include "vfs_path.h"
 #include "vfs_perm.h"
 

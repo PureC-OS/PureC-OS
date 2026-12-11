@@ -1,5 +1,5 @@
 #include "kmod_so.h"
-#include "../../fs/initramfs.h"
+#include "../../fs/initramfs/initramfs.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
 #include "../diagnostics/klog.h"

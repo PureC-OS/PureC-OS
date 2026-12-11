@@ -1,6 +1,6 @@
 #include "journal.h"
 #include "klog.h"
-#include "../../fs/vfs.h"
+#include "../../fs/vfs/vfs.h"
 #include "../../io/storage/block_device.h"
 #include "../../lib/string.h"
 #include "../process/scheduler.h"

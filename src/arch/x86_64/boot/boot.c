@@ -18,7 +18,7 @@
 #include <kernel/diagnostics/panic.h>
 #include <lib/string.h>
 #include <arch/x86_64/boot/install_source.h>
-#include <fs/initramfs.h>
+#include <fs/initramfs/initramfs.h>
 
 __attribute__((used, section(".requests_start_marker")))
 static volatile LIMINE_REQUESTS_START_MARKER;

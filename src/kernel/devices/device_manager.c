@@ -2,8 +2,8 @@
 #include "../../acpi/include/acpi/acpi.h"
 #include <arch/x86_64/boot/install_source.h>
 #include "../../drivers/pci/pci.h"
-#include "../../fs/initramfs.h"
-#include "../../fs/vfs.h"
+#include "../../fs/initramfs/initramfs.h"
+#include "../../fs/vfs/vfs.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"

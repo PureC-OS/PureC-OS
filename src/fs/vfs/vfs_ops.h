@@ -1,7 +1,7 @@
 #pragma once
 
-#include "types/fs_types.h"
-#include "../kernel/syscall/syscall.h"
+#include "fs_types.h"
+#include "../../kernel/syscall/syscall.h"
 #include <stdbool.h>
 #include <stdint.h>
 

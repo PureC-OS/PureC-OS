@@ -1,7 +1,7 @@
 #include "../ipc/pty.h"
 #include "../tty/vtcon.h"
 #include "fdtable.h"
-#include "../../fs/vfs.h"
+#include "../../fs/vfs/vfs.h"
 #include "../../lib/string.h"
 #include "../ipc/evfd.h"
 #include "../ipc/pipe.h"

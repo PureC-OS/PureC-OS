@@ -102,7 +102,7 @@ test-tcp:
 
 test-initramfs:
 	@mkdir -p $(BIN_DIR)/tests
-	$(HOST_CC) $(HOST_TEST_FLAGS) tests/initramfs_boot_test.c src/fs/initramfs.c \
+	$(HOST_CC) $(HOST_TEST_FLAGS) tests/initramfs_boot_test.c src/fs/initramfs/initramfs.c \
 		-o $(BIN_DIR)/tests/initramfs_boot_test
 	$(BIN_DIR)/tests/initramfs_boot_test
 
@@ -171,14 +171,14 @@ test-path:
 test-vfs-mount:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) $(HOST_TEST_FLAGS) \
-		tests/vfs_mount_test.c src/fs/vfs_path.c src/fs/vfs_mount.c \
+		tests/vfs_mount_test.c src/fs/vfs/vfs_path.c src/fs/vfs/vfs_mount.c \
 		-o $(BIN_DIR)/tests/vfs_mount_test
 	$(BIN_DIR)/tests/vfs_mount_test
 
 test-devfs:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -g -I$(ROOT_DIR)/src -I$(ROOT_DIR)/src/lib \
-		tests/devfs_test.c src/fs/devfs.c -o $(BIN_DIR)/tests/devfs_test
+		tests/devfs_test.c src/fs/devfs/devfs.c -o $(BIN_DIR)/tests/devfs_test
 	$(BIN_DIR)/tests/devfs_test
 
 test-format:
@@ -190,46 +190,46 @@ test-format:
 test-ext2-append:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -g -I$(ROOT_DIR)/src \
-		tests/ext2_append_test.c src/fs/ext2/block.c src/fs/ext2/dir.c \
-		src/fs/ext2/ext2.c src/fs/ext2/file.c src/fs/ext2/format.c \
-		src/fs/ext2/inode.c src/fs/ext2/super.c src/fs/ext2/debug.c \
-		src/fs/ext2/meta.c \
+		tests/ext2_append_test.c src/fs/ext/ext2/block.c src/fs/ext/ext2/dir.c \
+		src/fs/ext/ext2/ext2.c src/fs/ext/ext2/file.c src/fs/ext/ext2/format.c \
+		src/fs/ext/ext2/inode.c src/fs/ext/ext2/super.c src/fs/ext/ext2/debug.c \
+		src/fs/ext/ext2/meta.c \
 		-o $(BIN_DIR)/tests/ext2_append_test
 	$(BIN_DIR)/tests/ext2_append_test
 
 test-ext2-meta:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -g -I$(ROOT_DIR)/src \
-		tests/ext2_meta_test.c src/fs/ext2/block.c src/fs/ext2/dir.c \
-		src/fs/ext2/ext2.c src/fs/ext2/file.c src/fs/ext2/format.c \
-		src/fs/ext2/inode.c src/fs/ext2/super.c src/fs/ext2/debug.c \
-		src/fs/ext2/meta.c \
+		tests/ext2_meta_test.c src/fs/ext/ext2/block.c src/fs/ext/ext2/dir.c \
+		src/fs/ext/ext2/ext2.c src/fs/ext/ext2/file.c src/fs/ext/ext2/format.c \
+		src/fs/ext/ext2/inode.c src/fs/ext/ext2/super.c src/fs/ext/ext2/debug.c \
+		src/fs/ext/ext2/meta.c \
 		-o $(BIN_DIR)/tests/ext2_meta_test
 	$(BIN_DIR)/tests/ext2_meta_test
 
 test-sysfs:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -g -I$(ROOT_DIR)/src \
-		tests/sysfs_test.c src/fs/sysfs.c src/lib/format.c \
+		tests/sysfs_test.c src/fs/sysfs/sysfs.c src/lib/format.c \
 		-o $(BIN_DIR)/tests/sysfs_test
 	$(BIN_DIR)/tests/sysfs_test
 
 test-procfs:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -g -I$(ROOT_DIR)/src \
-		tests/procfs_test.c src/fs/procfs.c src/lib/format.c \
+		tests/procfs_test.c src/fs/procfs/procfs.c src/lib/format.c \
 		-o $(BIN_DIR)/tests/procfs_test
 	$(BIN_DIR)/tests/procfs_test
 
 test-tmpfs:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) -std=gnu11 -Wall -Wextra -g -I$(ROOT_DIR)/src \
-		tests/tmpfs_test.c src/fs/tmpfs.c -o $(BIN_DIR)/tests/tmpfs_test
+		tests/tmpfs_test.c src/fs/tmpfs/tmpfs.c -o $(BIN_DIR)/tests/tmpfs_test
 	$(BIN_DIR)/tests/tmpfs_test
 
 test-vfs-perm:
 	@mkdir -p $(BIN_DIR)/tests
-	$(HOST_CC) $(HOST_TEST_FLAGS) tests/vfs_perm_test.c src/fs/vfs_perm.c \
+	$(HOST_CC) $(HOST_TEST_FLAGS) tests/vfs_perm_test.c src/fs/vfs/vfs_perm.c \
 		-o $(BIN_DIR)/tests/vfs_perm_test
 	$(BIN_DIR)/tests/vfs_perm_test
 
@@ -287,14 +287,14 @@ test-civil:
 
 test-install-accounts:
 	@mkdir -p $(BIN_DIR)/tests
-	$(HOST_CC) $(HOST_TEST_FLAGS) tests/install_accounts_test.c src/fs/install_accounts.c \
-		src/fs/vfs_perm.c -o $(BIN_DIR)/tests/install_accounts_test
+	$(HOST_CC) $(HOST_TEST_FLAGS) tests/install_accounts_test.c src/kernel/install/install_accounts.c \
+		src/fs/vfs/vfs_perm.c -o $(BIN_DIR)/tests/install_accounts_test
 	$(BIN_DIR)/tests/install_accounts_test
 
 test-accounts:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) $(HOST_TEST_FLAGS) -I$(ROOT_DIR)/libxcrypt/include tests/accounts_test.c \
-		programs/PureC-OS-Core-Programs/accounts/accounts_core.c src/fs/install_accounts.c \
+		programs/PureC-OS-Core-Programs/accounts/accounts_core.c src/kernel/install/install_accounts.c \
 		libxcrypt/src/sha512.c libxcrypt/src/crypt_sha512.c -o $(BIN_DIR)/tests/accounts_test
 	$(BIN_DIR)/tests/accounts_test
 
@@ -307,7 +307,7 @@ test-hdrbg:
 test-vfs-alias:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) $(HOST_TEST_FLAGS) \
-		tests/vfs_alias_test.c src/fs/vfs_alias.c src/fs/vfs_path.c \
+		tests/vfs_alias_test.c src/fs/vfs/vfs_alias.c src/fs/vfs/vfs_path.c \
 		-o $(BIN_DIR)/tests/vfs_alias_test
 	$(BIN_DIR)/tests/vfs_alias_test
 
@@ -429,8 +429,8 @@ kernel:
 	  { echo "ERROR: acpi/ not found. Run: ./purec.py setup"; exit 1; }
 	$(MAKE) -C src/io
 	$(MAKE) -C src/kernel
-	$(MAKE) -C src/fs/ext2
-	$(MAKE) -C src/fs/fat32 module
+	$(MAKE) -C src/fs/ext
+	$(MAKE) -C src/fs/fat module
 	$(MAKE) -C src/io/storage module
 	$(MAKE) -C src/drivers/usb module
 	$(MAKE) -C src/drivers/net/e1000    module
@@ -510,8 +510,8 @@ clean:
 	$(MAKE) -C src/libsdl2_mixer clean 2>/dev/null || true
 	$(MAKE) -C programs/PureC-OS-Core-Programs clean 2>/dev/null || true
 	$(MAKE) -C src/io          clean 2>/dev/null || true
-	$(MAKE) -C src/fs/ext2     clean 2>/dev/null || true
-	$(MAKE) -C src/fs/fat32    clean 2>/dev/null || true
+	$(MAKE) -C src/fs/ext      clean 2>/dev/null || true
+	$(MAKE) -C src/fs/fat      clean 2>/dev/null || true
 	$(MAKE) -C src/io/storage  clean 2>/dev/null || true
 	$(MAKE) -C src/drivers/usb clean 2>/dev/null || true
 	$(MAKE) -C $(WOLFSSL_DIR)  clean 2>/dev/null || true

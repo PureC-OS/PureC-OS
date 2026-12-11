@@ -1,5 +1,5 @@
 #include "fat32.h"
-#include "../fs_registry.h"
+#include "../../vfs/fs_registry.h"
 
 static struct fs_driver fat32_driver = {
     .name = "fat32",

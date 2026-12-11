@@ -1,7 +1,7 @@
 #include "include/ext2_types.h"
 #include "include/ext2_block.h"
 #include "include/ext2_inode.h"
-#include "../../lib/string.h"
+#include "../../../lib/string.h"
 
 bool ext2_group_desc_read(struct ext2_volume *vol, uint32_t group, uint8_t *out)
 {

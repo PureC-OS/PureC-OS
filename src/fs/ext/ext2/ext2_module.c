@@ -4,7 +4,7 @@
 #include "include/ext2_format.h"
 #include "include/ext2_meta.h"
 #include "include/ext2_types.h"
-#include "../fs_registry.h"
+#include "../../vfs/fs_registry.h"
 
 extern const struct vfs_fs_ops ext2_vfs_ops;
 

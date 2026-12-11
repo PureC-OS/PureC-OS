@@ -1,4 +1,4 @@
-#include <fs/vfs.h>
+#include <fs/vfs/vfs.h>
 #include <kernel/ns/nsproxy.h>
 #include <kernel/ns/uts.h>
 #include <kernel/process/fdtable.h>

@@ -1,5 +1,5 @@
-#include <fs/vfs.h>
-#include <fs/vfs_path.h>
+#include <fs/vfs/vfs.h>
+#include <fs/vfs/vfs_path.h>
 #include <kernel/process/process.h>
 #include "../common.h"
 

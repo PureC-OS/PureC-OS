@@ -5,7 +5,7 @@
 #include "civil.h"
 #include "rtc.h"
 #include "tz.h"
-#include "../../fs/vfs.h"
+#include "../../fs/vfs/vfs.h"
 
 static spinlock_t lock = SPINLOCK_INIT;
 static int64_t base_unix_ms;

@@ -6,9 +6,9 @@
 #include "include/ext2_inode.h"
 #include "include/ext2_meta.h"
 #include "include/ext2_types.h"
-#include "../vfs_ops.h"
-#include "../vfs_perm.h"
-#include "../../lib/string.h"
+#include "../../vfs/vfs_ops.h"
+#include "../../vfs/vfs_perm.h"
+#include "../../../lib/string.h"
 
 static bool ext2_ready(void *context) {
   struct ext2_volume *vol = context;

@@ -1,7 +1,7 @@
 #include "include/ext2_types.h"
 #include "include/ext2_block.h"
 #include "include/ext2_super.h"
-#include "../../lib/string.h"
+#include "../../../lib/string.h"
 
 bool ext2_super_parse(const uint8_t *sb, struct ext2_volume *out)
 {

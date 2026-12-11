@@ -1,7 +1,7 @@
 #include <kernel/tty/vtcon.h>
 #include <drivers/serial/serial.h>
-#include <fs/vfs.h>
-#include <fs/vfs_path.h>
+#include <fs/vfs/vfs.h>
+#include <fs/vfs/vfs_path.h>
 #include <lib/string.h>
 #include <kernel/process/process.h>
 #include <kernel/process/fdtable.h>

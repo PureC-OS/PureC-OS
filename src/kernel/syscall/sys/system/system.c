@@ -1,7 +1,7 @@
 #include <drivers/display/gop.h>
 #include <drivers/power/power.h>
 #include <io/storage/block_device.h>
-#include <fs/vfs.h>
+#include <fs/vfs/vfs.h>
 #include <lib/string.h>
 #include <mm/pmm.h>
 #include <kernel/random/krandom.h>

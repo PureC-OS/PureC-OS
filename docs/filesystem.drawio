@@ -16,7 +16,7 @@
                 <mxCell id="p1-5" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=13;align=center;verticalAlign=middle;arcSize=8;" value="" vertex="1">
                     <mxGeometry height="250" width="1580" x="40" y="240" as="geometry"/>
                 </mxCell>
-                <mxCell id="p1-6" parent="1" style="text;html=1;whiteSpace=wrap;fontSize=15;align=left;verticalAlign=middle;fontColor=#333333;fontStyle=1;" value="VFS  —  src/fs/vfs.c   (глобальный vfs_mutex)" vertex="1">
+                <mxCell id="p1-6" parent="1" style="text;html=1;whiteSpace=wrap;fontSize=15;align=left;verticalAlign=middle;fontColor=#333333;fontStyle=1;" value="VFS  —  src/fs/vfs/vfs.c   (глобальный vfs_mutex)" vertex="1">
                     <mxGeometry height="28" width="600" x="60" y="245" as="geometry"/>
                 </mxCell>
                 <mxCell id="p1-7" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d6b656;fontSize=11;align=center;verticalAlign=middle;arcSize=8;" value="vfs_alias.c&lt;br&gt;таблица алиасов старых путей:&lt;br&gt;/bin/program→/usr/bin, /game→/usr/games,&lt;br&gt;/bin/modules→/lib/modules, /bin/firmware→/lib/firmware …" vertex="1">
@@ -79,7 +79,7 @@
                 <mxCell id="p1-26" edge="1" parent="1" source="p1-12" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#555555;fontSize=11;endArrow=block;endFill=1;" target="p1-19" value="">
                     <mxGeometry relative="1" as="geometry"/>
                 </mxCell>
-                <mxCell id="p1-27" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#82b366;fontSize=11;align=center;verticalAlign=middle;arcSize=8;" value="Модуль ext2  src/fs/ext2/&lt;br&gt;block.c  inode.c  dir.c&lt;br&gt;file.c  format.c  super.c&lt;br&gt;1 КиБ-блок, 12 прямых +&lt;br&gt;одинарная/двойная/тройная&lt;br&gt;косвенность" vertex="1">
+                <mxCell id="p1-27" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#82b366;fontSize=11;align=center;verticalAlign=middle;arcSize=8;" value="Модуль ext2  src/fs/ext/ext2/&lt;br&gt;block.c  inode.c  dir.c&lt;br&gt;file.c  format.c  super.c&lt;br&gt;1 КиБ-блок, 12 прямых +&lt;br&gt;одинарная/двойная/тройная&lt;br&gt;косвенность" vertex="1">
                     <mxGeometry height="130" width="215" x="40" y="730" as="geometry"/>
                 </mxCell>
                 <mxCell id="p1-28" edge="1" parent="1" source="p1-13" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#555555;fontSize=11;endArrow=block;endFill=1;" target="p1-27" value="">
@@ -407,7 +407,7 @@
             <root>
                 <mxCell id="0"/>
                 <mxCell id="1" parent="0"/>
-                <mxCell id="p3-2" parent="1" style="text;html=1;whiteSpace=wrap;fontSize=20;align=left;verticalAlign=middle;fontColor=#333333;fontStyle=1;" value="Раскладка диска (установщик src/fs/install.c) и цепочка загрузки" vertex="1">
+                <mxCell id="p3-2" parent="1" style="text;html=1;whiteSpace=wrap;fontSize=20;align=left;verticalAlign=middle;fontColor=#333333;fontStyle=1;" value="Раскладка диска (установщик src/kernel/install/install.c) и цепочка загрузки" vertex="1">
                     <mxGeometry height="30" width="1600" x="20" y="10" as="geometry"/>
                 </mxCell>
                 <mxCell id="p3-3" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;align=center;verticalAlign=middle;arcSize=8;fontStyle=1;" value="Защитный&lt;br&gt;MBR&lt;br&gt;LBA 0" vertex="1">

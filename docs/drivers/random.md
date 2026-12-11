@@ -49,7 +49,7 @@
 
 ## Где используется
 
-- `src/fs/devfs.c:174, 313` — чтение `/dev/random` и `/dev/urandom`, запись в них подмешивает данные (`krandom_mix`).
+- `src/fs/devfs/devfs.c:174, 313` — чтение `/dev/random` и `/dev/urandom`, запись в них подмешивает данные (`krandom_mix`).
 - `src/kernel/syscall/syscall.c:291` — системный вызов получения случайных байт.
 - Сборка: `mk/main.mk:340` (сборка модуля), `mk/main.mk:369-377` (копирование модулей в образ), `mk/main.mk:215` (тест `hdrbg_test`).
 

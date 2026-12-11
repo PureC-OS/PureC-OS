@@ -3,7 +3,7 @@
 #include "include/ext2_block.h"
 #include "include/ext2_inode.h"
 #include "include/ext2_dir.h"
-#include "../../lib/string.h"
+#include "../../../lib/string.h"
 
 int32_t ext2_dir_find(struct ext2_volume *vol, uint32_t dir_ino, const char *name, uint32_t *out_ino, uint8_t *out_type)
 {

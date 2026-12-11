@@ -26,7 +26,7 @@
 #include "../../lib/string.h"
 #include "../tty/vtcon.h"
 #include "../../mm/pmm.h"
-#include "../../fs/vfs.h"
+#include "../../fs/vfs/vfs.h"
 #include "../module/kmod_so.h"
 #include "../../mm/vmm.h"
 #include "system_info.h"

@@ -1,17 +1,17 @@
-#include "../kernel/time/tz.h"
-#include "../kernel/time/wallclock.h"
+#include "../time/tz.h"
+#include "../time/wallclock.h"
 #include "install.h"
-#include "fs_registry.h"
-#include "initramfs.h"
+#include "../../fs/vfs/fs_registry.h"
+#include "../../fs/initramfs/initramfs.h"
 #include "install_accounts.h"
-#include "vfs.h"
+#include "../../fs/vfs/vfs.h"
 
 #include <arch/x86_64/boot/install_source.h>
-#include "vfs_path.h"
-#include "../io/storage/block_device.h"
-#include "../io/swap.h"
-#include "../kernel/diagnostics/klog.h"
-#include "../lib/string.h"
+#include "../../fs/vfs/vfs_path.h"
+#include "../../io/storage/block_device.h"
+#include "../../io/swap.h"
+#include "../diagnostics/klog.h"
+#include "../../lib/string.h"
 #include <stddef.h>
 
 #define INSTALL_ESP_START_LBA 2048
@@ -694,7 +694,7 @@ static int32_t install_standard_directories(void)
             return status;
         }
     }
-    return 0;
+    return install_fs_meta_set("/var/tmp", 01777, 0, 0);
 }
 
 static struct install_account_request pending_accounts;

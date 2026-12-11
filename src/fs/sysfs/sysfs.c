@@ -1,12 +1,12 @@
-#include "vfs_backends.h"
-#include "vfs.h"
-#include "../drivers/pci/pci.h"
-#include "../io/storage/block_device.h"
-#include "../io/storage/storage_types.h"
-#include "../kernel/smp/cpu.h"
-#include "../lib/format.h"
-#include "../lib/string.h"
-#include "../mm/kmalloc.h"
+#include "../vfs/vfs_backends.h"
+#include "../vfs/vfs.h"
+#include "../../drivers/pci/pci.h"
+#include "../../io/storage/block_device.h"
+#include "../../io/storage/storage_types.h"
+#include "../../kernel/smp/cpu.h"
+#include "../../lib/format.h"
+#include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 
 extern const char kernel_name[];
 extern const char kernel_version[];

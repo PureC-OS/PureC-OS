@@ -15,7 +15,7 @@ CPPFLAGS += -I$(ROOT_DIR)/src
 .PHONY: all clean
 all: $(TARGET_SO)
 
-$(SO_OBJ_DIR)/%.o: $(ROOT_DIR)/src/fs/ext2/%.c
+$(SO_OBJ_DIR)/%.o: $(ROOT_DIR)/src/fs/ext/ext2/%.c
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(DEPFLAGS) $(KMOD_SO_CFLAGS) -c $< -o $@
 

@@ -1,17 +1,17 @@
-#include "../kernel/sync/mutex.h"
+#include "../../kernel/sync/mutex.h"
 static mutex_t vfs_mutex;
-#include "../io/storage/block_device.h"
-#include "../kernel/diagnostics/klog.h"
-#include "../kernel/ns/mnt.h"
-#include "../kernel/process/process.h"
-#include "../kernel/process/scheduler.h"
-#include "../kernel/syscall/syscall.h"
-#include "../kernel/time/wallclock.h"
-#include "../lib/string.h"
-#include "../mm/kmalloc.h"
-#include "../mm/pmm.h"
+#include "../../io/storage/block_device.h"
+#include "../../kernel/diagnostics/klog.h"
+#include "../../kernel/ns/mnt.h"
+#include "../../kernel/process/process.h"
+#include "../../kernel/process/scheduler.h"
+#include "../../kernel/syscall/syscall.h"
+#include "../../kernel/time/wallclock.h"
+#include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
+#include "../../mm/pmm.h"
 #include "fs_registry.h"
-#include "initramfs.h"
+#include "../initramfs/initramfs.h"
 #include "vfs.h"
 #include "vfs_alias.h"
 #include "vfs_backends.h"
@@ -128,6 +128,8 @@ static void sync_tmpfs_mounts(void) {
   if (live_mode) {
     static const char *const var_seed[] = {"/log", "/tmp", "/cache", 0};
     mount_tmpfs("/var", var_seed);
+    struct vfs_perm_meta shared = {01777, 0, 0};
+    (void)vfs_perm_set("/var/tmp", &shared);
     mount_tmpfs("/home", 0);
     mount_tmpfs("/root", 0);
   } else {

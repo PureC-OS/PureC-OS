@@ -2,9 +2,9 @@
 #include <io/io_sched.h>
 #include <io/storage/block_device.h>
 #include <io/storage/storage_probe.h>
-#include <fs/install_accounts.h>
-#include <fs/vfs.h>
-#include <fs/fs_registry.h>
+#include <kernel/install/install_accounts.h>
+#include <fs/vfs/vfs.h>
+#include <fs/vfs/fs_registry.h>
 #include <lib/string.h>
 #include <mm/pmm.h>
 #include <kernel/diagnostics/klog.h>

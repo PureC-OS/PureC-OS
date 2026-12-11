@@ -6,9 +6,9 @@
 #include "include/ext2_inode.h"
 #include "include/ext2_dir.h"
 #include "include/ext2_meta.h"
-#include "../../kernel/diagnostics/klog.h"
-#include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
+#include "../../../kernel/diagnostics/klog.h"
+#include "../../../lib/string.h"
+#include "../../../mm/kmalloc.h"
 
 bool ext2_probe_source(const struct fs_source *source, uint8_t uuid[16])
 {

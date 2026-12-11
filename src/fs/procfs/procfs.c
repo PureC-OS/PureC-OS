@@ -1,7 +1,7 @@
 #include <arch/arch.h>
-#include <fs/fs_registry.h>
-#include <fs/vfs_backends.h>
-#include <fs/vfs.h>
+#include <fs/vfs/fs_registry.h>
+#include <fs/vfs/vfs_backends.h>
+#include <fs/vfs/vfs.h>
 #include <arch/x86_64/idt/include/idt.h>
 #include <arch/x86_64/boot/boot_options.h>
 #include <drivers/interrupts/timer.h>

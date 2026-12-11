@@ -161,22 +161,22 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	net/api/sockstat.c \
 	net/tests/qemu_network_test.c \
 	net/core/net_service.c \
-	fs/install.c \
-	fs/vfs.c \
-	fs/vfs_path.c \
-	fs/vfs_alias.c \
-	fs/vfs_perm.c \
-	fs/install_accounts.c \
-	fs/vfs_mount.c \
-	fs/vfs_backends.c \
-	fs/fs_registry.c \
-	fs/devfs.c \
-	fs/procfs.c \
-	fs/sysfs.c \
-	fs/tmpfs.c \
+	kernel/install/install.c \
+	fs/vfs/vfs.c \
+	fs/vfs/vfs_path.c \
+	fs/vfs/vfs_alias.c \
+	fs/vfs/vfs_perm.c \
+	kernel/install/install_accounts.c \
+	fs/vfs/vfs_mount.c \
+	fs/vfs/vfs_backends.c \
+	fs/vfs/fs_registry.c \
+	fs/devfs/devfs.c \
+	fs/procfs/procfs.c \
+	fs/sysfs/sysfs.c \
+	fs/tmpfs/tmpfs.c \
 	kernel/diagnostics/journal.c \
 	lib/format.c \
-	fs/initramfs.c \
+	fs/initramfs/initramfs.c \
 	kernel/process/scheduler.c \
 	drivers/power/power.c \
 	drivers/audio/audio_hda.c \
