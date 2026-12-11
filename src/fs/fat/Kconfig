@@ -1,0 +1,3 @@
+# FAT32: EFI system partition (/boot) and USB sticks.
+# m = module fat32.so, n = not built. y (built in) is not supported yet.
+CONFIG_FAT32_FS=m

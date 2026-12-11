@@ -162,26 +162,19 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	net/tests/qemu_network_test.c \
 	net/core/net_service.c \
 	kernel/install/install.c \
-	fs/vfs/vfs.c \
-	fs/vfs/vfs_path.c \
-	fs/vfs/vfs_alias.c \
-	fs/vfs/vfs_perm.c \
 	kernel/install/install_accounts.c \
-	fs/vfs/vfs_mount.c \
-	fs/vfs/vfs_backends.c \
-	fs/vfs/fs_registry.c \
-	fs/devfs/devfs.c \
-	fs/procfs/procfs.c \
-	fs/sysfs/sysfs.c \
-	fs/tmpfs/tmpfs.c \
 	kernel/diagnostics/journal.c \
 	lib/format.c \
-	fs/initramfs/initramfs.c \
 	kernel/process/scheduler.c \
 	drivers/power/power.c \
 	drivers/audio/audio_hda.c \
 	drivers/audio/audio.c \
 	kernel/devices/device_manager.c
+
+FS_KBUILD := 1
+include $(ROOT_DIR)/src/fs/Makefile
+C_SOURCES += $(fs-y)
+
 CPP_SOURCES :=
 ASM_SOURCES := $(ARCH_ASM_SOURCES)
 C_OBJECTS := $(C_SOURCES:%.c=$(OBJ_DIR)/%.o)

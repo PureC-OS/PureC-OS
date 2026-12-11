@@ -1,0 +1,3 @@
+# procfs: /proc, process and kernel info.
+# y = built into the kernel (vfs.c needs it, n is not supported yet).
+CONFIG_PROC_FS=y

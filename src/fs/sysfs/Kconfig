@@ -1,0 +1,3 @@
+# sysfs: /sys, devices and drivers.
+# y = built into the kernel (vfs.c needs it, n is not supported yet).
+CONFIG_SYSFS=y

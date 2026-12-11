@@ -429,8 +429,7 @@ kernel:
 	  { echo "ERROR: acpi/ not found. Run: ./purec.py setup"; exit 1; }
 	$(MAKE) -C src/io
 	$(MAKE) -C src/kernel
-	$(MAKE) -C src/fs/ext
-	$(MAKE) -C src/fs/fat module
+	$(MAKE) -C src/fs
 	$(MAKE) -C src/io/storage module
 	$(MAKE) -C src/drivers/usb module
 	$(MAKE) -C src/drivers/net/e1000    module
@@ -510,8 +509,7 @@ clean:
 	$(MAKE) -C src/libsdl2_mixer clean 2>/dev/null || true
 	$(MAKE) -C programs/PureC-OS-Core-Programs clean 2>/dev/null || true
 	$(MAKE) -C src/io          clean 2>/dev/null || true
-	$(MAKE) -C src/fs/ext      clean 2>/dev/null || true
-	$(MAKE) -C src/fs/fat      clean 2>/dev/null || true
+	$(MAKE) -C src/fs          clean 2>/dev/null || true
 	$(MAKE) -C src/io/storage  clean 2>/dev/null || true
 	$(MAKE) -C src/drivers/usb clean 2>/dev/null || true
 	$(MAKE) -C $(WOLFSSL_DIR)  clean 2>/dev/null || true

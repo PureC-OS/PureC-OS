@@ -1,0 +1,3 @@
+# ext2: second extended filesystem (installed root).
+# m = module ext2.so, n = not built. y (built in) is not supported yet.
+CONFIG_EXT2_FS=m
