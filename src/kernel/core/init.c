@@ -7,7 +7,7 @@
 #include "../../drivers/serial/serial.h"
 #include "../../net/core/net_service.h"
 #include "../../net/tests/qemu_network_test.h"
-#include "../../boot/boot_options.h"
+#include <arch/x86_64/boot/boot_options.h>
 #include "../diagnostics/klog_disk.h"
 #include "../diagnostics/boot_diag.h"
 #include "../diagnostics/journal.h"

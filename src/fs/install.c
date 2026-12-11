@@ -6,7 +6,7 @@
 #include "install_accounts.h"
 #include "vfs.h"
 
-#include "../boot/install_source.h"
+#include <arch/x86_64/boot/install_source.h>
 #include "vfs_path.h"
 #include "../io/storage/block_device.h"
 #include "../io/swap.h"

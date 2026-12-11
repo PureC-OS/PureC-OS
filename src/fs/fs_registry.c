@@ -1,5 +1,5 @@
 #include "fs_registry.h"
-#include "../boot/boot_options.h"
+#include <arch/x86_64/boot/boot_options.h>
 #include "../kernel/devices/device_manager.h"
 #include "../kernel/diagnostics/klog.h"
 #include "../io/storage/block_device.h"

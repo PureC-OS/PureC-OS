@@ -1,5 +1,5 @@
 #pragma once
-#include "../../boot/limine.h"
+#include <arch/x86_64/boot/limine.h>
 #include <stdint.h>
 void fb_init(struct limine_framebuffer *fb);
 void fb_clear(uint32_t color);

@@ -10,7 +10,7 @@
 #include <kernel/diagnostics/panic.h>
 #include <drivers/interrupts/timer.h>
 #include <kernel/process/scheduler.h>
-#include <boot/limine.h>
+#include <arch/x86_64/boot/limine.h>
 #include <arch/x86_64/gdt/include/gdt.h>
 #include <arch/x86_64/idt/include/idt.h>
 #include <arch/x86_64/fpu/include/fpu.h>

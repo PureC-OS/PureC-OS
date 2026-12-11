@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-#include "../../boot/limine.h"
+#include <arch/x86_64/boot/limine.h>
 struct gop_state {
     uint32_t *addr;
     uint32_t width, height, pitch;

@@ -261,7 +261,7 @@ def main():
                     if os.path.isfile(os.path.join(args.modules, name + "." + ext)):
                         handle.write("    module_path: boot():/lib/modules/%s.%s\n" % (name, ext))
 
-    template_path = os.path.join(args.root, "src", "boot", "limine.conf.in")
+    template_path = os.path.join(args.root, "src", "arch", "x86_64", "boot", "limine.conf.in")
     with open(template_path, "r", encoding="utf-8") as handle:
         template = handle.read()
     with open(modules_path, "r", encoding="utf-8") as handle:

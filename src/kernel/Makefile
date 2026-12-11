@@ -43,7 +43,6 @@ CPPFLAGS += -I$(DOT11_DIR)/include -I$(ROOT_DIR)/src
 CPPFLAGS += -DKMEM_DEBUG=$(KMEM_DEBUG)
 
 C_SOURCES := $(ARCH_C_SOURCES) \
-	boot/boot.c \
 	kernel/core/kernel.c \
 	kernel/core/init.c \
 	kernel/core/system_info.c \

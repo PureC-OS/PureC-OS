@@ -21,8 +21,8 @@
 
 ## Где используется
 
-- `src/boot/boot.c:249-251` — `vga_set_hhdm` вызывается с HHDM-смещением Limine (или с 0, если его нет).
-- `src/boot/grub_main.c:26` — `vga_init` в пути Multiboot2 (GRUB).
+- `src/arch/x86_64/boot/boot.c:249-251` — `vga_set_hhdm` вызывается с HHDM-смещением Limine (или с 0, если его нет).
+- `src/arch/x86_64/boot/grub_main.c:26` — `vga_init` в пути Multiboot2 (GRUB).
 - `src/drivers/display/gop.c` — `gop_putc` переходит на `vga_putc`, пока GOP не доступен.
 
 ## Внутреннее устройство

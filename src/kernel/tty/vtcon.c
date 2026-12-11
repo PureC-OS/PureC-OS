@@ -15,7 +15,7 @@
 #include "../sync/spinlock.h"
 #include "../diagnostics/klog.h"
 #include "../process/process.h"
-#include "../../boot/boot_options.h"
+#include <arch/x86_64/boot/boot_options.h>
 
 #define CELL_W 8u
 #define CELL_H 16u

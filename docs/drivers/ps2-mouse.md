@@ -73,7 +73,7 @@
 
 ## Где используется
 
-- `src/boot/boot.c` и `src/boot/grub_main.c` — `ps2_mouse_init()` при загрузке.
+- `src/arch/x86_64/boot/boot.c` и `src/arch/x86_64/boot/grub_main.c` — `ps2_mouse_init()` при загрузке.
 - `src/kernel/syscall/syscall.c` — системный вызов `GET_MOUSE` (через `mouse_get_state` и `ps2_mouse_poll`).
 - `src/kernel/tty/vtcon.c:729–731` — опрос `ps2_mouse_poll()` и `usb_mouse_poll()` в цикле ввода виртуальной консоли.
 - `src/kernel/syscall/syscall.c:1340` — `mouse_set_bounds` после смены режима (`SYS_DISPLAY_SET_MODE`).

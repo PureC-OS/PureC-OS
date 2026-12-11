@@ -3,7 +3,7 @@
 #include <fs/vfs_backends.h>
 #include <fs/vfs.h>
 #include <arch/x86_64/idt/include/idt.h>
-#include <boot/boot_options.h>
+#include <arch/x86_64/boot/boot_options.h>
 #include <drivers/interrupts/timer.h>
 #include <io/storage/block_device.h>
 #include <io/storage/storage_types.h>

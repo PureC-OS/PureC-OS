@@ -1,5 +1,5 @@
 #include <arch/arch.h>
-#include <boot/limine.h>
+#include <arch/x86_64/boot/limine.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <drivers/display/gop.h>
@@ -17,7 +17,7 @@
 #include <kernel/diagnostics/boot_diag.h>
 #include <kernel/diagnostics/panic.h>
 #include <lib/string.h>
-#include <boot/install_source.h>
+#include <arch/x86_64/boot/install_source.h>
 #include <fs/initramfs.h>
 
 __attribute__((used, section(".requests_start_marker")))

@@ -1,6 +1,6 @@
 #include <arch/arch.h>
 #include <kernel/process/scheduler.h>
-#include <boot/boot_options.h>
+#include <arch/x86_64/boot/boot_options.h>
 #include <arch/x86_64/fpu/include/fpu.h>
 #include <arch/x86_64/gdt/include/gdt.h>
 #include <arch/x86_64/idt/include/idt.h>

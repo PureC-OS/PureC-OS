@@ -1,5 +1,5 @@
 #include "initramfs.h"
-#include "../boot/install_source.h"
+#include <arch/x86_64/boot/install_source.h>
 #include "../kernel/diagnostics/klog.h"
 #include "../lib/string.h"
 #include "vfs.h"

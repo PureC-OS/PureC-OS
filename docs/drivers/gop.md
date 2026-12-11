@@ -18,8 +18,8 @@
 
 | Функция | Источник | Заметки |
 |---------|----------|---------|
-| `gop_init_from_limine(fb, firmware_type)` | Limine, вызов из `src/boot/boot.c:285` | Pitch делится на байты пикселя. Имя протокола зависит от типа прошивки (UEFI, BIOS, иначе) |
-| `gop_init_from_multiboot(mbi)` | Multiboot2, тег типа 8, вызов из `src/boot/grub_main.c:37` | Pitch всегда делится на 4, даже если bpp другой |
+| `gop_init_from_limine(fb, firmware_type)` | Limine, вызов из `src/arch/x86_64/boot/boot.c:285` | Pitch делится на байты пикселя. Имя протокола зависит от типа прошивки (UEFI, BIOS, иначе) |
+| `gop_init_from_multiboot(mbi)` | Multiboot2, тег типа 8, вызов из `src/arch/x86_64/boot/grub_main.c:37` | Pitch всегда делится на 4, даже если bpp другой |
 | `gop_apply_live(addr, w, h, pitch_px, bpp)` | После переключения режима SVGA, вызов из `kernel.c:111–113` и `SYS_DISPLAY_SET_MODE` (`syscall.c:1336`) | Освобождает backbuffer |
 
 При смене framebuffer backbuffer освобождается через `pmm_free_contiguous` и пересоздаётся при следующем рисовании.

@@ -1,5 +1,5 @@
 #include "firmware.h"
-#include "../../boot/install_source.h"
+#include <arch/x86_64/boot/install_source.h>
 #include "../../fs/initramfs.h"
 #include "../../fs/vfs.h"
 #include "../../lib/string.h"

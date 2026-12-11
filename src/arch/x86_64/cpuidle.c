@@ -1,6 +1,6 @@
 #include <arch/arch.h>
 #include <arch/x86_64/cpuidle.h>
-#include <boot/boot_options.h>
+#include <arch/x86_64/boot/boot_options.h>
 #include <kernel/smp/cpu.h>
 #include <kernel/diagnostics/klog.h>
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../boot/limine.h"
+#include <arch/x86_64/boot/limine.h>
 #include <stdbool.h>
 #include <stdint.h>
 

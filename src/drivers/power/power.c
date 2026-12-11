@@ -1,6 +1,6 @@
 #include <arch/arch.h>
 #include "power.h"
-#include "../../boot/limine.h"
+#include <arch/x86_64/boot/limine.h>
 #include "../../kernel/diagnostics/journal.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../fs/vfs.h"
