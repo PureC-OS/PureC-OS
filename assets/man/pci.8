@@ -1,0 +1,37 @@
+NAME
+       pci - list the PCI devices the kernel sees
+
+SYNOPSIS
+       **pci** [**-n** | **-nn**] [**-s** [__bus__]:[__dev__][.__fn__]] [**-d** [__vendor__]:[__device__]]
+
+DESCRIPTION
+       **pci** prints one line per PCI function, sorted by bus, device and
+       function:
+
+           00:02.0 VGA compatible controller: Intel device 8086:9a49 (rev 01)
+
+       The list comes from **/sys/bus/pci/devices**. The kernel scans every
+       bus (0-255), every slot and every function of segment 0 by itself,
+       so devices behind bridges are shown too, unlike the firmware shell.
+
+       Class names are built in. Vendor names are known for common vendors
+       only; device names are not shown, use the vendor:device numbers.
+
+OPTIONS
+       **-n**     Numbers only: class, vendor and device ids.
+
+       **-nn**    Names and numbers.
+
+       **-s** [__bus__]:[__dev__][.__fn__]
+              Only the given slot. Any part may be left out, numbers are
+              hex: **-s 00:** is every function on bus 0, **-s .3** every
+              function 3.
+
+       **-d** [__vendor__]:[__device__]
+              Only devices with the given ids (hex): **-d 8086:** for Intel.
+
+EXIT STATUS
+       0 something was found, 2 nothing matched, 1 on error.
+
+SEE ALSO
+       **blkid**(8)

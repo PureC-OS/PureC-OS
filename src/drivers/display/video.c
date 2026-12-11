@@ -2,6 +2,7 @@
 #include "gop/include/gop.h"
 #include "svga.h"
 #include "vbe.h"
+#include "../mouse/ps2_mouse.h"
 #include "../../kernel/diagnostics/klog.h"
 
 extern int boot_video_pref_get(void);
@@ -42,9 +43,7 @@ static bool try_driver(const struct video_driver *driver, int pref) {
   return true;
 }
 
-void video_init(void) {
-  int pref = boot_video_pref_get();
-  log_vbe_probe();
+static void pick_driver(int pref) {
   if (pref == VIDEO_PREF_GOP) {
     klog(KLOG_INFO, "video: GOP forced by cmdline (video=gop)");
     return;
@@ -56,6 +55,13 @@ void video_init(void) {
     klog(KLOG_WARN, "video: GPU requested but no driver started, keep GOP (safe)");
   else
     klog(KLOG_INFO, "video: no GPU driver, GOP fallback");
+}
+
+void video_init(void) {
+  log_vbe_probe();
+  pick_driver(boot_video_pref_get());
+  if (gop_is_available() && gop_get_width() && gop_get_height())
+    mouse_set_bounds((int32_t)gop_get_width(), (int32_t)gop_get_height());
 }
 
 bool video_has_driver(void) { return active != 0; }
