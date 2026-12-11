@@ -1,6 +1,9 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include "video.h"
+
+extern const struct video_driver svga_video_driver;
 
 bool svga_probe_only(void);
 bool svga_init(uint32_t want_w, uint32_t want_h, uint8_t want_bpp);

@@ -1,7 +1,7 @@
 #include <arch/arch.h>
 #include "include/gop.h"
 #include "../vga.h"
-#include "../svga.h"
+#include "../video.h"
 #include "../../../gfx/text.h"
 #include "../../../lib/string.h"
 #include "../../../mm/pmm.h"
@@ -55,13 +55,13 @@ static void write_scaled_span(uint32_t ly, uint32_t lx0, const uint32_t *src,
 
 void gop_front_notify(uint32_t x, uint32_t y, uint32_t w, uint32_t h){
     if(front_blocked()) return;
-    if(!svga_is_available() || !w || !h) return;
-    if(!scale_active()){ svga_update(x,y,w,h); return; }
+    if(!video_has_driver() || !w || !h) return;
+    if(!scale_active()){ video_update(x,y,w,h); return; }
     uint32_t px0=scale_up(x), py0=scale_up(y);
     uint32_t px1=scale_up(x+w), py1=scale_up(y+h);
     if(px1>phys_w) px1=phys_w;
     if(py1>phys_h) py1=phys_h;
-    if(px0<px1 && py0<py1) svga_update(px0,py0,px1-px0,py1-py0);
+    if(px0<px1 && py0<py1) video_update(px0,py0,px1-px0,py1-py0);
 }
 
 static uint32_t *backbuffer = 0;
@@ -201,7 +201,7 @@ static void front_clear_physical(void){
         for(uint32_t y=0;y<phys_h;y++)
             for(uint32_t x=0;x<phys_w;x++) front_write_32(x,y,bg);
     }
-    if(svga_is_available()) svga_update(0,0,phys_w,phys_h);
+    video_update(0,0,phys_w,phys_h);
 }
 
 static bool scale_fits(uint32_t num, uint32_t den){
@@ -302,7 +302,7 @@ void gop_vt_commit(uint32_t x, uint32_t y, uint32_t w, uint32_t h){
     if(x>=phys_w || y>=phys_h) return;
     if(w>phys_w-x) w=phys_w-x;
     if(h>phys_h-y) h=phys_h-y;
-    if(svga_is_available()) svga_update(x,y,w,h);
+    video_update(x,y,w,h);
 }
 
 void gop_set_user_owned(bool owned){
@@ -332,11 +332,11 @@ bool gop_front_physical(struct gop_front_info *out){
 }
 
 void gop_user_damage(uint32_t x, uint32_t y, uint32_t w, uint32_t h){
-    if(!front_user_owned || !svga_is_available() || !w || !h) return;
+    if(!front_user_owned || !video_has_driver() || !w || !h) return;
     if(x>=phys_w || y>=phys_h) return;
     if(w>phys_w-x) w=phys_w-x;
     if(h>phys_h-y) h=phys_h-y;
-    svga_update(x,y,w,h);
+    video_update(x,y,w,h);
 }
 
 static uint32_t gcd32(uint32_t a, uint32_t b){

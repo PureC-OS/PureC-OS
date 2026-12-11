@@ -1,6 +1,6 @@
 #include <arch/arch.h>
 #include "panic.h"
-#include "../../drivers/display/gop.h"
+#include "../../drivers/display/gop/include/gop.h"
 #include "../process/scheduler.h"
 #include "../smp/smp.h"
 #include "boot_diag.h"

@@ -1,9 +1,7 @@
 #include <arch/x86_64/include/portio.h>
 #include "vbe.h"
-#include "gop/include/gop.h"
 #include "../pci/pci.h"
 #include "../../arch/x86_64/mmio.h"
-#include "../../mm/vmm.h"
 #include "../../kernel/diagnostics/klog.h"
 #include <stddef.h>
 
@@ -81,12 +79,7 @@ bool vbe_framebuffer_phys(uint64_t *physical_out){
         *physical_out = search.bar0;
         return true;
     }
-    if(!gop_is_available()) return false;
-    uint64_t virt = (uint64_t)(uintptr_t)gop_get_address();
-    uint64_t phys = vmm_translate(vmm_kernel_address_space(), virt);
-    if(!phys) return false;
-    *physical_out = phys & ~0xFFFULL;
-    return true;
+    return false;
 }
 
 bool vbe_set_mode(uint32_t width, uint32_t height, uint8_t bpp,

@@ -1,7 +1,7 @@
 #include <arch/arch.h>
 #include "svga3d.h"
 #include "svga.h"
-#include "gop/include/gop.h"
+#include "video.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../kernel/sync/spinlock.h"
 #include "../../lib/string.h"
@@ -700,7 +700,7 @@ static void fail_to_legacy(void) {
                    d.front.virt + (uint64_t)y * d.width * 4,
                    (uint64_t)d.width * 4);
     }
-    gop_retarget_front(legacy, pitch);
+    video_retarget_front(legacy, pitch);
     svga_update(0, 0, d.width, d.height);
     klogf(KLOG_WARN, "svga3d: disabled (%s), back to framebuffer mode",
           status_text);
@@ -786,7 +786,7 @@ void svga3d_screen_teardown(void) {
         d.active = false;
         void *legacy = svga_fb_virt();
         if (legacy)
-            gop_retarget_front(legacy, svga_pitch_pixels());
+            video_retarget_front(legacy, svga_pitch_pixels());
     }
     if (d.screen_defined) {
         uint32_t *c = cb_cmd(CMD_DESTROY_GB_SCREENTARGET, 4);
@@ -1218,5 +1218,5 @@ void svga3d_panic(void) {
     d.active = false;
     void *legacy = svga_fb_virt();
     if (legacy && svga_legacy_restore(d.width, d.height))
-        gop_retarget_front(legacy, svga_pitch_pixels());
+        video_retarget_front(legacy, svga_pitch_pixels());
 }

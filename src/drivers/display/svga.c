@@ -4,7 +4,6 @@
 #include "../../arch/x86_64/mmio.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../lib/string.h"
-#include "gop/include/gop.h"
 #include "svga3d.h"
 #include <stdbool.h>
 
@@ -472,10 +471,6 @@ bool svga_init(uint32_t want_w, uint32_t want_h, uint8_t want_bpp) {
         want_h = 768;
     if (want_bpp != 32)
         want_bpp = 32;
-    if (gop_is_available()) {
-        gop_clear(0x1E1E2E);
-        gop_present_forced();
-    }
     svga_reg_write(g.io_base, SVGA_REG_ENABLE, 0);
     svga_reg_write(g.io_base, SVGA_REG_WIDTH, want_w);
     svga_reg_write(g.io_base, SVGA_REG_HEIGHT, want_h);
@@ -638,3 +633,40 @@ bool svga_set_mode(uint32_t want_w, uint32_t want_h,
           g.pitch_px, fboff);
     return true;
 }
+
+static bool svga_video_start(int pref, struct video_surface *out)
+{
+    if (!mmio_is_ready() || !svga_init(1920, 1080, 32))
+        return false;
+    void *front3d = 0;
+    if (pref != VIDEO_PREF_2D && svga3d_start())
+        front3d = svga3d_screen_setup(svga_width(), svga_height());
+    svga_log_mode();
+    out->width = svga_width();
+    out->height = svga_height();
+    if (front3d) {
+        out->address = front3d;
+        out->pitch_pixels = svga_width();
+        out->bpp = 32;
+        out->label = "VMware SVGA 3D (screen target)";
+    } else {
+        out->address = svga_fb_virt();
+        out->pitch_pixels = svga_pitch_pixels();
+        out->bpp = svga_bpp();
+        out->label = "VMware SVGA II (FIFO UPDATE)";
+    }
+    return true;
+}
+
+static void svga_video_log_status(void)
+{
+    klogf(KLOG_INFO, "video late: %s %s", svga_status_line(), svga3d_status());
+}
+
+const struct video_driver svga_video_driver = {
+    "vmware-svga",
+    svga_probe_only,
+    svga_video_start,
+    svga_update,
+    svga_video_log_status,
+};

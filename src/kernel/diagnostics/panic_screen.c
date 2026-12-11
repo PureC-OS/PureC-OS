@@ -1,5 +1,5 @@
 #include "panic_screen.h"
-#include "../../drivers/display/gop.h"
+#include "../../drivers/display/gop/include/gop.h"
 #include "panic_qr.h"
 #include <stddef.h>
 

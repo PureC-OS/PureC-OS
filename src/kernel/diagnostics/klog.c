@@ -1,7 +1,7 @@
 #include <arch/arch.h>
 #include "klog.h"
 #include "../../arch/x86_64/gdt/include/gdt.h"
-#include "../../drivers/display/gop.h"
+#include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/display/vga.h"
 #include "../../drivers/serial/serial.h"
 #include "../../lib/string.h"

@@ -1,5 +1,5 @@
 #include "panic_qr.h"
-#include "../../drivers/display/gop.h"
+#include "../../drivers/display/gop/include/gop.h"
 #include "boot_diag.h"
 #include "build_stamp.h"
 #include "klog.h"

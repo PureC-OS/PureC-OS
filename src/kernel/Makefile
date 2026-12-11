@@ -114,6 +114,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	drivers/display/vbe.c \
 	drivers/display/svga.c \
 	drivers/display/svga3d.c \
+	drivers/display/video.c \
 	drivers/mouse/ps2_mouse.c \
 	drivers/mouse/usb_mouse.c \
 	drivers/mouse/vbox_mouse.c \
