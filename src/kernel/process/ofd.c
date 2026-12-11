@@ -1,7 +1,7 @@
 #include "../ipc/inputdev.h"
 #include "../ipc/pty.h"
 #include "ofd.h"
-#include "../../drivers/display/gop.h"
+#include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/serial/serial.h"
 #include "../tty/tty.h"
 #include "../tty/vtcon.h"

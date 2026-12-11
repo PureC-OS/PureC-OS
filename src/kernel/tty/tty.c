@@ -1,5 +1,5 @@
 #include "tty.h"
-#include "../../drivers/display/gop.h"
+#include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/input/keyboard.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../diagnostics/klog.h"

@@ -1,7 +1,7 @@
 #include <arch/arch.h>
 #include "svga3d.h"
 #include "svga.h"
-#include "gop.h"
+#include "gop/include/gop.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../kernel/sync/spinlock.h"
 #include "../../lib/string.h"

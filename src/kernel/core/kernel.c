@@ -3,13 +3,13 @@
   And so the kernel and all moduler are configured here.
 */
 
+#include "../../drivers/display/gop/include/gop.h"
 #include "../../arch/x86_64/fpu/include/fpu.h"
 #include "../../drivers/mouse/vbox_mouse.h"
 #include "../../drivers/display/svga3d.h"
 #include "../../drivers/serial/serial.h"
 #include "../../drivers/display/svga.h"
 #include "../../net/core/net_service.h"
-#include "../../drivers/display/gop.h"
 #include "../../drivers/display/vbe.h"
 #include "../../drivers/power/power.h"
 #include "../devices/device_manager.h"

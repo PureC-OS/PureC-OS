@@ -1,4 +1,4 @@
-#include <drivers/display/gop.h>
+#include <drivers/display/gop/include/gop.h>
 #include <drivers/power/power.h>
 #include <io/storage/block_device.h>
 #include <fs/vfs/vfs.h>

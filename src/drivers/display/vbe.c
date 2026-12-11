@@ -1,6 +1,6 @@
 #include <arch/x86_64/include/portio.h>
 #include "vbe.h"
-#include "gop.h"
+#include "gop/include/gop.h"
 #include "../pci/pci.h"
 #include "../../arch/x86_64/mmio.h"
 #include "../../mm/vmm.h"

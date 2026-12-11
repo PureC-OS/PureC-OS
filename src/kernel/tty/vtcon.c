@@ -1,7 +1,7 @@
 #include "vtcon.h"
 #include "../../drivers/display/console_vt.h"
 #include "../../drivers/display/display_owner.h"
-#include "../../drivers/display/gop.h"
+#include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/input/keyboard.h"
 #include "../../drivers/mouse/ps2_mouse.h"
 #include "../../drivers/mouse/usb_mouse.h"

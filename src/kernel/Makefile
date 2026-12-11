@@ -106,8 +106,8 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/trace/trace.c \
 	drivers/serial/serial.c \
 	drivers/display/vga.c \
-	drivers/display/fb.c \
-	drivers/display/gop.c \
+	drivers/display/gop/fb.c \
+	drivers/display/gop/gop.c \
 	drivers/display/display_owner.c \
 	drivers/display/console_vt.c \
 	drivers/display/vt_font.c \

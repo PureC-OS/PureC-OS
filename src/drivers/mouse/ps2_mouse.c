@@ -4,7 +4,7 @@
 #include <drivers/mouse/ps2_mouse.h>
 #include <drivers/mouse/usb_mouse.h>
 #include <drivers/serial/serial.h>
-#include <drivers/display/gop.h>
+#include <drivers/display/gop/include/gop.h>
 #include <drivers/display/vga.h>
 #include <gfx/text.h>
 #include <kernel/diagnostics/klog.h>

@@ -1,7 +1,7 @@
 #include <arch/arch.h>
 #include <arch/x86_64/idt/include/idt.h>
 #include <drivers/serial/serial.h>
-#include <drivers/display/fb.h>
+#include <drivers/display/gop/include/fb.h>
 #include <kernel/syscall/syscall.h>
 #include <kernel/diagnostics/panic.h>
 #include <drivers/interrupts/timer.h>

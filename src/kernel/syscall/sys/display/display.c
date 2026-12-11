@@ -1,4 +1,4 @@
-#include <drivers/display/gop.h>
+#include <drivers/display/gop/include/gop.h>
 #include <drivers/display/svga.h>
 #include <drivers/display/svga3d.h>
 #include <drivers/mouse/ps2_mouse.h>

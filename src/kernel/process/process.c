@@ -3,7 +3,7 @@
 #include "../sync/mutex.h"
 #include "../sync/waitqueue.h"
 static mutex_t process_mutex;
-#include "../../drivers/display/gop.h"
+#include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/display/display_owner.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../fs/initramfs/initramfs.h"

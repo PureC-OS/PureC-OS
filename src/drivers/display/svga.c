@@ -4,7 +4,7 @@
 #include "../../arch/x86_64/mmio.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../lib/string.h"
-#include "gop.h"
+#include "gop/include/gop.h"
 #include "svga3d.h"
 #include <stdbool.h>
 
