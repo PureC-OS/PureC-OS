@@ -4,9 +4,6 @@
 #include <drivers/mouse/ps2_mouse.h>
 #include <drivers/mouse/usb_mouse.h>
 #include <drivers/serial/serial.h>
-#include <drivers/display/gop/include/gop.h>
-#include <drivers/display/vga.h>
-#include <gfx/text.h>
 #include <kernel/diagnostics/klog.h>
 #include <stdint.h>
 
@@ -93,93 +90,10 @@ static int pkt_idx = 0;
 static int pkt_size = 3;
 static int32_t accel_x = 0, accel_y = 0;
 static bool has_mouse = false;
-static int32_t old_x = 400, old_y = 300;
-static bool first_draw = true;
 static bool packet_seen = false;
-static volatile uint32_t framebuffer_update_depth;
 static volatile struct mouse_debug_state debug_state;
-static volatile bool mouse_ui_pending;
 
-#define CURS_W 32
-#define CURS_H 32
-static uint32_t bg_buf[CURS_W * CURS_H];
-static uint32_t cursor_color = 0xFFFFFF;
-static uint32_t cursor_border = 0x000000;
-static bool debug_overlay_enabled = false;
-
-static void draw_cursor(int32_t x, int32_t y);
-static void refresh_mouse_ui(void);
-
-static void mouse_rect_cb(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-                          uint32_t color, void *ctx)
-{
-    (void)ctx;
-    if (w && h)
-        gop_draw_rect(x, y, w, h, color);
-}
-
-static void mouse_text_opaque(uint32_t x, uint32_t y, const char *text,
-                              uint32_t fg, uint32_t bg)
-{
-    if (!text || !*text)
-        return;
-    gfx_draw_text_opaque(text, x, y, fg, bg, 8,
-                         GFX_FONT_CLASSIC, mouse_rect_cb, 0);
-}
-
-static void draw_hex(uint32_t x, uint32_t y, uint32_t value, int digits)
-{
-    char text[9];
-    const char *hex = "0123456789ABCDEF";
-    for (int i = digits - 1; i >= 0; i--)
-    {
-        text[i] = hex[value & 0xF];
-        value >>= 4;
-    }
-    text[digits] = 0;
-    mouse_text_opaque(x, y, text, 0xCDD6F4, 0x313244);
-}
-
-static void draw_debug_overlay(void)
-{
-    if (!debug_overlay_enabled)
-        return;
-    if (!gop_is_available())
-        return;
-    const uint32_t x = 12, y = 38, bg = 0x313244;
-    struct usb_mouse_info usb = usb_mouse_get_info();
-    gop_draw_rect(x, y, 380, 84, bg);
-    mouse_text_opaque(x + 6, y + 5, "MOUSE DEBUG", 0x89DCEB, bg);
-    mouse_text_opaque(x + 6, y + 17, "INIT EN IF MIM SIM", 0xCDD6F4, bg);
-    draw_hex(x + 6, y + 27, debug_state.initialized, 2);
-    draw_hex(x + 46, y + 27, debug_state.enabled, 2);
-    draw_hex(x + 76, y + 27, debug_state.interrupts_enabled, 2);
-    draw_hex(x + 106, y + 27, inb(0x21), 2);
-    draw_hex(x + 146, y + 27, inb(0xA1), 2);
-    mouse_text_opaque(x + 6, y + 39, "IRQ      POLL     PKT", 0xCDD6F4, bg);
-    draw_hex(x + 6, y + 49, debug_state.irq_count, 8);
-    draw_hex(x + 86, y + 49, debug_state.poll_count, 8);
-    draw_hex(x + 166, y + 49, debug_state.packet_count, 8);
-    mouse_text_opaque(x + 6, y + 61, "X    Y    USB REPORTS", 0xCDD6F4, bg);
-    draw_hex(x + 6, y + 71, (uint32_t)state.x, 4);
-    draw_hex(x + 54, y + 71, (uint32_t)state.y, 4);
-    draw_hex(x + 102, y + 71, usb.connected, 2);
-    draw_hex(x + 142, y + 71, usb.reports, 8);
-}
-
-static void save_bg(int32_t x, int32_t y)
-{
-    for (int dy = 0; dy < CURS_H; dy++)
-        for (int dx = 0; dx < CURS_W; dx++)
-            bg_buf[dy * CURS_W + dx] = gop_get_pixel((uint32_t)(x + dx), (uint32_t)(y + dy));
-}
-
-static void restore_bg(int32_t x, int32_t y)
-{
-    for (int dy = 0; dy < CURS_H; dy++)
-        for (int dx = 0; dx < CURS_W; dx++)
-            gop_put_pixel((uint32_t)(x + dx), (uint32_t)(y + dy), bg_buf[dy * CURS_W + dx]);
-}
+static bool debug_overlay_enabled;
 
 void mouse_set_bounds(int32_t w, int32_t h)
 {
@@ -214,167 +128,8 @@ struct mouse_debug_state mouse_get_debug_state(void)
     return *(const struct mouse_debug_state *)&debug_state;
 }
 
-void mouse_set_debug_overlay(bool enabled)
-{
-    if (enabled == debug_overlay_enabled)
-        return;
-    if (gop_is_available() && !first_draw)
-    {
-        if (gop_has_backbuffer())
-            gop_copy_back_to_front(old_x, old_y, CURS_W, CURS_H);
-        else
-            restore_bg(old_x, old_y);
-    }
-    debug_overlay_enabled = enabled;
-    first_draw = true;
-}
+void mouse_set_debug_overlay(bool enabled) { debug_overlay_enabled = enabled; }
 bool mouse_get_debug_overlay(void) { return debug_overlay_enabled; }
-
-void mouse_redraw(void)
-{
-    mouse_begin_framebuffer_update();
-    if (debug_overlay_enabled)
-        draw_debug_overlay();
-    mouse_end_framebuffer_update();
-}
-
-void mouse_flush_pending(void)
-{
-    uint64_t flags;
-    flags = arch_irq_save();
-    bool pending = mouse_ui_pending;
-    mouse_ui_pending = false;
-    if (flags & (1ULL << 9))
-        arch_irq_enable();
-    if (pending)
-        refresh_mouse_ui();
-}
-
-void mouse_begin_framebuffer_update(void)
-{
-    gop_begin_batch();
-    uint64_t flags;
-    flags = arch_irq_save();
-    debug_state.interrupts_enabled = (flags & (1ULL << 9)) != 0;
-    if (framebuffer_update_depth == 0)
-    {
-        if (!gop_has_backbuffer())
-        {
-            if (gop_is_available() && !first_draw)
-                restore_bg(old_x, old_y);
-            first_draw = true;
-        }
-    }
-    framebuffer_update_depth++;
-    if (flags & (1ULL << 9))
-        arch_irq_enable();
-}
-
-void mouse_end_framebuffer_update(void)
-{
-    uint64_t flags;
-    flags = arch_irq_save();
-    bool outermost = false;
-    if (framebuffer_update_depth)
-    {
-        framebuffer_update_depth--;
-        if (framebuffer_update_depth == 0)
-            outermost = true;
-    }
-
-    gop_end_batch();
-    if (outermost)
-        draw_cursor(state.x, state.y);
-    if (flags & (1ULL << 9))
-        arch_irq_enable();
-}
-
-void mouse_end_framebuffer_update_keep(void)
-{
-    uint64_t flags;
-    flags = arch_irq_save();
-    if (framebuffer_update_depth)
-        framebuffer_update_depth--;
-    gop_end_batch_keep();
-    if (flags & (1ULL << 9))
-        arch_irq_enable();
-}
-
-static inline bool cursor_inside(int dx, int dy)
-{
-    if (dy < 12 && dx <= (11 - dy))
-        return true;
-    if (dy >= 9 && dy < 16 && dx >= 2 && dx <= 4)
-        return true;
-    return false;
-}
-
-static inline uint32_t cursor_pixel(int dx, int dy)
-{
-    bool on_left = (dx == 0);
-    bool on_top = (dy == 0);
-    bool on_diag = (dy < 12 && dx == (11 - dy));
-    bool on_tail_l = (dy >= 9 && dy < 32 && dx == 2);
-    bool on_tail_r = (dy >= 9 && dy < 32 && dx == 4);
-    bool on_tail_t = (dy == 15 && dx >= 2 && dx <= 4);
-    bool on_tail_b = (dy == 15 && dx >= 2 && dx <= 4);
-    bool border = on_left || on_top || on_diag || on_tail_l || on_tail_r || on_tail_t || on_tail_b;
-    return border ? cursor_border : cursor_color;
-}
-
-static void draw_cursor(int32_t x, int32_t y)
-{
-    if (!gop_is_available())
-    {
-        int tx = x / 8;
-        int ty = y / 16;
-        int otx = old_x / 8;
-        int oty = old_y / 16;
-        volatile uint16_t *vga = (volatile uint16_t *)(uintptr_t)0xB8000;
-        if (!first_draw)
-        {
-            if (otx >= 0 && otx < 80 && oty >= 0 && oty < 25)
-                vga[oty * 80 + otx] = (0x0F << 8) | ' ';
-            if (tx >= 0 && tx < 80 && ty >= 0 && ty < 25)
-                vga[ty * 80 + tx] = (0x8F << 8) | 0xDB;
-        }
-        else
-        {
-            if (tx >= 0 && tx < 80 && ty >= 0 && ty < 25)
-                vga[ty * 80 + tx] = (0x8F << 8) | 0xDB;
-        }
-        old_x = x;
-        old_y = y;
-        first_draw = false;
-        return;
-    }
-    if (gop_has_backbuffer())
-    {
-        first_draw = false;
-        old_x = x;
-        old_y = y;
-        return;
-    }
-    if (!first_draw)
-    {
-        restore_bg(old_x, old_y);
-    }
-    save_bg(x, y);
-    first_draw = false;
-    for (int dy = 0; dy < CURS_H; dy++)
-    {
-        for (int dx = 0; dx < CURS_W; dx++)
-        {
-            if (cursor_inside(dx, dy))
-            {
-                gop_put_pixel((uint32_t)(x + dx), (uint32_t)(y + dy),
-                              cursor_pixel(dx, dy));
-            }
-        }
-    }
-    old_x = x;
-    old_y = y;
-}
 
 static bool process_mouse_byte(uint8_t data)
 {
@@ -470,7 +225,6 @@ void mouse_handle_absolute(int32_t x16, int32_t y16)
         state.x = nx;
         state.y = ny;
         state.has_data = true;
-        mouse_ui_pending = true;
     }
     if (flags & (1ULL << 9))
         arch_irq_enable();
@@ -485,9 +239,6 @@ void mouse_handle_relative(uint8_t buttons, int8_t dx, int8_t dy)
         dx = 0;
         dy = 0;
     }
-    int32_t old_x = state.x;
-    int32_t old_y = state.y;
-    uint8_t old_buttons = state.buttons;
     int32_t adx = dx < 0 ? -(int32_t)dx : (int32_t)dx;
     int32_t ady = dy < 0 ? -(int32_t)dy : (int32_t)dy;
     int32_t magnitude = adx > ady ? adx : ady;
@@ -507,39 +258,8 @@ void mouse_handle_relative(uint8_t buttons, int8_t dx, int8_t dy)
         state.y = bound_h - 1;
     state.buttons = buttons & 0x07;
     state.has_data = true;
-    if (state.x != old_x || state.y != old_y || state.buttons != old_buttons)
-        mouse_ui_pending = true;
     if (flags & (1ULL << 9))
         arch_irq_enable();
-}
-
-static void refresh_mouse_ui(void)
-{
-    if (framebuffer_update_depth)
-        return;
-    if (!gop_is_available())
-    {
-        draw_cursor(state.x, state.y);
-        return;
-    }
-    if (gop_has_backbuffer())
-    {
-        first_draw = true;
-        if (debug_overlay_enabled)
-        {
-            gop_begin_batch();
-            draw_debug_overlay();
-            gop_end_batch();
-        }
-        draw_cursor(state.x, state.y);
-        return;
-    }
-    if (!first_draw)
-        restore_bg(old_x, old_y);
-    first_draw = true;
-    if (debug_overlay_enabled)
-        draw_debug_overlay();
-    draw_cursor(state.x, state.y);
 }
 
 void ps2_mouse_handler(void)
@@ -696,25 +416,8 @@ void ps2_mouse_init(void)
 
 ps2_init_done:
 
-    if (gop_is_available())
-    {
-        bound_w = gop_get_width();
-        bound_h = gop_get_height();
-        if (bound_w == 0)
-            bound_w = 1280;
-        if (bound_h == 0)
-            bound_h = 800;
-    }
-    else
-    {
-        bound_w = 80 * 8;
-        bound_h = 25 * 16;
-    }
     state.x = bound_w / 2;
     state.y = bound_h / 2;
-    old_x = state.x;
-    old_y = state.y;
     debug_state.initialized = true;
-    mouse_redraw();
     pkt_idx = 0;
 }
