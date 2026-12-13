@@ -102,7 +102,7 @@ def gcc_files():
             ("usr/lib/purec/userspace-cxx.ld", "linker-userspace-cxx.ld"),
             ("usr/bin/g++", "bin/programs/gcc/g++"), ("usr/bin/c++", "bin/programs/gcc/g++"),
             (libexec + "/cc1plus", "bin/programs/gcc/cc1plus"),
-            ("usr/lib/libstdc++.a", "bin/programs/gcc/libstdc++.a"), ("usr/lib/libm.a", "bin/programs/gcc/libm.a"),
+            ("usr/lib/libstdc++.a", "bin/programs/gcc/libstdc++.a"),
             ("usr/lib/libc++.a", "bin/cxx-stage/lib/libc++.a"), ("usr/lib/libc++abi.a", "bin/cxx-stage/lib/libc++abi.a"),
             ("usr/lib/libunwind.a", "bin/cxx-stage/lib/libunwind.a")] \
         + header_tree("bin/gcc-build/gcc/include", lib + "/include") \
@@ -161,7 +161,7 @@ def libc_version():
 
 
 def libc_dev_files():
-    return [("lib/libpurec.a", "bin/lib/libpurec.a"), ("lib/libpurefs.a", "bin/lib/libpurefs.a"),
+    return [("lib/libpurec.a", "bin/lib/libpurec.a"), ("lib/libm.a", "bin/lib/libm.a"), ("lib/libpurefs.a", "bin/lib/libpurefs.a"),
             ("lib/crt0.o", "bin/lib/crt0.o"), ("usr/include/purefs.h", "src/libfs/include/purefs.h")] \
         + full_tree("programs/PureC-OS-Core-Programs/libc/include/hosted", "usr/include")
 

@@ -23,4 +23,4 @@ libgcc=$(x86_64-elf-gcc -print-libgcc-file-name)
 exec "$cxx" $base -nostdlib -static --ld-path="$(command -v x86_64-elf-ld)" -Wl,--eh-frame-hdr \
 	-Wl,-T,"$root/linker-userspace-cxx.ld" "$bin/lib/crt0.o" "$@" \
 	-Wl,--start-group "$stage/lib/libc++.a" "$stage/lib/libc++abi.a" "$stage/lib/libunwind.a" \
-	"$bin/lib/libpurefs.a" "$bin/lib/libpurec.a" "$libgcc" -Wl,--end-group
+	"$bin/lib/libpurefs.a" "$bin/lib/libm.a" "$bin/lib/libpurec.a" "$libgcc" -Wl,--end-group

@@ -14,7 +14,7 @@ set(PUREC_C_RUNTIME
     "${PUREC_BIN}/lib/libpurefs.a" "${PUREC_BIN}/lib/libpurec.a" "${PUREC_LIBGCC}")
 set(PUREC_CXX_RUNTIME
     "${PUREC_CXX_STAGE}/lib/libc++.a" "${PUREC_CXX_STAGE}/lib/libc++abi.a"
-    "${PUREC_CXX_STAGE}/lib/libunwind.a" ${PUREC_C_RUNTIME})
+    "${PUREC_CXX_STAGE}/lib/libunwind.a" "${PUREC_BIN}/lib/libm.a" ${PUREC_C_RUNTIME})
 
 string(REPLACE ";" " " PUREC_C_RUNTIME_ARGS "${PUREC_C_RUNTIME}")
 string(REPLACE ";" " " PUREC_CXX_RUNTIME_ARGS "${PUREC_CXX_RUNTIME}")

@@ -42,7 +42,6 @@ all: $(BUILD)/.built
 	cp $(BUILD)/gcc/xg++ $(PROGRAM_DIR)/g++
 	cp $(BUILD)/gcc/cc1plus $(PROGRAM_DIR)/cc1plus
 	printf 'GROUP ( -lc++ -lc++abi -lunwind )\n' > $(PROGRAM_DIR)/libstdc++.a
-	rm -f $(PROGRAM_DIR)/libm.a && $(AR) rcs $(PROGRAM_DIR)/libm.a
 
 $(BUILD)/Makefile: $(GCC_SRC)/configure $(LIBS_STAMP)
 	@mkdir -p $(BUILD)
