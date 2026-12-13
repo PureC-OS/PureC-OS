@@ -156,8 +156,7 @@ def header_files(srcdir, destdir, pattern):
 
 
 def libc_version():
-    m = re.search(r"LIBPUREC_SOVER\s*:=\s*([0-9.]+)", read("mk/toolchain.mk"))
-    return m.group(1) if m else "0"
+    return read("programs/PureC-OS-Core-Programs/libc/VERSION").strip() or "0"
 
 
 def libc_dev_files():
