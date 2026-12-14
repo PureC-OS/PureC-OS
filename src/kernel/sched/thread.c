@@ -1,6 +1,5 @@
 #include <arch/x86_64/fpu/include/fpu.h>
 #include <kernel/sched/sched.h>
-#include <kernel/smp/smp.h>
 #include <kernel/sync/waitqueue.h>
 #include <lib/string.h>
 #include <mm/kmalloc.h>

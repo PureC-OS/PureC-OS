@@ -137,9 +137,17 @@ void sched_wake(struct thread *t, bool from_timer, uint64_t seq)
   }
   else
   {
+    bool poke = false;
     if (!from_timer && st != THREAD_BLOCKED && st != THREAD_TERMINATED)
+    {
       t->wake_pending = true;
+      poke = st == THREAD_RUNNING && rq->curr == t &&
+             rq->cpu != percpu_cpu_id();
+    }
+    uint32_t cpu = rq->cpu;
     spin_unlock(&rq->lock);
+    if (poke)
+      smp_reschedule_cpu(cpu);
   }
   irq_restore(irq);
 }
@@ -642,6 +650,8 @@ void scheduler_init(void)
   if (percpu_cpu_id() != 0 || this_rq()->initialized)
     return;
   sched_cpu0_funnel = boot_syscalls_cpu0();
+  for (uint32_t i = 0; i < CPU_MAX_COUNT; i++)
+    sched_rqs[i].cpu = i;
   sched_thread_init();
   scheduler_init_cpu();
   klogf(KLOG_OK, "sched: EEVDF per-CPU runqueues, hrtimers (%s), syscalls %s",
