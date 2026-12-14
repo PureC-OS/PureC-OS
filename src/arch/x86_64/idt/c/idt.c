@@ -203,12 +203,13 @@ int syscall_entry_c(struct syscall_regs *regs) {
     process_thread_checkpoint();
     signal_deliver(regs);
     scheduler_leave_kernel();
+    scheduler_resched_check();
     return regs->rcx == regs->rip && regs->r11 == regs->rflags &&
            regs->cs == ARCH_USER_CS && regs->ss == ARCH_USER_DS &&
            regs->rip < 0x00007FFFFFFFF000ULL;
 }
 
-void isr_handler(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint64_t rflags, struct isr_regs *regs) {
+static void isr_dispatch(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint64_t rflags, struct isr_regs *regs) {
     __atomic_fetch_add(&vector_counts[vector&0xFF],1,__ATOMIC_RELAXED);
     if(vector==2 && smp_handle_nmi()) return;
     if(vector==SMP_SPURIOUS_VECTOR) return;
@@ -276,6 +277,11 @@ void isr_handler(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint6
     }
     kernel_panic_exception(vector, err, rip, cs, rflags, cr2,
                            (const struct panic_registers*)regs);
+}
+
+void isr_handler(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint64_t rflags, struct isr_regs *regs) {
+    isr_dispatch(vector, err, rip, cs, rflags, regs);
+    if(vector>=32 && vector!=SMP_SPURIOUS_VECTOR) scheduler_irq_exit();
 }
 
 void idt_init(void) {

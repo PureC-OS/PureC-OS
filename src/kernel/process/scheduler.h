@@ -129,6 +129,8 @@ uint8_t scheduler_get_qos(int tid);
 uint32_t scheduler_qos_quantum(uint8_t qos);
 
 void scheduler_on_timer_interrupt(void);
+void scheduler_irq_exit(void);
+void scheduler_resched_check(void);
 void scheduler_asm_switch(uint64_t *old_rsp, uint64_t *new_rsp);
 
 void scheduler_init_cpu(void);
