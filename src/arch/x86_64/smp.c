@@ -254,7 +254,7 @@ void smp_release_scheduler(void){
         if(cpu_is_online(id)) (void)lapic_send(id,SMP_RESCHEDULE_VECTOR);
 }
 void smp_reschedule_cpu(uint32_t id){
-    if(id!=gdt_current_cpu_id() && (scheduler_active_mask()&(1U<<id)))
+    if(id!=percpu_cpu_id() && (scheduler_active_mask()&(1U<<id)))
         (void)lapic_send(id,SMP_RESCHEDULE_VECTOR);
 }
 void smp_reschedule_all(void){

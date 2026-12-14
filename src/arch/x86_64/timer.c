@@ -63,6 +63,8 @@ void timer_sleep(uint32_t milliseconds){
     }
 }
 
+uint64_t timer_tsc_hz(void){ return tsc_frequency_hz; }
+
 uint64_t timer_ticks(void){ return tsc_milliseconds(); }
 
 uint64_t timer_idle_tsc(void){ return __atomic_load_n(&idle_tsc,__ATOMIC_RELAXED); }
