@@ -105,12 +105,12 @@ $(SLIB)/libcurl.a: $(SLIB)/libz.a FORCE
 	@mkdir -p $(SLIB) $(SINC)/curl $(SPC)
 	$(AR) rcs $@ $$(find $(CURL_OBJ_DIR) -name '*.o')
 	cp $(ROOT_DIR)/curl/include/curl/*.h $(SINC)/curl/
-	cp $(BIN_DIR)/lib/libwolf.a $(SLIB)/libwolf.a
-	printf 'prefix=$(STAGE)\nName: libcurl\nDescription: libcurl\nVersion: 8.23.1\nLibs: -L$(SLIB) -lcurl -lwolf -lz\nCflags: -I$(SINC) -DCURL_STATICLIB\n' > $(SPC)/libcurl.pc
+	printf 'prefix=$(STAGE)\nName: libcurl\nDescription: libcurl\nVersion: 8.23.1\nLibs: -L$(SLIB) -lcurl -lssl -lcrypto -lz\nCflags: -I$(SINC) -DCURL_STATICLIB\n' > $(SPC)/libcurl.pc
 
 BROWSER := $(BIN_DIR)/programs/netsurf
+LIBVB := $(BIN_DIR)/video-backend/libvb.a
 NS_BUILD := $(ROOT_DIR)/netsurf/build/Linux-framebuffer
-NS_LINK_LIBS := $(addprefix $(SLIB)/,libcurl.a libwolf.a libnsfb.a libnsgif.a libnsbmp.a \
+NS_LINK_LIBS := $(addprefix $(SLIB)/,libcurl.a libssl.a libcrypto.a libnsfb.a libnsgif.a libnsbmp.a \
 	libcss.a libdom.a libhubbub.a libparserutils.a libwapcaplet.a libnsutils.a libnslog.a \
 	libutf8proc.a libpng.a libjpeg.a libexpat.a libz.a)
 LIBGCC := $(shell $(CC) -print-libgcc-file-name)
@@ -136,9 +136,12 @@ $(NS_DOWNLOAD): $(ROOT_DIR)/mk/netsurf/ns_download.c
 	@mkdir -p $(@D)
 	$(CC) $(NS_CFLAGS) -I$(ROOT_DIR)/netsurf -I$(ROOT_DIR)/netsurf/include -I$(SINC) -c $< -o $@
 
-$(BROWSER): nscore $(NS_START) $(NS_DOWNLOAD) $(ROOT_DIR)/mk/netsurf/netsurf.ld $(BIN_DIR)/lib/crt0.o $(BIN_DIR)/lib/libpurec.a $(BIN_DIR)/lib/libpurefs.a $(BIN_DIR)/lib/libpguiw.a $(BIN_DIR)/lib/libpuregui.a
+$(LIBVB):
+	$(MAKE) -C $(ROOT_DIR)/video-backend $@
+
+$(BROWSER): nscore $(NS_START) $(NS_DOWNLOAD) $(ROOT_DIR)/mk/netsurf/netsurf.ld $(BIN_DIR)/lib/crt0.o $(BIN_DIR)/lib/libpurec.a $(BIN_DIR)/lib/libpurefs.a $(BIN_DIR)/lib/libm.a $(LIBVB)
 	@mkdir -p $(@D)
 	$(LD) -S --wrap=main --wrap=curl_easy_setopt --wrap=netsurf_register -T $(ROOT_DIR)/mk/netsurf/netsurf.ld -o $@ $(BIN_DIR)/lib/crt0.o $(NS_START) $(NS_DOWNLOAD) \
 		$$(find $(NS_BUILD) -name '*.o' ! -name '*javascript_none_none.o') --whole-archive $(SLIB)/libnsfb.a --no-whole-archive \
-		--start-group $(NS_LINK_LIBS) $(BIN_DIR)/lib/libpguiw.a $(BIN_DIR)/lib/libpuregui.a \
-		$(BIN_DIR)/lib/libpurefs.a $(BIN_DIR)/lib/libpurec.a $(LIBGCC) --end-group
+		--start-group $(NS_LINK_LIBS) $(LIBVB) \
+		$(BIN_DIR)/lib/libpurefs.a $(BIN_DIR)/lib/libm.a $(BIN_DIR)/lib/libpurec.a $(LIBGCC) --end-group

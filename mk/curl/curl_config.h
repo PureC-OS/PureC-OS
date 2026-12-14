@@ -29,9 +29,10 @@
 #define CURL_DISABLE_WEBSOCKETS 1
 #define CURL_DISABLE_IPFS 1
 
-#define USE_WOLFSSL 1
+#define USE_OPENSSL 1
+#define HAVE_OPENSSL_SRP 1
 #define USE_SSL 1
-#define CURL_DEFAULT_SSL_BACKEND "wolfssl"
+#define CURL_DEFAULT_SSL_BACKEND "openssl"
 
 #define HAVE_ALARM 1
 #define HAVE_ARPA_INET_H 1

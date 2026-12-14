@@ -43,6 +43,21 @@ def sdl_version():
                          grab(base, r"SDL_PATCHLEVEL\s+(\d+)", "0"))
 
 
+def netsurf_version():
+    major = grab("netsurf/desktop/version.c", r"netsurf_version_major = (\d+)", "3")
+    minor = grab("netsurf/desktop/version.c", r"netsurf_version_minor = (\d+)", "12")
+    return "%s.%s" % (major, minor)
+
+
+def netsurf_files():
+    res = "netsurf/frontends/framebuffer/res/"
+    names = ["Messages", "default.css", "internal.css", "quirks.css", "adblock.css", "welcome.html",
+             "credits.html", "licence.html", "netsurf.png", "favicon.png"]
+    return [("usr/bin/netsurf", "bin/programs/netsurf"), ("usr/share/applications/netsurf.desktop", "mk/netsurf/netsurf.desktop"),
+            ("usr/local/share/netsurf/Choices", "mk/netsurf/Choices")] \
+        + [("usr/local/share/netsurf/" + n, res + n) for n in names]
+
+
 def wolf_version():
     return grab("wolfssl/wolfssl/version.h", r'LIBWOLFSSL_VERSION_STRING "([0-9.]+)"', "5.0.0")
 
@@ -212,6 +227,8 @@ PORTS = [
     {"name": "wolfssl", "version": wolf_version, "rel": 1, "desc": "wolfSSL TLS library (development files)",
      "files": [("usr/lib/libwolf.a", "bin/lib/libwolf.a"), ("usr/include/wolfssl/user_settings.h", "wolfssl/purec/user_settings.h")]
      + header_tree("wolfssl/wolfssl", "usr/include/wolfssl")},
+    {"name": "netsurf", "version": netsurf_version, "rel": 1, "desc": "NetSurf web browser", "backup": ["usr/local/share/netsurf/Choices"],
+     "files": netsurf_files()},
     {"name": "sdl2", "version": sdl_version, "rel": 1, "desc": "Simple DirectMedia Layer 2 (development files)",
      "files": [("usr/lib/libSDL2.a", "bin/lib/libSDL2.a"), ("usr/lib/libSDL2_mixer.a", "bin/lib/libSDL2_mixer.a")]
      + header_files("SDL/include", "usr/include/SDL2", r".*\.h$")},

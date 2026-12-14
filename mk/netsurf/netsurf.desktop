@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=NetSurf
+Exec=/usr/bin/netsurf
+Icon=/usr/local/share/netsurf/netsurf.png
+IconColor=0x89B4FA
+IconText=NS
+Type=Application
