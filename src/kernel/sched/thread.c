@@ -334,6 +334,25 @@ void scheduler_wake_process_threads(const struct process *process,
   spin_unlock_irqrestore(&tlist_lock, flags);
 }
 
+bool scheduler_process_runnable(const struct process *process)
+{
+  bool runnable = false;
+  uint64_t flags = spin_lock_irqsave(&tlist_lock);
+  for (struct thread *t = thread_list; t; t = t->next)
+  {
+    if (t->process != process || t->idle)
+      continue;
+    enum thread_state st = __atomic_load_n(&t->state, __ATOMIC_RELAXED);
+    if (st == THREAD_READY || st == THREAD_RUNNING || st == THREAD_WAKING)
+    {
+      runnable = true;
+      break;
+    }
+  }
+  spin_unlock_irqrestore(&tlist_lock, flags);
+  return runnable;
+}
+
 void scheduler_unblock(int tid)
 {
   uint64_t flags;

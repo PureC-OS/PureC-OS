@@ -2478,6 +2478,9 @@ int32_t process_monitor_list_page(struct process_monitor_info *entries,
       entry->pid = process->pid;
       entry->parent_pid = process->parent_pid;
       entry->state = (uint32_t)process->state;
+      if (process->state == PROCESS_RUNNING &&
+          !scheduler_process_runnable(process))
+        entry->state = PROCESS_READY; // все потоки спят -> в ps это S, а не вечный R
       entry->exit_code = process->exit_code;
       entry->runtime_ms = runtime;
       entry->resident_bytes =

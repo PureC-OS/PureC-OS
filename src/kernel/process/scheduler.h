@@ -107,6 +107,7 @@ void scheduler_sleep(uint32_t milliseconds);
 void scheduler_prepare_wait(void);
 void scheduler_block(void);
 void scheduler_block_timeout(uint32_t milliseconds);
+bool scheduler_process_runnable(const struct process *process);
 void scheduler_wake_process_threads(const struct process *process,
                                     int skip_tid);
 void scheduler_set_fs_base(uint64_t base);
