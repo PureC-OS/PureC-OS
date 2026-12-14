@@ -54,8 +54,8 @@ void timer_sleep(uint32_t milliseconds){
         scheduler_sleep(milliseconds);
         return;
     }
-    uint64_t start=tsc_milliseconds();
-    while(tsc_milliseconds()-start<milliseconds){
+    uint64_t start=timer_ticks();
+    while(timer_ticks()-start<milliseconds){
         uint64_t before=arch_read_timestamp();
         if(irq_on) arch_cpu_halt();
         else arch_cpu_relax();
@@ -65,6 +65,18 @@ void timer_sleep(uint32_t milliseconds){
 
 uint64_t timer_tsc_hz(void){ return tsc_frequency_hz; }
 
-uint64_t timer_ticks(void){ return tsc_milliseconds(); }
+/* TSC на разных ядрах (особенно в ВМ) чуть расходится, и при переезде потока
+ * часы могли откатиться на миллисекунду. Держим максимум, назад не ходим нахуй. */
+static uint64_t ticks_high;
+
+uint64_t timer_ticks(void){
+    uint64_t now=tsc_milliseconds();
+    uint64_t prev=__atomic_load_n(&ticks_high,__ATOMIC_RELAXED);
+    while(now>prev){
+        if(__atomic_compare_exchange_n(&ticks_high,&prev,now,true,__ATOMIC_RELAXED,__ATOMIC_RELAXED))
+            return now;
+    }
+    return prev;
+}
 
 uint64_t timer_idle_tsc(void){ return __atomic_load_n(&idle_tsc,__ATOMIC_RELAXED); }

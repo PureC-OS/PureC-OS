@@ -51,7 +51,7 @@ static bool pull_from(struct rq *dst, struct rq *src, bool idle)
     return false;
   bool moved = false;
   struct thread *t = src->nr_queued ? fair_find_movable(src, dst->cpu) : NULL;
-  if (t && (idle || src->load > dst->load + 2ULL * t->weight))
+  if (t && (idle || src->load >= dst->load + 2ULL * t->weight))
   {
     fair_update_curr(src);
     fair_dequeue_queued(src, t);
