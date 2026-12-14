@@ -166,7 +166,12 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/install/install_accounts.c \
 	kernel/diagnostics/journal.c \
 	lib/format.c \
-	kernel/process/scheduler.c \
+	kernel/sched/core.c \
+	kernel/sched/fair.c \
+	kernel/sched/timer.c \
+	kernel/sched/balance.c \
+	kernel/sched/thread.c \
+	lib/rbtree.c \
 	drivers/power/power.c \
 	drivers/audio/audio_hda.c \
 	drivers/audio/audio.c \
