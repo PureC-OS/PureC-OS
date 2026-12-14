@@ -2,9 +2,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <kernel/sched/hrtimer.h>
+#include <lib/rbtree.h>
 #define SCHEDULER_STACK_PAGES 8
 #define SCHEDULER_STACK_SIZE (SCHEDULER_STACK_PAGES * 4096u)
-#define SCHEDULER_TARGET_LATENCY_MS 20
+#define SCHEDULER_SLICE_MS 3
 
 enum sched_qos {
   SCHED_QOS_IDLE = 0,
@@ -23,7 +25,8 @@ enum thread_state {
   THREAD_READY = 1,
   THREAD_RUNNING = 2,
   THREAD_BLOCKED = 3,
-  THREAD_TERMINATED = 4
+  THREAD_TERMINATED = 4,
+  THREAD_WAKING = 5
 };
 
 struct thread {
@@ -37,11 +40,17 @@ struct thread {
   bool affinity_auto;
   uint32_t id;
   char name[32];
-  uint32_t ticks_remaining;
+  uint32_t weight;
   uint64_t runtime_ticks;
+  uint64_t runtime_ns;
   uint64_t virtual_runtime;
   uint64_t virtual_deadline;
-  uint64_t wake_tick;
+  int64_t vlag;
+  int64_t rb_min_vruntime;
+  uint64_t sleep_seq;
+  struct rb_node rb;
+  struct hrtimer sleep_timer;
+  bool queued;
   uint64_t address_space;
   struct process *process;
   bool user_mode;
@@ -55,9 +64,6 @@ struct thread {
   uint64_t migrations;
   struct thread *next;
   struct thread *hnext;
-  struct thread *rq_next;
-  struct thread *rq_prev;
-  struct thread *sleep_next;
   int16_t rq_cpu;
   int16_t last_cpu;
   uint64_t last_ran;
