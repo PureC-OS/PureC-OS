@@ -152,7 +152,7 @@ CHOC_CFLAGS := -D__PUREC__ -DDISABLE_SDL2NET=1 -w \
 	-I$(LIBC_DIR)/include/hosted -I$(abspath $(LIBC_DIR)/..)
 
 LIBS := $(LIB_DIR)/libSDL2_mixer.a $(LIB_DIR)/libSDL2.a $(LIB_DIR)/libpureaudio.a \
-	$(LIBPG) $(LIBVB) $(LIB_DIR)/libpurec.a
+	$(LIBPG) $(LIBVB) $(LIB_DIR)/libm.a $(LIB_DIR)/libpurec.a
 
 .PHONY: all
 all:
