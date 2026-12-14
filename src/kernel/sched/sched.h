@@ -24,6 +24,7 @@ struct hrtimer_base {
   struct rb_node *first;
   uint64_t hw_deadline;
   bool hw_armed;
+  bool hw_enabled;
 };
 
 struct rq {
@@ -98,6 +99,7 @@ void sched_timer_calibrate(void);
 uint64_t sched_clock_ns(void);
 void sched_timer_init_rq(struct rq *rq);
 bool sched_timer_hw_ready(void);
+void sched_timer_hw_enable(struct rq *rq);
 void hrtimer_init(struct hrtimer *t, void (*fn)(struct hrtimer *));
 void hrtimer_start(struct hrtimer *t, uint64_t expires_ns);
 void hrtimer_cancel(struct hrtimer *t);
