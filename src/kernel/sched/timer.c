@@ -7,12 +7,23 @@ static uint64_t tsc_base;
 static uint64_t ns_mult;
 static uint64_t tsc_fp;
 
+static spinlock_t calib_lock = SPINLOCK_INIT;
+static bool calibrated;
+
 void sched_timer_calibrate(void)
 {
-  uint64_t hz = timer_tsc_hz();
-  tsc_base = arch_read_timestamp();
-  ns_mult = (1000000000ULL << 32) / hz;
-  tsc_fp = (hz << 20) / 1000000000ULL;
+  if (__atomic_load_n(&calibrated, __ATOMIC_ACQUIRE))
+    return;
+  uint64_t flags = spin_lock_irqsave(&calib_lock);
+  if (!calibrated)
+  {
+    uint64_t hz = timer_tsc_hz();
+    tsc_base = arch_read_timestamp();
+    ns_mult = (1000000000ULL << 32) / hz;
+    tsc_fp = (hz << 20) / 1000000000ULL;
+    __atomic_store_n(&calibrated, true, __ATOMIC_RELEASE);
+  }
+  spin_unlock_irqrestore(&calib_lock, flags);
 }
 
 uint64_t sched_clock_ns(void)
@@ -31,10 +42,6 @@ bool sched_timer_hw_ready(void)
   return lapic_timer_mode() != 0;
 }
 
-void sched_timer_hw_enable(struct rq *rq)
-{
-  rq->timers.hw_enabled = true;
-}
 
 static bool timer_before(const struct hrtimer *a, const struct hrtimer *b)
 {
@@ -60,6 +67,16 @@ static void hw_arm(struct hrtimer_base *b, uint64_t expires)
   }
   uint64_t now = sched_clock_ns();
   lapic_timer_set_ns(expires > now ? expires - now : 1);
+}
+
+void sched_timer_hw_enable(struct rq *rq)
+{
+  struct hrtimer_base *b = &rq->timers;
+  uint64_t flags = spin_lock_irqsave(&b->lock);
+  b->hw_enabled = true;
+  if (b->first)
+    hw_arm(b, timer_of(b->first)->expires);
+  spin_unlock_irqrestore(&b->lock, flags);
 }
 
 static void base_remove(struct hrtimer_base *b, struct hrtimer *t)

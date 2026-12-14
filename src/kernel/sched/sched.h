@@ -65,7 +65,6 @@ static inline struct rq *this_rq(void)
 
 /* core.c */
 void sched_schedule(bool yield);
-void sched_resched_check(void);
 void sched_kick(uint32_t cpu);
 void sched_enqueue_on(uint32_t cpu, struct thread *t, int flags);
 struct rq *sched_rq_lock_thread(struct thread *t);

@@ -201,9 +201,11 @@ void fair_update_curr(struct rq *rq)
 {
   uint64_t now = sched_clock_ns();
   struct thread *curr = rq->curr;
+  if ((int64_t)(now - rq->exec_start) <= 0)
+    return;
   uint64_t delta = now - rq->exec_start;
   rq->exec_start = now;
-  if (!curr || !delta)
+  if (!curr)
     return;
   if (curr->idle)
   {
