@@ -553,7 +553,11 @@ bool scheduler_is_running(void)
 
 int scheduler_get_core_count(void)
 {
-  return __builtin_popcount(scheduler_active_mask());
+  uint32_t mask = scheduler_active_mask();
+  int count = 0;
+  for (; mask; mask >>= 1)
+    count += (int)(mask & 1U);
+  return count;
 }
 
 static uint64_t rq_idle_ns(const struct rq *rq, uint64_t now)
