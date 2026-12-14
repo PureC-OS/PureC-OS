@@ -22,6 +22,10 @@ static inline void spin_lock(spinlock_t *lock) {
       arch_cpu_relax();
   }
 }
+static inline bool spin_trylock(spinlock_t *lock) {
+  return !__atomic_load_n(&lock->value, __ATOMIC_RELAXED) &&
+         !__atomic_exchange_n(&lock->value, 1, __ATOMIC_ACQUIRE);
+}
 static inline void spin_unlock(spinlock_t *lock) {
   __atomic_store_n(&lock->value, 0, __ATOMIC_RELEASE);
 }
