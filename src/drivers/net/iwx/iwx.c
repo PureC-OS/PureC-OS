@@ -149,7 +149,10 @@ static void iwx_swq_reset(struct iwx_swq *q)
     q->tail = q->head;
 }
 #define IWX_STATION_ID 0
-#define IWX_MQ_BUF 1024
+/* Тело кадра = LLC/SNAP (8) + IP-пакет до MTU 1500. Было 1024 — и любой
+ * пакет больше ~1016 байт (TLS ClientHello от OpenSSL с ML-KEM, полный
+ * TCP-сегмент) не влезал, вставал во главе TX-очереди и душил ВСЮ передачу. */
+#define IWX_MQ_BUF 2048
 #define IWX_EXP2(x) ((1 << (x)) - 1)
 
 static const uint8_t iwx_nvm_channels_8000[IWX_NCHAN] = {
@@ -3635,6 +3638,14 @@ static void iwx_drain_tx(struct iwx_sc *sc)
         if (!flen) {
             iwx_swq_pop(&iwx_txsw);
             sc->net.stats.tx_dropped++;
+            continue;
+        }
+        if (flen < 24 || flen - 24 > IWX_MQ_BUF) {
+            /* Такой кадр не отправится никогда — выкидываем, а не держим
+             * им очередь, иначе за ним встанет вообще всё, включая ping. */
+            iwx_swq_pop(&iwx_txsw);
+            sc->net.stats.tx_dropped++;
+            klogf(KLOG_WARN, "iwx: dropping oversized tx frame (%u bytes)", flen);
             continue;
         }
         if (!iwx_tx_frame(sc, buf, flen, 0))
