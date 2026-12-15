@@ -9,3 +9,4 @@
 bool dns_init(void);
 bool dns_set_server(struct net_device *device, uint32_t server);
 uint32_t dns_get_server(struct net_device *device);
+void dns_clear_server(struct net_device *device);
