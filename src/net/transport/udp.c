@@ -2,6 +2,7 @@
 #include "udp_endpoint.h"
 #include "../util/byteorder.h"
 #include "../../lib/string.h"
+#include <arch/arch.h>
 
 #define UDP_BINDING_CAPACITY 8
 
@@ -112,8 +113,9 @@ enum ipv4_send_result udp_send_from(struct net_device *device,
                                     const uint8_t *payload, uint16_t length){
     if(!source_port || !destination_port || (length && !payload)
        || length>UDP_PAYLOAD_MAX_LENGTH) return IPV4_SEND_ERROR;
-    if(__atomic_test_and_set(&transmit_lock,__ATOMIC_ACQUIRE))
-        return IPV4_SEND_ERROR;
+
+    while(__atomic_test_and_set(&transmit_lock,__ATOMIC_ACQUIRE))
+        arch_cpu_relax();
     net_write_be16(transmit_datagram,source_port);
     net_write_be16(transmit_datagram+2,destination_port);
     net_write_be16(transmit_datagram+4,(uint16_t)(UDP_HEADER_LENGTH+length));

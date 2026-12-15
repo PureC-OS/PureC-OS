@@ -1,12 +1,21 @@
 #include <arch/arch.h>
 #include "net_device.h"
 #include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
+
+/* RX-очередь без потолка: раньше было кольцо на 16 кадров при бюджете опроса 32,
+ * драйвер за проход вталкивал больше, чем влезало, и лишнее тихо улетало в
+ * rx_dropped (вместе с ARP-ответами шлюза, сука). Теперь каждый кадр — свой
+ * узел из kmalloc ровно по длине, разбирает их тот же поток сразу после опроса. */
+struct net_rx_node {
+    struct net_rx_node *next;
+    uint16_t length;
+    uint8_t data[];
+};
 
 struct net_rx_queue {
-    struct net_frame frames[NET_DEVICE_RX_QUEUE_LENGTH];
-    uint8_t read_index;
-    uint8_t write_index;
-    uint8_t count;
+    struct net_rx_node *head;
+    struct net_rx_node *tail;
     volatile bool locked;
 };
 
@@ -86,19 +95,19 @@ bool net_device_receive(struct net_device *device,
         if(device) device->stats.rx_errors++;
         return false;
     }
-    struct net_rx_queue *queue=&rx_queues[index];
-    queue_lock(queue);
-    if(queue->count==NET_DEVICE_RX_QUEUE_LENGTH){
-        queue_unlock(queue);
+    struct net_rx_node *node=kmalloc(sizeof(*node)+length);
+    if(!node){
         device->stats.rx_dropped++;
         return false;
     }
-    struct net_frame *destination=&queue->frames[queue->write_index];
-    destination->length=length;
-    memcpy(destination->data,frame,length);
-    queue->write_index=(uint8_t)((queue->write_index+1)
-                                 %NET_DEVICE_RX_QUEUE_LENGTH);
-    queue->count++;
+    node->next=0;
+    node->length=length;
+    memcpy(node->data,frame,length);
+    struct net_rx_queue *queue=&rx_queues[index];
+    queue_lock(queue);
+    if(queue->tail) queue->tail->next=node;
+    else queue->head=node;
+    queue->tail=node;
     queue_unlock(queue);
     device->stats.rx_packets++;
     device->stats.rx_bytes+=length;
@@ -110,15 +119,16 @@ bool net_device_dequeue(struct net_device *device, struct net_frame *frame){
     if(index<0 || !frame) return false;
     struct net_rx_queue *queue=&rx_queues[index];
     queue_lock(queue);
-    if(!queue->count){
-        queue_unlock(queue);
-        return false;
+    struct net_rx_node *node=queue->head;
+    if(node){
+        queue->head=node->next;
+        if(!queue->head) queue->tail=0;
     }
-    *frame=queue->frames[queue->read_index];
-    queue->read_index=(uint8_t)((queue->read_index+1)
-                                %NET_DEVICE_RX_QUEUE_LENGTH);
-    queue->count--;
     queue_unlock(queue);
+    if(!node) return false;
+    frame->length=node->length;
+    memcpy(frame->data,node->data,node->length);
+    kfree(node);
     return true;
 }
 

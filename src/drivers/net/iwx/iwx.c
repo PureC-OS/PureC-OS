@@ -282,6 +282,9 @@ struct iwx_sc {
     int mq_tail_hw;
     int mq_enabled;
     volatile uint32_t mq_txresp;
+    uint32_t mq_stall_txresp;
+    uint64_t mq_stall_since;
+    uint64_t mq_stall_logged;
     uint16_t mq_last_status;
     int rate_v2;
     int lmac_id;
@@ -1426,8 +1429,8 @@ static void iwx_rx_tx_resp(struct iwx_sc *sc, const struct iwx_rx_packet *pkt, u
     uint32_t ssn = 0;
     memcpy(&ssn, (const uint8_t *)&r->status + r->frame_count * sizeof(struct iwx_agg_tx_status), 4);
     sc->mq_last_status = st;
-    if (qid == IWX_MQ_ID)
-        sc->mq_tail_hw = (int)(le32toh(ssn) & 0xffff);
+    if (qid == IWX_MQ_ID && le32toh(ssn) < (uint32_t)sc->max_tfd_queue_size)
+        sc->mq_tail_hw = (int)le32toh(ssn);
     sc->mq_txresp++;
     bool ok = st == IWX_TX_STATUS_SUCCESS || st == IWX_TX_STATUS_DIRECT_DONE;
     if (ok)
@@ -2933,8 +2936,26 @@ static bool iwx_tx_frame(struct iwx_sc *sc, const uint8_t *frame, uint16_t len, 
     if (!sc->mq_enabled || !sc->ap || len < hdrlen || len - hdrlen > IWX_MQ_BUF)
         return false;
     uint32_t inflight = (uint32_t)(sc->mq_cur_hw - sc->mq_tail_hw) & 0xffff;
-    if (inflight >= IWX_TX_RING_COUNT - 8)
+    if (inflight >= IWX_TX_RING_COUNT - 8) {
+        uint64_t now = timer_ticks();
+        if (sc->mq_stall_txresp != sc->mq_txresp || !sc->mq_stall_since) {
+            sc->mq_stall_txresp = sc->mq_txresp;
+            sc->mq_stall_since = now;
+        }
+        if (now - sc->mq_stall_logged >= 1000) {
+            sc->mq_stall_logged = now;
+            klogf(KLOG_WARN, "iwx: tx ring full: cur_hw %d tail_hw %d inflight %u txresp %u last status 0x%x",
+                  sc->mq_cur_hw, sc->mq_tail_hw, inflight, sc->mq_txresp, sc->mq_last_status);
+        }
+        if (now - sc->mq_stall_since >= 2000) {
+            klogf(KLOG_ERROR, "iwx: tx ring stalled %llu ms, resyncing tail %d -> %d",
+                  (unsigned long long)(now - sc->mq_stall_since), sc->mq_tail_hw, sc->mq_cur_hw);
+            sc->mq_tail_hw = sc->mq_cur_hw;
+            sc->mq_stall_since = 0;
+        }
         return false;
+    }
+    sc->mq_stall_since = 0;
     bool is_data = (frame[0] & 0x0c) == 0x08;
     uint32_t rate = is_data ? iwx_data_rate(sc) : iwx_mgmt_rate(sc);
     int idx = sc->mq_cur;

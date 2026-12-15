@@ -1,6 +1,7 @@
 #include "ethernet.h"
 #include "../util/byteorder.h"
 #include "../../lib/string.h"
+#include <arch/arch.h>
 
 #define ETHERNET_HANDLER_CAPACITY 8
 #define ETHERNET_TYPE_MINIMUM 0x0600
@@ -86,10 +87,8 @@ bool ethernet_send(struct net_device *device, const uint8_t destination[6],
         counters.transmit_errors++;
         return false;
     }
-    if(__atomic_test_and_set(&transmit_lock,__ATOMIC_ACQUIRE)){
-        counters.transmit_errors++;
-        return false;
-    }
+    while(__atomic_test_and_set(&transmit_lock,__ATOMIC_ACQUIRE))
+        arch_cpu_relax();
     memcpy(transmit_frame,destination,6);
     memcpy(transmit_frame+6,device->mac,6);
     net_write_be16(transmit_frame+12,ethertype);
