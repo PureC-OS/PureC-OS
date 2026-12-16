@@ -291,7 +291,7 @@ static void isr_dispatch(uint64_t vector, uint64_t err, uint64_t rip, uint64_t c
         return;
     }
     struct pm_regs_x86_64 pr;
-    trap_to_pm_regs(regs, cr2, &pr);
+    trap_to_pm_regs(regs, vector == 14 ? cr2 : arch_read_cr2(), &pr);
     ke_bugcheck_trap(BUGCHECK_SITE, &pr);
 }
 

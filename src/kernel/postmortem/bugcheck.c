@@ -302,11 +302,16 @@ static void report_fault(const struct pm_regs_x86_64 *r)
   uint64_t vector = r->vector, err = r->error_code;
   out("TRAP: #%u %s  ERR=0x%016llx", (unsigned int)vector, exception_name(vector), U64(err));
   if (vector == 14)
+  {
     out("  #PF: %s %s %s%s%s", (err & 1) ? "protection" : "not-present",
         (err & 16) ? "ifetch" : (err & 2) ? "write" : "read",
         (err & 4) ? "user" : "super", (err & 8) ? " reserved-bit" : "",
         (err & 32) ? " pkey" : "");
-  else if (vector == 8 || (vector >= 10 && vector <= 13) || vector == 17 || vector == 21)
+    return;
+  }
+  if (vector == 8)
+    out("  CR2=0x%016llx (last page fault address)", U64(r->cr2));
+  if (vector == 8 || (vector >= 10 && vector <= 13) || vector == 17 || vector == 21)
     out("  EXT=%u IDT=%u TI=%u idx=0x%llx", (unsigned int)(err & 1),
         (unsigned int)((err >> 1) & 1), (unsigned int)((err >> 2) & 1),
         U64((err >> 3) & 0x1FFF));
@@ -387,7 +392,7 @@ static void report_memory(const struct pm_regs_x86_64 *r, bool trap)
   out("");
   out("KERNEL MEMORY: free pages=%llu", U64(pmm_free_bytes() / 4096));
   translate("RIP", r->cr3, r->rip);
-  if (trap && r->vector == 14)
+  if (trap && (r->vector == 14 || r->vector == 8))
     translate("CR2", r->cr3, r->cr2);
   if (!kernel_addr(r->rsp))
   {
