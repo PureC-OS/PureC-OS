@@ -1,4 +1,5 @@
 #include "../../fs/vfs/vfs.h"
+#include "../../fs/vfs/rootfs.h"
 #include <acpi/acpi.h>
 #include "../../drivers/net/iwx/iwx.h"
 #include "../../io/swap.h"
@@ -31,13 +32,21 @@ void init_process_start(void)
   /* Создание процесса инициализации 
    * если не удалось создать процесс, то паника ну бля просто вот так 
    */
-  int32_t init_pid = process_spawn_module("/bin/init", "");
+  const char *pid1_path = "/bin/init";
+  struct file_stat_info emergency_info;
+  if (rootfs_failed() && vfs_stat("/sbin/emergency", &emergency_info) >= 0)
+  {
+    pid1_path = "/sbin/emergency";
+    klogf(KLOG_ERROR, "rootfs: root filesystem unavailable (%s), starting the emergency shell",
+          rootfs_status_name(rootfs_status()));
+  }
+  int32_t init_pid = process_spawn_module(pid1_path, "");
   if (init_pid != 1)
   {
     /* Ну вот тут как раз делаем панику 
      * Если init сдох сразу паника
      */
-    klogf(KLOG_ERROR, "process: /bin/init returned pid=%d; expected 1", init_pid);
+    klogf(KLOG_ERROR, "process: %s returned pid=%d; expected 1", pid1_path, init_pid);
     /* Ну блять тут понятно 
      * Эта хуйня сразу будет в панеке
      */

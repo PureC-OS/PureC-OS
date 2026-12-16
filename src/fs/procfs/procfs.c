@@ -9,6 +9,7 @@
 #include <io/storage/storage_types.h>
 #include <io/swap.h>
 #include <kernel/ns/nsproxy.h>
+#include <fs/vfs/rootfs.h>
 #include <kernel/postmortem/region.h>
 #include <kernel/postmortem/sysrq.h>
 #include <kernel/process/scheduler.h>
@@ -159,6 +160,13 @@ static int32_t write_crashdump(const char *data, uint32_t length) {
   if (length >= 5 && memcmp(data, "clear", 5) == 0)
     pm_region_clear_dump();
   return (int32_t)length;
+}
+
+static void generate_rootfs(struct pbuf *out, uint32_t pid) {
+  (void)pid;
+  char text[256];
+  uint32_t n = rootfs_describe(text, sizeof(text));
+  emit_raw(out, text, n);
 }
 
 static void generate_empty(struct pbuf *out, uint32_t pid) {
@@ -478,7 +486,8 @@ static const struct proc_entry root_entries[] = {
     {"filesystems", generate_filesystems},
     {"partitions", generate_partitions},
     {"sysrq-trigger", generate_empty, sysrq_trigger},
-    {"crashdump", generate_crashdump, write_crashdump}};
+    {"crashdump", generate_crashdump, write_crashdump},
+    {"rootfs", generate_rootfs}};
 
 static const struct proc_entry pid_entries[] = {
     {"mounts", generate_mounts}, {"status", generate_pid_status}, {"name", generate_pid_name},

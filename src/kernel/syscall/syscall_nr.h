@@ -240,6 +240,7 @@
 #define SYS_UMOUNT2 237
 #define SYS_SETITIMER 238
 #define SYS_GETITIMER 239
+#define SYS_ROOT_RETRY 240
 
-#define SYS_NR 240
-#define SYS_MAX 239
+#define SYS_NR 241
+#define SYS_MAX 240

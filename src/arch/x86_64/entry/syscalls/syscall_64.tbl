@@ -238,3 +238,4 @@
 237	common	umount2	sys_umount2
 238	common	setitimer	sys_setitimer
 239	common	getitimer	sys_getitimer
+240	common	root_retry	sys_root_retry

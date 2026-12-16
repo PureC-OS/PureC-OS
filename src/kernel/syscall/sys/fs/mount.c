@@ -1,5 +1,7 @@
 #include <fs/vfs/vfs.h>
 #include <fs/vfs/vfs_path.h>
+#include <fs/vfs/rootfs.h>
+#include <lib/string.h>
 #include <kernel/process/process.h>
 #include "../common.h"
 
@@ -84,4 +86,39 @@ long sys_umount2(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   long result = vfs_umount_syscall(target, (uint32_t)a2);
   filesystem_syscall_unlock();
   return result;
+}
+
+long sys_root_retry(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
+         uint64_t a5, uint64_t a6)
+{
+  (void)a4;
+  (void)a5;
+  (void)a6;
+  if (!mount_admin())
+    return -KERR_PERM;
+  if (a2 && !writable((void *)(uintptr_t)a2, a3))
+    return -KERR_FAULT;
+  if (a1)
+  {
+    if (!readable_string((const char *)(uintptr_t)a1))
+      return -KERR_FAULT;
+    if (vfs_is_root_mounted())
+      return -KERR_BUSY;
+    if (!rootfs_set_uuid_override((const char *)(uintptr_t)a1))
+      return -KERR_INVAL;
+  }
+  if (!filesystem_syscall_acquire())
+    return -KERR_BUSY;
+  bool switched = syscall_root_retry();
+  filesystem_syscall_unlock();
+  if (a2 && a3)
+  {
+    char text[256];
+    uint32_t n = rootfs_describe(text, sizeof(text));
+    if (n >= a3)
+      n = (uint32_t)a3 - 1;
+    memcpy((void *)(uintptr_t)a2, text, n);
+    ((char *)(uintptr_t)a2)[n] = '\0';
+  }
+  return switched ? 0 : -KERR_NODEV;
 }
