@@ -3,7 +3,7 @@
 #include <drivers/serial/serial.h>
 #include <drivers/display/gop/include/fb.h>
 #include <kernel/syscall/syscall.h>
-#include <kernel/diagnostics/panic.h>
+#include <kernel/postmortem/bugcheck.h>
 #include <drivers/interrupts/timer.h>
 #include <kernel/process/scheduler.h>
 #include <kernel/process/process.h>
@@ -59,6 +59,16 @@ struct isr_regs {
     uint64_t vector, err;
     uint64_t rip, cs, rflags, rsp, ss;
 };
+
+static void trap_to_pm_regs(const struct isr_regs *f, uint64_t cr2, struct pm_regs_x86_64 *r){
+    arch_pm_capture_system(r);
+    r->rax=f->rax; r->rbx=f->rbx; r->rcx=f->rcx; r->rdx=f->rdx;
+    r->rsi=f->rsi; r->rdi=f->rdi; r->rbp=f->rbp; r->rsp=f->rsp;
+    r->r8=f->r8; r->r9=f->r9; r->r10=f->r10; r->r11=f->r11;
+    r->r12=f->r12; r->r13=f->r13; r->r14=f->r14; r->r15=f->r15;
+    r->rip=f->rip; r->rflags=f->rflags; r->cs=f->cs; r->ss=f->ss;
+    r->cr2=cr2; r->vector=f->vector; r->error_code=f->err;
+}
 
 static void deliver_timer_signals(struct isr_regs *regs, uint64_t cs){
     if((cs&3)!=3) return;
@@ -211,6 +221,11 @@ int syscall_entry_c(struct syscall_regs *regs) {
 
 static void isr_dispatch(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint64_t rflags, struct isr_regs *regs) {
     __atomic_fetch_add(&vector_counts[vector&0xFF],1,__ATOMIC_RELAXED);
+    if(vector==2 && ke_bugcheck_active()){
+        struct pm_regs_x86_64 pr;
+        trap_to_pm_regs(regs, arch_read_cr2(), &pr);
+        ke_bugcheck_park_cpu(&pr);
+    }
     if(vector==2 && smp_handle_nmi()) return;
     if(vector==SMP_SPURIOUS_VECTOR) return;
     if(vector==SMP_RESCHEDULE_VECTOR || vector==SMP_TIMER_VECTOR){
@@ -275,8 +290,9 @@ static void isr_dispatch(uint64_t vector, uint64_t err, uint64_t rip, uint64_t c
         scheduler_leave_kernel();
         return;
     }
-    kernel_panic_exception(vector, err, rip, cs, rflags, cr2,
-                           (const struct panic_registers*)regs);
+    struct pm_regs_x86_64 pr;
+    trap_to_pm_regs(regs, cr2, &pr);
+    ke_bugcheck_trap(BUGCHECK_SITE, &pr);
 }
 
 void isr_handler(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint64_t rflags, struct isr_regs *regs) {

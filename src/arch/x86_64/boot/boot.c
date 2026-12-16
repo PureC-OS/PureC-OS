@@ -15,7 +15,7 @@
 #include <kernel/core/kernel.h>
 #include <kernel/diagnostics/klog.h>
 #include <kernel/diagnostics/boot_diag.h>
-#include <kernel/diagnostics/panic.h>
+#include <kernel/postmortem/bugcheck.h>
 #include <lib/string.h>
 #include <arch/x86_64/boot/install_source.h>
 #include <fs/initramfs/initramfs.h>
@@ -282,10 +282,10 @@ void _start(void) {
     klog_init();
     boot_diag_checkpoint(BOOT_STAGE_ENTRY, "Limine _start reached");
     boot_diag_checkpoint(BOOT_STAGE_BOOT_PROTOCOL, "boot responses captured");
-    if(!gop_is_available()) kernel_panic("framebuffer driver initialization failed");
-    if(!hhdm_request.response) kernel_panic("Limine HHDM response is missing");
-    if(!kernel_address_request.response) kernel_panic("Limine kernel address response is missing");
-    if(!memmap_response_ptr) kernel_panic("Limine memory map response is missing");
+    if(!gop_is_available()) BUGCHECK(BUGCHECK_BOOT_FRAMEBUFFER_INIT_FAILED, "framebuffer driver initialization failed");
+    if(!hhdm_request.response) BUGCHECK(BUGCHECK_BOOT_HHDM_MISSING, "Limine HHDM response is missing");
+    if(!kernel_address_request.response) BUGCHECK(BUGCHECK_BOOT_KERNEL_ADDRESS_MISSING, "Limine kernel address response is missing");
+    if(!memmap_response_ptr) BUGCHECK(BUGCHECK_BOOT_MEMMAP_MISSING, "Limine memory map response is missing");
     if(fb_ptr->bpp==32) boot_diag_checkpoint(BOOT_STAGE_FRAMEBUFFER, "32-bpp framebuffer validated");
     else boot_diag_checkpoint(BOOT_STAGE_FRAMEBUFFER, "framebuffer validated (non-32 bpp)");
     klog(KLOG_OK, "Limine boot: 64-bit long mode, paging enabled");
@@ -328,5 +328,5 @@ void _start(void) {
     boot_diag_checkpoint(BOOT_STAGE_KERNEL_MAIN, "calling kernel_main");
     kernel_main(fb_ptr);
 
-    kernel_panic("kernel_main returned unexpectedly");
+    BUGCHECK(BUGCHECK_BOOT_KERNEL_MAIN_RETURNED, "kernel_main returned unexpectedly");
 }

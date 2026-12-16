@@ -6,7 +6,7 @@
 #include <arch/x86_64/lapic.h>
 #include <kernel/diagnostics/klog.h>
 #include <kernel/diagnostics/ksym.h>
-#include <kernel/diagnostics/panic.h>
+#include <kernel/postmortem/bugcheck.h>
 #include <kernel/sched/sched.h>
 #include <kernel/smp/smp.h>
 #include <lib/string.h>
@@ -172,11 +172,11 @@ static bool thread_stack_valid(const struct thread *thread)
 static void validate_switch_target(const struct thread *next)
 {
   if (!next)
-    kernel_panic("scheduler: null next thread");
+    BUGCHECK(BUGCHECK_SCHED_NULL_NEXT_THREAD, "scheduler picked a null thread");
   if (!thread_stack_valid(next))
-    kernel_panic("sched: bad RSP of switch target");
+    BUGCHECK(BUGCHECK_SCHED_BAD_SWITCH_STACK, "switch target has a bad RSP");
   if (!kernel_text_address_valid(((uint64_t *)next->rsp)[6]))
-    kernel_panic("sched: bad return address of switch target");
+    BUGCHECK(BUGCHECK_SCHED_BAD_SWITCH_RETURN, "switch target has a bad return address");
 }
 
 static void write_fs_base(uint64_t value)
@@ -389,7 +389,7 @@ void scheduler_preempt_enable(void)
   if (!rq->preempt_depth)
   {
     irq_restore(flags);
-    kernel_panic("sched: unbalanced preempt enable");
+    BUGCHECK(BUGCHECK_SCHED_UNBALANCED_PREEMPT, "unbalanced preempt enable");
   }
   rq->preempt_depth--;
   bool resched = rq->preempt_depth == 0 && rq->started &&
@@ -505,12 +505,12 @@ void scheduler_exit(void)
   spin_lock(&rq->lock);
   struct thread *t = rq->curr;
   if (t->idle)
-    kernel_panic("sched: idle cannot exit");
+    BUGCHECK(BUGCHECK_SCHED_IDLE_EXITED, "idle thread tried to exit");
   fair_update_curr(rq);
   fair_dequeue_curr(rq, t);
   t->state = THREAD_TERMINATED;
   __schedule(rq, false);
-  kernel_panic("sched: terminated thread resumed");
+  BUGCHECK(BUGCHECK_SCHED_DEAD_THREAD_RESUMED, "terminated thread resumed");
 }
 
 void scheduler_on_timer_interrupt(void)
@@ -616,7 +616,7 @@ void scheduler_init_cpu(void)
 {
   uint32_t id = percpu_cpu_id();
   if (id >= CPU_MAX_COUNT)
-    kernel_panic("sched: CPU has no per-cpu area");
+    BUGCHECK(BUGCHECK_SCHED_NO_PERCPU_AREA, "CPU has no per-cpu area");
   struct rq *rq = &sched_rqs[id];
   if (rq->initialized)
     return;

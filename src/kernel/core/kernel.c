@@ -14,7 +14,7 @@
 #include "../diagnostics/boot_diag.h"
 #include "../../arch/x86_64/mmio.h"
 #include "../../mm/oom.h"
-#include "../diagnostics/panic.h"
+#include "../postmortem/bugcheck.h"
 #include "../diagnostics/klog.h"
 #include "../syscall/syscall.h"
 #include "../process/process.h"
@@ -56,7 +56,7 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
   cpu_topology_init(smp_response_ptr);
   system_info_init(memmap_response_ptr);
   if (system_info_usable_ram_bytes() == 0)
-    kernel_panic("memory map contains no usable RAM");
+    BUGCHECK(BUGCHECK_MM_NO_USABLE_RAM, "memory map contains no usable RAM");
   klogf(KLOG_OK, "CPU detected: %s", system_info_cpu_name());
   klogf(KLOG_OK, "Usable RAM: %lu MB",
         system_info_usable_ram_bytes() / (1024 * 1024));
@@ -69,9 +69,9 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
 
   // Check if the physical memory manager is ready
   if (!pmm_is_ready())
-    kernel_panic("physical memory manager initialization failed");
+    BUGCHECK(BUGCHECK_MM_PMM_INIT_FAILED, "physical memory manager initialization failed");
   if (!kmalloc_init())
-    kernel_panic("kernel heap initialization failed");
+    BUGCHECK(BUGCHECK_MM_HEAP_INIT_FAILED, "kernel heap initialization failed");
   
   // Initialize the out-of-memory gate
   oom_init();
@@ -102,7 +102,7 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
   // Initialize the file system
   if (!vfs_mount_initramfs())
   // If the initramfs cannot be mounted, the system cannot continue
-    kernel_panic("cannot mount /boot/initramfs.cpio");
+    BUGCHECK(BUGCHECK_VFS_INITRAMFS_MOUNT_FAILED, "cannot mount /boot/initramfs.cpio");
   (void)kmod_load_initramfs_modules();
   
   vfs_selftest(); // Test the file system

@@ -12,7 +12,7 @@
 #include "../diagnostics/boot_diag.h"
 #include "../diagnostics/journal.h"
 #include "../diagnostics/klog.h"
-#include "../diagnostics/panic.h"
+#include "../postmortem/bugcheck.h"
 #include "../process/process.h"
 #include "../process/scheduler.h"
 #include "../smp/cpu.h"
@@ -41,7 +41,7 @@ void init_process_start(void)
     /* Ну блять тут понятно 
      * Эта хуйня сразу будет в панеке
      */
-    kernel_panic(init_pid < 0 ? process_last_spawn_error() : "init started with an invalid PID");
+    BUGCHECK_EX(BUGCHECK_PROC_INIT_START_FAILED, (uint64_t)(int64_t)init_pid, 0, 0, 0, "%s", init_pid < 0 ? process_last_spawn_error() : "init started with an invalid PID");
   }
 
   /* Если все заебися то мы в klog говорим ок

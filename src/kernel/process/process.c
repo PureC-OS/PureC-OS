@@ -17,7 +17,7 @@ static mutex_t process_mutex;
 #include "../../mm/vmm.h"
 #include "../../net/transport/tcp.h"
 #include "../diagnostics/klog.h"
-#include "../diagnostics/panic.h"
+#include "../postmortem/bugcheck.h"
 #include "../syscall/syscall.h"
 #include "../tty/tty.h"
 #include "../ipc/ipc.h"
@@ -1891,7 +1891,7 @@ static void process_terminate(int32_t status, int32_t signal)
   if (process)
   {
     if (process->pid == 1)
-      kernel_panic("PID 1 exited");
+      BUGCHECK(BUGCHECK_PROC_INIT_EXITED, "PID 1 exited");
     process->exit_code = status;
     process->term_signal = signal;
     process->runtime_ticks = scheduler_thread_runtime_ticks(process->thread_id);

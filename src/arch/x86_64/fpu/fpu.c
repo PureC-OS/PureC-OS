@@ -1,6 +1,6 @@
 #include "include/fpu.h"
 #include "../../../kernel/diagnostics/klog.h"
-#include "../../../kernel/diagnostics/panic.h"
+#include "../../../kernel/postmortem/bugcheck.h"
 #include "../../../lib/string.h"
 
 #define FPU_CR0_EM (1ULL << 2)
@@ -56,7 +56,7 @@ void fpu_init(void) {
      * It should be called once per CPU.
      */
     if (fpu_ready) return;
-    if (!fpu_init_cpu()) kernel_panic("CPU lacks FXSR/SSE, cannot run SSE userspace");
+    if (!fpu_init_cpu()) BUGCHECK(BUGCHECK_ARCH_NO_SSE, "CPU lacks FXSR/SSE, cannot run SSE userspace");
     __asm__ volatile("fxsave %0" : "=m"(fpu_template) :: "memory");
     fpu_ready = true;
     klog(KLOG_OK, "fpu: FXSR/SSE enabled, per-thread eager switching");
