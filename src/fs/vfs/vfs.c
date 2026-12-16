@@ -150,8 +150,7 @@ static void ensure_mounts(void) {
   (void)vfs_mount_replace("/kernel", &vfs_kernelfs_ops, 0, "kernelfs",
                           VFS_MOUNT_READ_ONLY);
   (void)vfs_mount_replace("/dev", &vfs_devfs_ops, 0, "devfs", 0);
-  (void)vfs_mount_replace("/proc", &vfs_procfs_ops, 0, "proc",
-                          VFS_MOUNT_READ_ONLY);
+  (void)vfs_mount_replace("/proc", &vfs_procfs_ops, 0, "proc", 0);
   (void)vfs_mount_replace("/sys", &vfs_sysfs_ops, 0, "sysfs",
                           VFS_MOUNT_READ_ONLY);
   log_mount("/kernel");
@@ -2068,7 +2067,6 @@ static int32_t make_super(const char *source, const char *fstype,
     destroy = vfs_tmpfs_destroy;
   } else if (strcmp(fstype, "proc") == 0 || strcmp(fstype, "procfs") == 0) {
     ops = &vfs_procfs_ops;
-    *flags |= VFS_MOUNT_READ_ONLY;
   } else if (strcmp(fstype, "sysfs") == 0) {
     ops = &vfs_sysfs_ops;
     *flags |= VFS_MOUNT_READ_ONLY;
