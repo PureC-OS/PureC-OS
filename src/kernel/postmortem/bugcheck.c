@@ -2,8 +2,8 @@
 #include <acpi/acpi.h>
 #include <stdarg.h>
 #include "bugcheck.h"
-#include "panic_qr.h"
-#include "panic_screen.h"
+#include "panic/drm/panic_qr.h"
+#include "panic/drm/panic_screen.h"
 #include "../../arch/x86_64/gdt/include/gdt.h"
 #include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/interrupts/timer.h"

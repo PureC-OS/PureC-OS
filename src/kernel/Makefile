@@ -128,9 +128,9 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/diagnostics/klog_disk.c \
 	kernel/diagnostics/boot_diag.c \
 	kernel/diagnostics/ksym.c \
-	kernel/postmortem/qr.c \
-	kernel/postmortem/panic_qr.c \
-	kernel/postmortem/panic_screen.c \
+	kernel/postmortem/panic/drm/qr.c \
+	kernel/postmortem/panic/drm/panic_qr.c \
+	kernel/postmortem/panic/drm/panic_screen.c \
 	kernel/postmortem/bugcheck_codes.c \
 	kernel/postmortem/bugcheck.c \
 	kernel/postmortem/sysrq.c \

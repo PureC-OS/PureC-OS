@@ -337,14 +337,14 @@ test-ksym:
 test-qr-encode:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) $(HOST_TEST_FLAGS) -I$(ROOT_DIR)/src/kernel/diagnostics \
-		tests/qr_encode_test.c src/kernel/postmortem/qr.c \
+		tests/qr_encode_test.c src/kernel/postmortem/panic/drm/qr.c \
 		-o $(BIN_DIR)/tests/qr_encode_test
 	$(BIN_DIR)/tests/qr_encode_test
 
 test-qr-decode:
 	@mkdir -p $(BIN_DIR)/tests
 	$(HOST_CC) $(HOST_TEST_FLAGS) -I$(ROOT_DIR)/src \
-		tests/qr_dump.c src/kernel/postmortem/qr.c \
+		tests/qr_dump.c src/kernel/postmortem/panic/drm/qr.c \
 		-o $(BIN_DIR)/tests/qr_dump
 	python3 tests/qr_decode_test.py --tool $(BIN_DIR)/tests/qr_dump $(QR_DECODE_ARGS)
 
