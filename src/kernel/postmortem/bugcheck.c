@@ -344,12 +344,17 @@ static void symbol_text(uint64_t addr, char *buf, uint32_t cap)
     copy_str(buf, cap, "??");
 }
 
-static void report_trace(uint64_t rbp)
+static void report_trace(uint64_t rip, uint64_t rbp)
 {
   out("");
   out("KERNEL STACK TRACE:");
   int printed = 0;
   char sym[96];
+  if (rip >= 0xffffffff80000000ULL)
+  {
+    symbol_text(rip, sym, sizeof(sym));
+    out("  [RIP] 0x%016llx  %s", U64(rip), sym);
+  }
   for (int depth = 0; depth < 20 && kernel_addr(rbp); depth++)
   {
     volatile uint64_t *frame = (volatile uint64_t *)(uintptr_t)rbp;
@@ -440,7 +445,7 @@ static __attribute__((noreturn)) void bc_run(void)
   bool user = (me->flags & PM_REGS_USER_MODE) != 0;
   if (user)
     out("User RIP above; kernel trace starts in the bugcheck handler.");
-  report_trace(user ? arch_get_fp() : r->rbp);
+  report_trace(user ? 0 : r->rip, user ? arch_get_fp() : r->rbp);
   report_memory(r, trap);
   report_other_cpus();
   panic_qr_show(pm->message[0] ? pm->message : bugcheck_code_name(pm->code), pm->file,
