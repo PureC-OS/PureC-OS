@@ -131,6 +131,11 @@ static bool build_tables(struct pm_region_header *h)
 static void check_last_dump(void)
 {
   const struct pm_dump_header *dh = (const struct pm_dump_header *)(region + PM_OFF_DUMP);
+  const struct pm_region_header *h = (const struct pm_region_header *)region;
+  klogf(KLOG_INFO, "postmortem: previous region magic=0x%llx seq=%llu, dump magic=0x%llx size=%llu records=%u",
+        (unsigned long long)h->magic, (unsigned long long)h->dump_sequence,
+        (unsigned long long)dh->magic, (unsigned long long)dh->total_size,
+        (unsigned int)dh->record_count);
   if (dh->magic != PM_DUMP_MAGIC || dh->abi_version != PM_ABI_VERSION ||
       dh->header_size != sizeof(*dh) || dh->total_size < sizeof(*dh) ||
       dh->total_size > PM_REGION_SIZE - PM_OFF_DUMP)
