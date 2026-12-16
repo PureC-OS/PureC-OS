@@ -3,6 +3,7 @@ include $(ROOT_DIR)/mk/toolchain.mk
 include $(ROOT_DIR)/src/kernel/kconfig
 KMEM_DEBUG ?= 0
 BUGCHECK_REBOOT_SECONDS ?= 15
+BUGCHECK_SYSRQ ?= 1
 ifneq ($(KERNEL_ARCH),$(ARCH))
 $(error KERNEL_ARCH=$(KERNEL_ARCH) does not match ARCH=$(ARCH))
 endif
@@ -42,7 +43,7 @@ CPPFLAGS += -I$(ATH9K_DIR)/include
 DOT11_DIR := $(ROOT_DIR)/src/net/802.11
 CPPFLAGS += -I$(DOT11_DIR)/include -I$(ROOT_DIR)/src
 CPPFLAGS += -DKMEM_DEBUG=$(KMEM_DEBUG)
-CPPFLAGS += -DBUGCHECK_REBOOT_SECONDS=$(BUGCHECK_REBOOT_SECONDS)
+CPPFLAGS += -DBUGCHECK_REBOOT_SECONDS=$(BUGCHECK_REBOOT_SECONDS) -DBUGCHECK_SYSRQ=$(BUGCHECK_SYSRQ)
 
 C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/core/kernel.c \
@@ -132,6 +133,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/postmortem/panic_screen.c \
 	kernel/postmortem/bugcheck_codes.c \
 	kernel/postmortem/bugcheck.c \
+	kernel/postmortem/sysrq.c \
 	drivers/input/keyboard.c \
 	drivers/input/hid_keymap.c \
 	drivers/pci/pci.c \

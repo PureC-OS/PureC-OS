@@ -9,6 +9,7 @@
 #include <io/storage/storage_types.h>
 #include <io/swap.h>
 #include <kernel/ns/nsproxy.h>
+#include <kernel/postmortem/sysrq.h>
 #include <kernel/process/scheduler.h>
 #include <kernel/process/process.h>
 #include <kernel/smp/cpu.h>
@@ -28,15 +29,19 @@ struct pbuf {
 
 typedef void (*generator_fn)(struct pbuf *out, uint32_t pid);
 
+typedef int32_t (*writer_fn)(const char *data, uint32_t length);
+
 struct proc_entry {
   const char *name;
   generator_fn generate;
+  writer_fn write;
 };
 
 struct procfs_file {
   uint32_t length;
   uint32_t position;
   struct ns_common *ns;
+  writer_fn write;
   char *data;
 };
 
@@ -122,6 +127,11 @@ static void emit(struct pbuf *out, const char *format, ...) {
   va_end(again);
   if (written > 0)
     out->length += (uint32_t)written;
+}
+
+static void generate_empty(struct pbuf *out, uint32_t pid) {
+  (void)out;
+  (void)pid;
 }
 
 static void generate_version(struct pbuf *out, uint32_t pid) {
@@ -434,7 +444,8 @@ static const struct proc_entry root_entries[] = {
     {"stat", generate_stat},
     {"mounts", generate_mounts},         {"interrupts", generate_interrupts},
     {"filesystems", generate_filesystems},
-    {"partitions", generate_partitions}};
+    {"partitions", generate_partitions},
+    {"sysrq-trigger", generate_empty, sysrq_trigger}};
 
 static const struct proc_entry pid_entries[] = {
     {"mounts", generate_mounts}, {"status", generate_pid_status}, {"name", generate_pid_name},
@@ -448,6 +459,7 @@ enum node_kind { NODE_NONE, NODE_ROOT, NODE_KERNEL_DIR, NODE_FILE, NODE_PID_DIR,
 struct node {
   enum node_kind kind;
   generator_fn generate;
+  writer_fn write;
   uint32_t pid;
   uint32_t ns_type;
   bool kernel;
@@ -468,7 +480,7 @@ static bool parse_pid(const char *text, uint32_t *pid, uint32_t *length) {
 }
 
 static struct node lookup_kthread(const char *name) {
-  struct node node = {NODE_NONE, 0, 0, 0, true};
+  struct node node = {.kind = NODE_NONE, .kernel = true};
   if (!name[0]) {
     node.kind = NODE_KERNEL_DIR;
     return node;
@@ -495,7 +507,7 @@ static struct node lookup_kthread(const char *name) {
 }
 
 static struct node lookup(const char *path) {
-  struct node node = {NODE_NONE, 0, 0, 0, false};
+  struct node node = {.kind = NODE_NONE, .kernel = false};
   if (!path || path[0] != '/')
     return node;
   if (!path[1]) {
@@ -551,6 +563,7 @@ static struct node lookup(const char *path) {
     if (strcmp(name, root_entries[i].name) == 0) {
       node.kind = NODE_FILE;
       node.generate = root_entries[i].generate;
+      node.write = root_entries[i].write;
       return node;
     }
   return node;
@@ -602,6 +615,7 @@ static int32_t procfs_open(void *context, const char *path) {
   file->data = out.data;
   file->length = out.length;
   file->ns = ns;
+  file->write = node.write;
   files[slot] = file;
   return (int32_t)slot;
 }
@@ -625,6 +639,27 @@ static int32_t procfs_read(void *context, int32_t descriptor, void *buffer,
   memcpy(buffer, file->data + file->position, amount);
   file->position += amount;
   return (int32_t)amount;
+}
+
+static int32_t procfs_pwrite(void *context, int32_t descriptor, uint64_t offset,
+                             const void *buffer, uint32_t count) {
+  (void)context;
+  (void)offset;
+  struct procfs_file *file = get_file(descriptor);
+  if (!file)
+    return FS_ERROR_INVALID;
+  if (!file->write)
+    return FS_ERROR_READ_ONLY;
+  return file->write((const char *)buffer, count);
+}
+
+static int32_t procfs_fsize(void *context, int32_t descriptor, uint64_t *size) {
+  (void)context;
+  struct procfs_file *file = get_file(descriptor);
+  if (!file)
+    return FS_ERROR_INVALID;
+  *size = file->length;
+  return 0;
 }
 
 static int64_t procfs_seek(void *context, int32_t descriptor, int64_t offset,
@@ -781,6 +816,8 @@ const struct vfs_fs_ops vfs_procfs_ops = {
     .open = procfs_open,
     .read = procfs_read,
     .seek = procfs_seek,
+    .pwrite = procfs_pwrite,
+    .fsize = procfs_fsize,
     .close = procfs_close,
     .stat = procfs_stat,
     .list = procfs_list,
