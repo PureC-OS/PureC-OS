@@ -1,9 +1,9 @@
 #include "panic_qr.h"
 #include "../../drivers/display/gop/include/gop.h"
-#include "boot_diag.h"
-#include "build_stamp.h"
-#include "klog.h"
-#include "ksym.h"
+#include "../diagnostics/boot_diag.h"
+#include "../diagnostics/build_stamp.h"
+#include "../diagnostics/klog.h"
+#include "../diagnostics/ksym.h"
 #include "qr.h"
 #include <stdbool.h>
 #include <stddef.h>
