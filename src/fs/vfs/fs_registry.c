@@ -1,10 +1,11 @@
 #include "fs_registry.h"
-#include <arch/x86_64/boot/boot_options.h>
 #include "../../kernel/devices/device_manager.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../io/storage/block_device.h"
 #include "../../kernel/sync/mutex.h"
+#include "../../lib/format.h"
 #include "../../lib/string.h"
+#include "rootfs.h"
 #include "../../mm/kmalloc.h"
 
 #define FS_MODULE_PATH_PREFIX "/lib/modules/"
@@ -339,11 +340,17 @@ void fs_instances_tick(void) {
       d->tick_global();
 }
 
+static void ksnprintf_device(char *out, uint32_t cap, const char *device, uint32_t number) {
+  kformat(out, cap, "%s partition %u", device, number);
+}
+
 struct discover {
   struct fs_driver *driver;
   struct fs_source base;
   const uint8_t *uuid;
   struct fs_instance *result;
+  bool uuid_matched;
+  char matched_device[32];
 };
 
 static struct fs_instance *discover_candidate(struct discover *d,
@@ -359,6 +366,10 @@ static struct fs_instance *discover_candidate(struct discover *d,
       continue;
     if (d->uuid && memcmp(found, d->uuid, 16) != 0)
       continue;
+    if (d->uuid && !d->uuid_matched) {
+      d->uuid_matched = true;
+      ksnprintf_device(d->matched_device, sizeof(d->matched_device), candidate.device, p->number);
+    }
     struct fs_instance *instance = fs_instance_get(driver, &candidate, 0);
     if (instance && d->uuid)
       klogf(KLOG_OK, "%s: root UUID found on %s partition %u", driver->name,
@@ -422,15 +433,10 @@ static bool parse_uuid(const char *text, uint8_t out[16]) {
   return n == 16 && (end == '\0' || end == ' ' || end == '\t');
 }
 
-static bool cmdline_root_uuid(uint8_t out[16]) {
-  const char *cmd = boot_cmdline();
-  static const char key[] = "root=UUID=";
-  if (!cmd)
-    return false;
-  for (const char *p = cmd; *p; p++)
-    if ((p == cmd || p[-1] == ' ' || p[-1] == '\t') &&
-        strncmp(p, key, sizeof(key) - 1) == 0)
-      return parse_uuid(p + sizeof(key) - 1, out);
+static bool any_probe_driver(void) {
+  for (struct fs_driver *d = drivers; d; d = d->next)
+    if (d->probe)
+      return true;
   return false;
 }
 
@@ -480,10 +486,25 @@ struct fs_instance *fs_instance_get_esp(struct fs_driver *driver,
 
 struct fs_instance *fs_instance_probe_root(void) {
   uint8_t uuid[16];
-  if (!cmdline_root_uuid(uuid))
+  const char *text = rootfs_uuid_text();
+  if (!text[0]) {
+    rootfs_set_status(ROOTFS_LIVE, "no root=UUID= on the kernel command line");
     return 0;
-  if (!block_device_init())
+  }
+  if (!parse_uuid(text, uuid)) {
+    rootfs_set_status(ROOTFS_BAD_PARAM, "root=UUID= is not a valid UUID");
     return 0;
+  }
+  if (!block_device_init() || !block_device_count()) {
+    rootfs_set_status(ROOTFS_NO_DISKS, "no block devices were detected");
+    return 0;
+  }
+  if (!any_probe_driver()) {
+    rootfs_set_status(ROOTFS_NO_FS_DRIVER, "no filesystem module is loaded (ext2.so missing from the initramfs?)");
+    return 0;
+  }
+  bool matched = false;
+  char matched_device[32] = "";
   uint32_t count = block_device_count();
   for (uint32_t index = 0; index < count; index++) {
     struct storage_device_info info;
@@ -496,8 +517,20 @@ struct fs_instance *fs_instance_probe_root(void) {
     (void)block_partition_scan(index, discover_visit, &d);
     if (d.result)
       return d.result;
+    if (d.uuid_matched && !matched) {
+      matched = true;
+      memcpy(matched_device, d.matched_device, sizeof(matched_device));
+    }
   }
-  klog(KLOG_WARN, "fs: root=UUID not found, staying on initramfs");
+  if (matched) {
+    char detail[96];
+    kformat(detail, sizeof(detail), "found on %s, but the filesystem could not be mounted", matched_device);
+    rootfs_set_status(ROOTFS_MOUNT_FAILED, detail);
+  } else {
+    char detail[64];
+    kformat(detail, sizeof(detail), "searched %u disk(s)", count);
+    rootfs_set_status(ROOTFS_UUID_NOT_FOUND, detail);
+  }
   return 0;
 }
 
