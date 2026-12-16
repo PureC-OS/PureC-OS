@@ -6,6 +6,7 @@
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
 #include "../../mm/pmm.h"
+#include "../../mm/vmm.h"
 #include "../diagnostics/klog.h"
 
 #ifndef PM_REGION_BASE
@@ -20,6 +21,8 @@
 
 extern const uint8_t pm_mini_image_start[];
 extern const uint8_t pm_mini_image_end[];
+extern void pm_trampoline(uint64_t region_phys, uint64_t cr3, uint64_t stack_top,
+                          uint64_t entry_phys);
 
 static bool reserved;
 static bool ready;
@@ -72,7 +75,7 @@ static bool build_tables(struct pm_region_header *h)
   uint64_t limit = max_phys < 4 * GIB ? 4 * GIB : max_phys;
   limit = (limit + GIB - 1) & ~(GIB - 1);
   uint64_t pd_count = limit / GIB;
-  uint64_t pd_max = PM_TABLES_MAX / 4096 - 2;
+  uint64_t pd_max = PM_TABLES_MAX / 4096 - 5;
   if (pd_count > pd_max)
   {
     pd_count = pd_max;
@@ -99,6 +102,27 @@ static bool build_tables(struct pm_region_header *h)
       pds[g * 512 + i] = pa | flags;
     }
   }
+  uint64_t tva = (uint64_t)(uintptr_t)pm_trampoline;
+  uint64_t tpa = vmm_translate(arch_read_cr3(), tva);
+  if (!tpa || (tva & 0xFFF))
+  {
+    klog(KLOG_WARN, "postmortem: trampoline page is not mapped, crash dumps disabled");
+    return false;
+  }
+  uint64_t *tr_pdpt = pds + pd_count * 512;
+  uint64_t *tr_pd = tr_pdpt + 512;
+  uint64_t *tr_pt = tr_pd + 512;
+  uint64_t tr_phys = tables_phys + (2 + pd_count) * 4096;
+  if (((tva >> 39) & 511) == 0 || ((tva >> 39) & 511) == ((hhdm >> 39) & 511))
+  {
+    klog(KLOG_WARN, "postmortem: trampoline collides with the identity map, crash dumps disabled");
+    return false;
+  }
+  memset(tr_pdpt, 0, 3 * 4096);
+  pml4[(tva >> 39) & 511] = tr_phys | 3;
+  tr_pdpt[(tva >> 30) & 511] = (tr_phys + 4096) | 3;
+  tr_pd[(tva >> 21) & 511] = (tr_phys + 2 * 4096) | 3;
+  tr_pt[(tva >> 12) & 511] = (tpa & ~0xFFFULL) | 1;
   h->identity_limit = limit;
   h->mini_cr3 = tables_phys;
   return true;
@@ -199,9 +223,8 @@ bool pm_region_enter(uint32_t reboot_seconds)
   if (!acpi_reset_register(&h->reset_space, &h->reset_addr, &h->reset_value, &h->reset_width))
     h->reset_space = PM_RESET_NONE;
 
-  typedef void (*kebugcheck_entry)(uint64_t region_phys, uint64_t cr3, uint64_t stack_top);
-  kebugcheck_entry entry = (kebugcheck_entry)(uintptr_t)(hhdm + PM_REGION_BASE + PM_OFF_IMAGE);
-  entry(PM_REGION_BASE, h->mini_cr3, PM_REGION_BASE + PM_OFF_STACK + PM_STACK_SIZE);
+  pm_trampoline(PM_REGION_BASE, h->mini_cr3, PM_REGION_BASE + PM_OFF_STACK + PM_STACK_SIZE,
+                     PM_REGION_BASE + PM_OFF_IMAGE);
   return false;
 }
 
