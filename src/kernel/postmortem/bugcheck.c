@@ -2,6 +2,7 @@
 #include <acpi/acpi.h>
 #include <stdarg.h>
 #include "bugcheck.h"
+#include "region.h"
 #include "panic/drm/panic_qr.h"
 #include "panic/drm/panic_screen.h"
 #include "../../arch/x86_64/gdt/include/gdt.h"
@@ -29,7 +30,7 @@
 #define PM_STORAGE_SIZE (sizeof(struct pm_info) + CPU_MAX_COUNT * sizeof(struct pm_cpu))
 
 static _Alignas(64) uint8_t pm_storage[PM_STORAGE_SIZE];
-static struct pm_info *const pm = (struct pm_info *)pm_storage;
+static struct pm_info *pm = (struct pm_info *)pm_storage;
 static uint32_t bc_owner = BC_NO_OWNER;
 static uint32_t bc_depth;
 
@@ -114,6 +115,9 @@ void ke_bugcheck_park_cpu(const struct pm_regs_x86_64 *regs)
 
 static __attribute__((noreturn)) void bc_restart(void)
 {
+  if (pm_region_enter(BUGCHECK_REBOOT_SECONDS))
+    arch_cpu_stop();
+  serial_write_string("bugcheck: dump kernel unavailable, no crash dump saved\n");
   if (BUGCHECK_REBOOT_SECONDS == 0)
     arch_cpu_stop();
   spin_seconds(BUGCHECK_REBOOT_SECONDS);
@@ -153,7 +157,10 @@ static void bc_begin(const struct bugcheck_site *site, uint32_t code, uint32_t k
   bc_depth = 1;
   uint32_t self = gdt_current_cpu_id();
 
-  memset(pm_storage, 0, sizeof(pm_storage));
+  uint32_t capacity = 0;
+  struct pm_info *area = pm_region_info(&capacity);
+  pm = area && capacity >= sizeof(pm_storage) ? area : (struct pm_info *)pm_storage;
+  memset(pm, 0, sizeof(pm_storage));
   pm->magic = PM_INFO_MAGIC;
   pm->abi_version = PM_ABI_VERSION;
   pm->size = (uint32_t)sizeof(pm_storage);

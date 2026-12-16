@@ -9,6 +9,7 @@
 #include <io/storage/storage_types.h>
 #include <io/swap.h>
 #include <kernel/ns/nsproxy.h>
+#include <kernel/postmortem/region.h>
 #include <kernel/postmortem/sysrq.h>
 #include <kernel/process/scheduler.h>
 #include <kernel/process/process.h>
@@ -127,6 +128,37 @@ static void emit(struct pbuf *out, const char *format, ...) {
   va_end(again);
   if (written > 0)
     out->length += (uint32_t)written;
+}
+
+static void emit_raw(struct pbuf *out, const void *data, uint32_t length) {
+  if (!out->data)
+    return;
+  if (out->capacity - out->length <= length) {
+    uint32_t capacity = out->length + length + 1;
+    char *grown = krealloc(out->data, capacity);
+    if (!grown)
+      return;
+    out->data = grown;
+    out->capacity = capacity;
+  }
+  memcpy(out->data + out->length, data, length);
+  out->length += length;
+  out->data[out->length] = '\0';
+}
+
+static void generate_crashdump(struct pbuf *out, uint32_t pid) {
+  (void)pid;
+  const struct pm_dump_header *dump = pm_region_last_dump();
+  if (dump && process_current_uid() == 0)
+    emit_raw(out, dump, (uint32_t)dump->total_size);
+}
+
+static int32_t write_crashdump(const char *data, uint32_t length) {
+  if (process_current_uid() != 0)
+    return FS_ERROR_DENIED;
+  if (length >= 5 && memcmp(data, "clear", 5) == 0)
+    pm_region_clear_dump();
+  return (int32_t)length;
 }
 
 static void generate_empty(struct pbuf *out, uint32_t pid) {
@@ -445,7 +477,8 @@ static const struct proc_entry root_entries[] = {
     {"mounts", generate_mounts},         {"interrupts", generate_interrupts},
     {"filesystems", generate_filesystems},
     {"partitions", generate_partitions},
-    {"sysrq-trigger", generate_empty, sysrq_trigger}};
+    {"sysrq-trigger", generate_empty, sysrq_trigger},
+    {"crashdump", generate_crashdump, write_crashdump}};
 
 static const struct proc_entry pid_entries[] = {
     {"mounts", generate_mounts}, {"status", generate_pid_status}, {"name", generate_pid_name},

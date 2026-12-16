@@ -15,6 +15,7 @@
 #include "../../arch/x86_64/mmio.h"
 #include "../../mm/oom.h"
 #include "../postmortem/bugcheck.h"
+#include "../postmortem/region.h"
 #include "../diagnostics/klog.h"
 #include "../syscall/syscall.h"
 #include "../process/process.h"
@@ -65,7 +66,9 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
   boot_diag_checkpoint(BOOT_STAGE_SYSTEM_INFO, "initializing physical memory");
 
   // Initialize the physical memory manager
+  pm_region_reserve(memmap_response_ptr, hhdm_offset_global);
   pmm_init(memmap_response_ptr, hhdm_offset_global);
+  pm_region_init();
 
   // Check if the physical memory manager is ready
   if (!pmm_is_ready())

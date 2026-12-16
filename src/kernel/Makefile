@@ -44,6 +44,7 @@ DOT11_DIR := $(ROOT_DIR)/src/net/802.11
 CPPFLAGS += -I$(DOT11_DIR)/include -I$(ROOT_DIR)/src
 CPPFLAGS += -DKMEM_DEBUG=$(KMEM_DEBUG)
 CPPFLAGS += -DBUGCHECK_REBOOT_SECONDS=$(BUGCHECK_REBOOT_SECONDS) -DBUGCHECK_SYSRQ=$(BUGCHECK_SYSRQ)
+CPPFLAGS += -DPM_REGION_BASE=$(PM_REGION_BASE)ULL -DPM_REGION_SIZE=$(PM_REGION_SIZE)ULL
 
 C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/core/kernel.c \
@@ -134,6 +135,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/postmortem/bugcheck_codes.c \
 	kernel/postmortem/bugcheck.c \
 	kernel/postmortem/sysrq.c \
+	kernel/postmortem/region.c \
 	drivers/input/keyboard.c \
 	drivers/input/hid_keymap.c \
 	drivers/pci/pci.c \
@@ -187,7 +189,7 @@ include $(ROOT_DIR)/src/fs/Makefile
 C_SOURCES += $(fs-y)
 
 CPP_SOURCES :=
-ASM_SOURCES := $(ARCH_ASM_SOURCES)
+ASM_SOURCES := $(ARCH_ASM_SOURCES) kernel/postmortem/pm_image.asm
 C_OBJECTS := $(C_SOURCES:%.c=$(OBJ_DIR)/%.o)
 CPP_OBJECTS := $(CPP_SOURCES:%.cpp=$(OBJ_DIR)/%.o)
 ASM_OBJECTS := $(ASM_SOURCES:%.asm=$(OBJ_DIR)/%.asm.o)
@@ -238,6 +240,15 @@ $(TARGET): $(OBJECTS) $(LINKER_SCRIPT)
 	@echo "kernel.map: $$(wc -l < $(KERNEL_MAP)) symbols -> $(KERNEL_MAP)"
 	@echo "ld map: $(KERNEL_LD_MAP)"
 	@if [ ! -f $(FALLBACK) ]; then cp $@ $(FALLBACK); fi
+
+PM_MINI_DIR := $(BIN_DIR)/obj/kernel/postmortem/mini
+PM_MINI_BIN := $(PM_MINI_DIR)/bugcheck.bin
+
+$(PM_MINI_BIN): force
+	@$(MAKE) -C $(ROOT_DIR)/src/kernel/postmortem/kernel
+
+$(OBJ_DIR)/kernel/postmortem/pm_image.asm.o: $(PM_MINI_BIN)
+$(OBJ_DIR)/kernel/postmortem/pm_image.asm.o: ARCH_NASM_FLAGS += -i$(PM_MINI_DIR)/
 
 $(IO_OBJECT): force
 	@$(MAKE) -C $(ROOT_DIR)/src/io
