@@ -19,6 +19,7 @@ ARCH_C_SOURCES := \
 	arch/x86_64/cpuidle.c \
 	arch/x86_64/pat.c \
 	arch/x86_64/smp.c \
+	arch/x86_64/postmortem.c \
 	arch/x86_64/pic.c \
 	arch/x86_64/timer.c \
 	arch/x86_64/entry/syscall_64.c \

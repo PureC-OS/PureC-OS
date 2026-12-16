@@ -10,6 +10,8 @@
 #error "unsupported architecture"
 #endif
 
+struct pm_regs_x86_64;
+void arch_pm_capture_system(struct pm_regs_x86_64 *regs);
 void arch_cpu_name(char *name, size_t capacity);
 void arch_cpu_brand_string(char brand[49]);
 uint64_t arch_cpuid_tsc_hz(void);
