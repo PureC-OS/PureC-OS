@@ -47,7 +47,7 @@ bool mutex_trylock(mutex_t *mutex) {
 void mutex_unlock(mutex_t *mutex) {
   uint64_t flags = spin_lock_irqsave(&mutex->waiters.lock);
   if (mutex->owner != caller() || !mutex->depth)
-    BUGCHECK_EX(BUGCHECK_SYNC_MUTEX_BAD_OWNER, m, 0, 0, 0, "mutex released by a non-owner");
+    BUGCHECK_EX(BUGCHECK_SYNC_MUTEX_BAD_OWNER, (uintptr_t)mutex, mutex->owner, caller(), mutex->depth, "mutex released by a non-owner");
   if (--mutex->depth == 0) {
     mutex->owner = 0;
     wait_queue_wake_one_locked(&mutex->waiters);

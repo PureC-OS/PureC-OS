@@ -161,7 +161,8 @@ static void bc_begin(const struct bugcheck_site *site, uint32_t code, uint32_t k
   pm->kind = kind;
   pm->code = code;
   pm->cpu = self;
-  pm->time_ns = (uint64_t)(((unsigned __int128)arch_read_timestamp() * 1000000000ULL) / tsc_hz());
+  uint64_t tsc = arch_read_timestamp(), hz = tsc_hz();
+  pm->time_ns = tsc / hz * 1000000000ULL + tsc % hz * 1000000000ULL / hz;
   pm->line = (uint32_t)site->line;
   copy_str(pm->build_uuid, sizeof(pm->build_uuid), kernel_build_uuid);
   copy_str(pm->build_time, sizeof(pm->build_time), kernel_build_time);
