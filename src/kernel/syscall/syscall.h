@@ -795,6 +795,7 @@ struct syscall_regs {
 };
 
 void syscall_init(void);
+bool syscall_root_retry(void);
 int64_t syscall_handler(struct syscall_regs *regs);
 int64_t do_syscall_64(struct syscall_regs *regs);
 long x64_sys_call(const struct syscall_regs *regs, uint64_t nr);
