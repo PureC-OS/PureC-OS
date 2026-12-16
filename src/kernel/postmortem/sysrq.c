@@ -13,6 +13,12 @@ static void sysrq_null_deref(void)
   *p = 0xDEADBEEF;
 }
 
+static __attribute__((noreturn)) void sysrq_double_fault(void)
+{
+  __asm__ volatile("mov $0x1000, %%rsp\n\tpush %%rax" ::: "memory");
+  __builtin_unreachable();
+}
+
 int32_t sysrq_trigger(const char *data, uint32_t length)
 {
   if (!BUGCHECK_SYSRQ)
@@ -29,6 +35,8 @@ int32_t sysrq_trigger(const char *data, uint32_t length)
     case 'n':
       sysrq_null_deref();
       break;
+    case 'd':
+      sysrq_double_fault();
     default:
       break;
     }
