@@ -148,6 +148,25 @@ struct pm_record
   uint64_t addr;
 };
 
+#define PM_RECORD_ALIGN 16ULL
+
+static inline uint64_t pm_record_align(uint64_t offset)
+{
+  return (offset + PM_RECORD_ALIGN - 1) & ~(PM_RECORD_ALIGN - 1);
+}
+
+static inline const struct pm_record *pm_dump_record(const struct pm_dump_header *dh, uint64_t *offset)
+{
+  uint64_t at = pm_record_align(*offset ? *offset : sizeof(*dh));
+  if (at + sizeof(struct pm_record) > dh->total_size)
+    return 0;
+  const struct pm_record *r = (const struct pm_record *)((const uint8_t *)dh + at);
+  if (r->size > dh->total_size - at - sizeof(*r))
+    return 0;
+  *offset = at + sizeof(*r) + r->size;
+  return r;
+}
+
 static inline uint32_t pm_crc32(uint32_t crc, const void *data, uint64_t len)
 {
   const uint8_t *p = (const uint8_t *)data;

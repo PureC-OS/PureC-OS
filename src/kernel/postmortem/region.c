@@ -147,8 +147,9 @@ static void check_last_dump(void)
     return;
   }
   last_dump = dh;
-  const struct pm_record *r = (const struct pm_record *)(dh + 1);
-  if (dh->record_count && r->type == PM_REC_INFO && r->size >= sizeof(struct pm_info))
+  uint64_t offset = 0;
+  const struct pm_record *r = pm_dump_record(dh, &offset);
+  if (r && r->type == PM_REC_INFO && r->size >= sizeof(struct pm_info))
   {
     const struct pm_info *pm = (const struct pm_info *)(r + 1);
     klogf(KLOG_WARN, "postmortem: crash dump #%llu from previous boot: STOP 0x%08x %s (%s), %llu bytes",

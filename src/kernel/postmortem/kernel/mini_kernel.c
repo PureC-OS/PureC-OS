@@ -158,7 +158,7 @@ static uint64_t room(void)
 
 static struct pm_record *rec_begin(uint32_t type, uint32_t cpu, uint64_t addr)
 {
-  dump_cur = (uint8_t *)(((uintptr_t)dump_cur + 15) & ~(uintptr_t)15);
+  dump_cur = (uint8_t *)(uintptr_t)pm_record_align((uint64_t)(uintptr_t)dump_cur);
   if (room() < sizeof(struct pm_record))
     return 0;
   struct pm_record *r = (struct pm_record *)dump_cur;
