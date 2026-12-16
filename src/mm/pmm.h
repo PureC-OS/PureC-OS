@@ -6,6 +6,7 @@
 
 #define PMM_PAGE_SIZE 4096ULL
 
+void pmm_exclude_range(uint64_t physical_base, uint64_t size);
 void pmm_init(const struct limine_memmap_response *memory_map,
               uint64_t hhdm_offset);
 typedef uint64_t (*pmm_reclaim_fn)(uint64_t want_pages);

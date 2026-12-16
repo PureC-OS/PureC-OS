@@ -44,3 +44,4 @@ uint64_t klog_uptime_us(void);
 #define KLOG_DEBUG_FG 0x6C7086 // Debug color
 #define KLOG_TIME_FG 0x9399B2 // Time color
 void klog_panic_mode(void); // Enter panic mode
+void klog_ring_info(uint64_t *ring_va, uint64_t *ring_size, uint64_t *ring_pos);

@@ -46,6 +46,14 @@ static bool frame_is_used(uint64_t frame) {
   return (frame_bitmap[frame >> 3] & (uint8_t)(1U << (frame & 7))) != 0;
 }
 
+static uint64_t excluded_base;
+static uint64_t excluded_end;
+
+void pmm_exclude_range(uint64_t physical_base, uint64_t size) {
+  excluded_base = physical_base & ~(PMM_PAGE_SIZE - 1);
+  excluded_end = (physical_base + size + PMM_PAGE_SIZE - 1) & ~(PMM_PAGE_SIZE - 1);
+}
+
 void pmm_init(const struct limine_memmap_response *memory_map,
               uint64_t hhdm_offset) {
   ready = false;
@@ -77,6 +85,8 @@ void pmm_init(const struct limine_memmap_response *memory_map,
     for (uint64_t address = begin; address < end; address += PMM_PAGE_SIZE) {
       uint64_t frame = address / PMM_PAGE_SIZE;
       if (frame == 0 || !frame_is_used(frame))
+        continue;
+      if (address >= excluded_base && address < excluded_end)
         continue;
       clear_frame(frame);
       free_frames++;
@@ -379,6 +389,8 @@ uint64_t pmm_release_range(uint64_t physical_base, uint64_t size) {
     for (uint64_t address = begin; address < end; address += PMM_PAGE_SIZE) {
       uint64_t frame = address / PMM_PAGE_SIZE;
       if (frame == 0 || frame >= frame_limit || !frame_is_used(frame))
+        continue;
+      if (address >= excluded_base && address < excluded_end)
         continue;
       if (frame_refs)
         frame_refs[frame] = 0;

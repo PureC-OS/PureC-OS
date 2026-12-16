@@ -751,6 +751,13 @@ uint32_t klog_read_since(uint64_t *cursor, char *buffer, uint32_t capacity,
   return amount;
 }
 
+void klog_ring_info(uint64_t *ring_va, uint64_t *ring_size, uint64_t *ring_pos)
+{
+  *ring_va = (uint64_t)(uintptr_t)klog_ring;
+  *ring_size = KLOG_RING_SIZE;
+  *ring_pos = klog_ring_pos;
+}
+
 uint64_t klog_total_bytes(void)
 {
   LOG_SCOPE;
