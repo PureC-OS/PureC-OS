@@ -819,6 +819,15 @@ int32_t vfs_read(int32_t descriptor, void *buffer, uint32_t count) {
   return (int32_t)amt;
 }
 
+static bool truncate_is_noop(const char *path) {
+  MUTEX_SCOPE(&vfs_mutex);
+  struct vfs_resolved resolved;
+  if (resolve(path, &resolved) < 0)
+    return false;
+  const struct vfs_fs_ops *ops = resolved.mount->ops;
+  return !ops->write_file && ops->pwrite;
+}
+
 int32_t vfs_open_flags(const char *path, uint32_t flags) {
   if (flags & 0400000U) {
     struct file_stat_ex link_info;
@@ -844,7 +853,7 @@ int32_t vfs_open_flags(const char *path, uint32_t flags) {
     int32_t created = vfs_create_file(path);
     if (created < 0)
       return created;
-  } else if (truncate) {
+  } else if (truncate && !truncate_is_noop(path)) {
     int32_t cleared = vfs_write_file(path, "", 0);
     if (cleared < 0)
       return cleared;
