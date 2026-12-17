@@ -57,7 +57,11 @@ static void report_memory(void)
     uint64_t usable = 0;
     for (uint64_t i = 0; i < mm->entry_count; i++) {
         struct limine_memmap_entry *e = mm->entries[i];
-        kprintf("  %016lx-%016lx %s\n", e->base, e->base + e->length, memmap_type_name(e->type));
+        const char *name = memmap_type_name(e->type);
+        if (name[0] == '?')
+            kprintf("  %016lx-%016lx type %lu\n", e->base, e->base + e->length, e->type);
+        else
+            kprintf("  %016lx-%016lx %s\n", e->base, e->base + e->length, name);
         if (e->type == LIMINE_MEMMAP_USABLE)
             usable += e->length;
     }
