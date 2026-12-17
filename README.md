@@ -9,9 +9,13 @@ PureC OS is a 64-bit operating system written from scratch in C and x86-64 assem
 - File systems: VFS with ext2, FAT32, tmpfs, devfs, procfs and sysfs; initramfs at boot
 - Drivers: VGA text, GOP / VBE / VMware SVGA II framebuffers, PS/2 and USB keyboards and mice, AHCI and ATA PIO storage, Intel HDA audio, ACPI
 - USB host controllers: xHCI and EHCI
-- 214 working system calls (240 numbered slots, 26 of them removed and empty), see [Syscall Reference](docs/syscalls-reference.md)
+- 215 working system calls (241 numbered slots, 26 of them removed and empty); the table is `src/arch/x86_64/entry/syscalls/syscall_64.tbl`, see [Syscall Reference](docs/syscalls-reference.md)
 - Self-hosting toolchain inside the OS (V2.1.0): GCC 16.2.0 with `g++` on libc++, binutils, NASM, TinyCC, GNU make and git; the kernel itself compiles inside PureC OS. OpenSSL 4.1.1 (TLS 1.3) and curl are available too, see [Porting Guide](https://github.com/pablaofficeal/PureC-OS-Test-DIST/blob/main/ported-software.md) (ports live in the Test-DIST repository)
-- Text virtual consoles tty1-tty6 (`vtcon`) with `getty` and login. The desktop, graphical login, terminal, settings, LibGUI and the display server (`videod`) are separate packages installed with `pkg` from the registry in `Trusted/`
+- Text virtual consoles tty1-tty6 (`vtcon`) with `getty` and login. The desktop, graphical login, terminal, settings, LibGUI and the display server (`videod`) are separate packages installed with `pkg` from the registry in `Trusted/` of the Test-DIST repository
+- Scheduler in `src/kernel/sched` (EEVDF-style, per-CPU run queues with load balancing)
+- Root file system chosen by `root=UUID=` on the kernel command line (state in `/proc/rootfs`); if it cannot be mounted, `/sbin/emergency` gives a rescue shell that can retry through the `root_retry` system call
+- Post-mortem panic system (`src/kernel/postmortem`): `ke_bugcheck` with stop codes, a mini dump kernel, `/proc/crashdump` and `/proc/sysrq-trigger`
+- aarch64 port (in development, `src/arch/aarch64`): QEMU `virt`, Limine, ACPI, GICv3 and the generic timer; see [ARM64](#arm64-aarch64)
 
 ---
 

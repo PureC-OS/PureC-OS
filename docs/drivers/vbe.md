@@ -41,7 +41,7 @@
 
 - `src/drivers/display/vbe.c` — `vbe_set_mode` начинается с проверки `vbe_is_available`; внешних вызовов `vbe_set_mode`, `vbe_framebuffer_phys` и `vbe_map_framebuffer` в дереве нет.
 - `src/kernel/core/kernel.c:97–98` — лог `vbe_debug_id` при загрузке.
-- `src/drivers/display/gop.c` и `svga.c` — конкурирующий путь. Если SVGA II активен, `gop_apply_live` переключает GOP на его framebuffer, и VBE-режим больше не нужен.
+- `src/drivers/display/gop/gop.c` и `svga.c` — конкурирующий путь. Если SVGA II активен, `gop_apply_live` переключает GOP на его framebuffer, и VBE-режим больше не нужен.
 
 ## Внутреннее устройство
 

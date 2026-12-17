@@ -11,8 +11,8 @@
 
 | Файл | Назначение |
 |------|------------|
-| `src/drivers/display/gop.h` | Публичный API и структура `gop_state` |
-| `src/drivers/display/gop.c` | Реализация (около 1050 строк) |
+| `src/drivers/display/gop/include/gop.h` | Публичный API и структура `gop_state` |
+| `src/drivers/display/gop/gop.c` | Реализация (около 1070 строк) |
 
 ## Инициализация
 

@@ -8,8 +8,8 @@
 
 | Файл | Назначение |
 |------|------------|
-| `src/drivers/display/fb.h` | Объявления функций |
-| `src/drivers/display/fb.c` | Реализация |
+| `src/drivers/display/gop/include/fb.h` | Объявления функций |
+| `src/drivers/display/gop/fb.c` | Реализация |
 
 ## Публичный API
 

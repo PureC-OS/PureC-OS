@@ -16,8 +16,8 @@
 | Драйвер | Описание | Исходники |
 |---------|----------|-----------|
 | VGA текстовый режим | [vga.md](vga.md) | `src/drivers/display/vga.c` |
-| Framebuffer (устаревший) | [fb.md](fb.md) | `src/drivers/display/fb.c` |
-| GOP (framebuffer и поверхность VT-консоли) | [gop.md](gop.md) | `src/drivers/display/gop.c` |
+| Framebuffer (устаревший) | [fb.md](fb.md) | `src/drivers/display/gop/fb.c` |
+| GOP (framebuffer и поверхность VT-консоли) | [gop.md](gop.md) | `src/drivers/display/gop/gop.c` |
 | VBE (Bochs DISPI) | [vbe.md](vbe.md) | `src/drivers/display/vbe.c` |
 | VMware SVGA II | [svga.md](svga.md) | `src/drivers/display/svga.c` |
 | SVGA 3D (VGPU10) | описания пока нет | `src/drivers/display/svga3d.c` |
