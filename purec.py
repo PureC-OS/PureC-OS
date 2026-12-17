@@ -108,9 +108,6 @@ class Repo:
     desc:  str
 
 REPOS: List[Repo] = [
-    Repo("wolfssl",            "https://github.com/PureC-OS/wolfssl.git",
-         "wolfssl",            "wolfssl/wolfcrypt/src/aes.c",
-         "wolfCrypt / TLS stack"),
     Repo("libxcrypt",          "https://github.com/PureC-OS/libxcrypt.git",
          "libxcrypt",          "libxcrypt/src/sha512.c",
          "SHA-512 / $6$ password hashing"),
@@ -120,12 +117,6 @@ REPOS: List[Repo] = [
     Repo("PureC-OS-UACPI",     "https://github.com/uACPI/uACPI.git",
          "acpi/AML/uACPI",      "acpi/AML/uACPI/source",
          "uACPI AML interpreter"),
-    Repo("PureC-TCC",          "https://github.com/PureC-OS/PureC-TCC.git",
-         "tcc",                "tcc",
-         "C compiler port for Ring-3"),
-    Repo("PureC-OS-Userspace", "https://github.com/PureC-OS/PureC-OS-Userspace.git",
-         "userspace",          "userspace",
-         "Desktop + Ring-3 apps"),
 ]
 
 def _present(r: Repo) -> bool:
