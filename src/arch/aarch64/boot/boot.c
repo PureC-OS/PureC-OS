@@ -109,8 +109,11 @@ __attribute__((noreturn)) void aarch64_entry(void)
     /* Экран поднимаем первым: до UART всё, что печатается, видно хотя бы там. */
     framebuffer_console();
 
-    /* rev >= 3: в ответе физический адрес RSDP */
+    /* По протоколу с rev 3 тут физический адрес, но Limine 12 на aarch64 отдаёт
+     * адрес в HHDM — принимаем оба варианта. */
     uint64_t rsdp = rsdp_request.response ? (uint64_t)(uintptr_t)rsdp_request.response->address : 0;
+    if (rsdp >= boot_info.hhdm_offset)
+        rsdp -= boot_info.hhdm_offset;
     bool acpi = acpi_init(rsdp);
 
     uint64_t uart_phys = platform.uart_phys;
