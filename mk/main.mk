@@ -46,6 +46,15 @@ stage: programs
 io:
 	$(MAKE) -C src/io
 
+ifeq ($(ARCH),aarch64)
+kernel:
+	$(MAKE) -C src/arch/aarch64
+
+qemu:
+	$(MAKE) -C src/arch/aarch64 qemu
+
+.PHONY: qemu
+else
 kernel:
 	@test -f "$(CRYPT_DIR)/src/sha512.c" || \
 	  { echo "ERROR: libxcrypt/ not found. Run: ./purec.py setup"; exit 1; }
@@ -66,6 +75,7 @@ kernel:
 	cp $(CRYPT_DIR)/build/libpurecrypt.a $(BIN_DIR)/lib/libpurecrypt.a
 	$(MAKE) -C $(ACPI_DIR)              module
 	$(MAKE) -C src/drivers/random       module
+endif
 
 ISO_KERNEL_VERSION := $(shell sed -n 's/^KERNEL_VERSION=//p' $(ROOT_DIR)/src/kernel/kconfig)
 
