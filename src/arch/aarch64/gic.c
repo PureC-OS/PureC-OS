@@ -10,6 +10,9 @@
 #define GICD_CTLR_G1A (1u << 1)
 #define GICD_CTLR_G1 (1u << 0)
 
+#define GICR_TYPER 0x0008
+#define GICR_TYPER_VLPIS (1ull << 1)
+#define GICR_TYPER_LAST (1ull << 4)
 #define GICR_WAKER 0x0014
 #define GICR_WAKER_PROCESSOR_SLEEP (1u << 1)
 #define GICR_WAKER_CHILDREN_ASLEEP (1u << 2)
@@ -40,12 +43,38 @@ static bool spin_until_clear(uintptr_t reg, uint32_t mask)
     return false;
 }
 
-bool gic_init(uint64_t gicd_phys, uint64_t gicr_phys)
+/* В регионе редистрибьюторы идут подряд: 128 КиБ (RD + SGI), или 256 КиБ,
+ * если есть VLPI. Свой ищем по GICR_TYPER[63:32] == аффинити из MPIDR. */
+static uintptr_t find_redistributor(uintptr_t region, uint64_t length)
 {
+    uint64_t mpidr = SYSREG_READ(mpidr_el1);
+    uint32_t aff = (uint32_t)((mpidr & 0xffffff) | ((mpidr >> 8) & 0xff000000u));
+    for (uint64_t off = 0; off + 0x20000 <= length;) {
+        uint64_t typer = (uint64_t)mmio_read32(region + off + GICR_TYPER) |
+                         ((uint64_t)mmio_read32(region + off + GICR_TYPER + 4) << 32);
+        if ((uint32_t)(typer >> 32) == aff)
+            return region + off;
+        if (typer & GICR_TYPER_LAST)
+            break;
+        off += (typer & GICR_TYPER_VLPIS) ? 0x40000 : 0x20000;
+    }
+    return 0;
+}
+
+bool gic_init(uint64_t gicd_phys, uint64_t gicr_phys, uint64_t gicr_length)
+{
+    if (!gicr_length)
+        gicr_length = 0x20000; /* GICR из GICC: один кадр на CPU */
     gicd = mmu_map_device(gicd_phys, 0x10000);
-    gicr = mmu_map_device(gicr_phys, 0x20000);
-    if (!gicd || !gicr) {
+    uintptr_t region = mmu_map_device(gicr_phys, gicr_length);
+    if (!gicd || !region) {
         kputs("gic: cannot map GICD/GICR\n");
+        return false;
+    }
+    gicr = find_redistributor(region, gicr_length);
+    if (!gicr) {
+        kprintf("gic: no redistributor for MPIDR %016lx in %016lx+%lx\n", SYSREG_READ(mpidr_el1), gicr_phys,
+                gicr_length);
         return false;
     }
 
@@ -71,8 +100,8 @@ bool gic_init(uint64_t gicd_phys, uint64_t gicr_phys)
     WRITE_ICC(ICC_IGRPEN1_EL1, 1);
     isb();
 
-    kprintf("gic: GICv3 GICD=%016lx GICR=%016lx TYPER=%08x\n", gicd_phys, gicr_phys,
-            mmio_read32(gicd + GICD_TYPER));
+    kprintf("gic: GICv3 GICD=%016lx GICR region %016lx+%lx, CPU0 frame +%lx, GICD_TYPER=%08x\n", gicd_phys,
+            gicr_phys, gicr_length, (uint64_t)(gicr - region), mmio_read32(gicd + GICD_TYPER));
     return true;
 }
 

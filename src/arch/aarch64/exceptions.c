@@ -32,7 +32,7 @@ static void handle_irq(void)
     uint32_t intid = gic_ack();
     if (intid >= 1020)
         return; /* спурион, никого не будим */
-    if (intid == TIMER_VIRT_PPI)
+    if (intid == timer_intid())
         timer_irq();
     else
         kprintf("irq: unexpected INTID %u\n", intid);

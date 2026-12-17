@@ -1,10 +1,12 @@
 #include "../include/aarch64.h"
 #include "../../x86_64/boot/limine.h"
 
-/* Пока адреса железа QEMU virt захардкожены, следующим шагом — из DTB. */
+/* Железо берём из ACPI. Адреса QEMU virt — только запасной вариант, если
+ * прошивка не дала таблиц (тогда об этом громко пишем). */
 #define QEMU_VIRT_PL011 0x09000000ull
 #define QEMU_VIRT_GICD 0x08000000ull
 #define QEMU_VIRT_GICR 0x080a0000ull
+#define QEMU_VIRT_GICR_LEN 0x00f60000ull
 
 __attribute__((used, section(".requests_start_marker")))
 static volatile LIMINE_REQUESTS_START_MARKER;
@@ -26,6 +28,9 @@ static volatile struct limine_framebuffer_request fb_request = { .id = LIMINE_FR
 
 __attribute__((used, section(".requests")))
 static volatile struct limine_dtb_request dtb_request = { .id = LIMINE_DTB_REQUEST, .revision = 0 };
+
+__attribute__((used, section(".requests")))
+static volatile struct limine_rsdp_request rsdp_request = { .id = LIMINE_RSDP_REQUEST, .revision = 0 };
 
 __attribute__((used, section(".requests_end_marker")))
 static volatile LIMINE_REQUESTS_END_MARKER;
@@ -101,11 +106,20 @@ __attribute__((noreturn)) void aarch64_entry(void)
 
     if (!mmu_init())
         halt_forever();
-    uintptr_t uart = mmu_map_device(QEMU_VIRT_PL011, 0x1000);
+    /* Экран поднимаем первым: до UART всё, что печатается, видно хотя бы там. */
+    framebuffer_console();
+
+    /* rev >= 3: в ответе физический адрес RSDP */
+    uint64_t rsdp = rsdp_request.response ? (uint64_t)(uintptr_t)rsdp_request.response->address : 0;
+    bool acpi = acpi_init(rsdp);
+
+    uint64_t uart_phys = platform.uart_phys;
+    if (!uart_phys || (platform.uart_type != 0x03 && platform.uart_type != 0x0e))
+        uart_phys = QEMU_VIRT_PL011;
+    uintptr_t uart = mmu_map_device(uart_phys, 0x1000);
     if (!uart)
         halt_forever();
     console_init(uart);
-    framebuffer_console();
 
     kputs("\nPureC OS aarch64: hello from EL1\n");
     kprintf("CurrentEL=%lu MIDR_EL1=%016lx MPIDR_EL1=%016lx\n", (SYSREG_READ(CurrentEL) >> 2) & 3,
@@ -116,9 +130,11 @@ __attribute__((noreturn)) void aarch64_entry(void)
         uint32_t magic = __builtin_bswap32(*(volatile uint32_t *)boot_info.dtb);
         kprintf("dtb: %p magic=%08x%s\n", boot_info.dtb, magic, magic == 0xd00dfeed ? " (ok)" : " (bad)");
     } else {
-        kputs("dtb: none (ACPI-only firmware?)\n");
+        kputs("dtb: none, hardware comes from ACPI\n");
     }
-    mmu_init(); /* второй раз — чтобы строчка про TCR/MAIR попала в лог */
+    mmu_report();
+    kprintf("acpi: RSDP %016lx %s\n", rsdp, acpi ? "parsed" : "NOT usable");
+    acpi_report();
 
     report_memory();
     report_framebuffer();
@@ -126,9 +142,19 @@ __attribute__((noreturn)) void aarch64_entry(void)
     exceptions_init();
     __asm__ volatile("brk #0x42");
 
-    if (!gic_init(QEMU_VIRT_GICD, QEMU_VIRT_GICR))
+    uint64_t gicd = platform.gicd_phys, gicr = platform.gicr_phys, gicr_len = platform.gicr_length;
+    if (!gicd || !gicr) {
+        kputs("platform: WARNING no GIC in MADT, using QEMU virt defaults\n");
+        gicd = QEMU_VIRT_GICD;
+        gicr = QEMU_VIRT_GICR;
+        gicr_len = QEMU_VIRT_GICR_LEN;
+    } else if (platform.gic_version && platform.gic_version != 3) {
+        kprintf("platform: GICv%u is not supported yet (only GICv3)\n", platform.gic_version);
         halt_forever();
-    timer_init(100);
+    }
+    if (!gic_init(gicd, gicr, gicr_len))
+        halt_forever();
+    timer_init(100, platform.timer_virt_gsiv);
     irq_enable();
 
     uint64_t last = 0;
@@ -140,6 +166,6 @@ __attribute__((noreturn)) void aarch64_entry(void)
         }
         wfi();
     }
-    kputs("aarch64 milestone 1: UART, MMIO mapping, exceptions, GICv3 and timer OK\n");
+    kputs("aarch64 milestone 2: hardware from ACPI (SPCR, MADT, GTDT, FADT), GICv3 and timer OK\n");
     halt_forever();
 }

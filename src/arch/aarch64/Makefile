@@ -18,7 +18,7 @@ CFLAGS := -std=gnu11 -O1 -g -ffreestanding -fno-stack-protector -fno-pic \
 ASFLAGS := -g -I$(ROOT_DIR)/src -MMD -MP
 LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -T linker.ld
 
-C_SOURCES := boot/boot.c console.c fbcon.c mem.c mmu.c exceptions.c gic.c timer.c
+C_SOURCES := boot/boot.c console.c fbcon.c mem.c mmu.c acpi.c exceptions.c gic.c timer.c
 S_SOURCES := start.S vectors.S
 # Общие файлы ядра, которые уже не зависят от архитектуры.
 SHARED_SOURCES := drivers/display/vt_font.c

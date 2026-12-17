@@ -13,6 +13,7 @@
 #define DESC_UXN (1ull << 54)
 #define DESC_ADDR_MASK 0x0000fffffffff000ull
 #define ATTR_INDX(i) ((uint64_t)(i) << 2)
+#define DESC_SH_INNER (3ull << 8)
 
 #define MMIO_WINDOW_BASE 0xfffffe0000000000ull
 #define MMIO_WINDOW_SIZE 0x0000000008000000ull
@@ -23,6 +24,8 @@ static uint64_t early_tables[EARLY_TABLES][512] __attribute__((aligned(4096)));
 static unsigned early_tables_used;
 static uintptr_t mmio_next = MMIO_WINDOW_BASE;
 static unsigned device_attr_index;
+static unsigned normal_attr_index;
+static uint64_t mmu_tcr, mmu_mair;
 static bool mmu_ready;
 
 uint64_t kernel_virt_to_phys(const void *virt)
@@ -55,19 +58,32 @@ bool mmu_init(void)
         return false;
     }
 
-    /* Любой нулевой байт MAIR — это Device-nGnRnE, его и берём под MMIO. */
+    /* Любой нулевой байт MAIR — это Device-nGnRnE, его и берём под MMIO.
+     * 0xff — обычная память Write-Back, под неё таблицы ACPI и прочее, где
+     * бывают невыровненные поля (на Device-памяти это сразу исключение). */
     uint64_t mair = SYSREG_READ(mair_el1);
+    bool have_device = false, have_normal = false;
     for (unsigned i = 0; i < 8; i++) {
         uint8_t attr = (uint8_t)(mair >> (i * 8));
-        if (attr == 0x00 || attr == 0x04) {
+        if (!have_device && (attr == 0x00 || attr == 0x04)) {
             device_attr_index = i;
-            mmu_ready = true;
-            kprintf("mmu: TCR_EL1=%016lx MAIR_EL1=%016lx device attr index %u\n", tcr, mair, i);
-            return true;
+            have_device = true;
+        }
+        if (!have_normal && attr == 0xff) {
+            normal_attr_index = i;
+            have_normal = true;
         }
     }
-    kprintf("mmu: no device memory type in MAIR_EL1=%016lx\n", mair);
-    return false;
+    mmu_tcr = tcr;
+    mmu_mair = mair;
+    mmu_ready = have_device && have_normal;
+    return mmu_ready;
+}
+
+void mmu_report(void)
+{
+    kprintf("mmu: TCR_EL1=%016lx MAIR_EL1=%016lx device attr %u, normal attr %u, early tables %u/%u\n",
+            mmu_tcr, mmu_mair, device_attr_index, normal_attr_index, early_tables_used, EARLY_TABLES);
 }
 
 static bool map_page(uintptr_t va, uint64_t pa, uint64_t attrs)
@@ -103,9 +119,9 @@ static bool map_page(uintptr_t va, uint64_t pa, uint64_t attrs)
     return true;
 }
 
-uintptr_t mmu_map_device(uint64_t phys, size_t size)
+static uintptr_t map_range(uint64_t phys, size_t size, uint64_t attrs)
 {
-    if (!mmu_ready)
+    if (!mmu_ready || size == 0)
         return 0;
     uint64_t start = phys & ~(PAGE_SIZE - 1);
     uint64_t end = (phys + size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
@@ -115,9 +131,19 @@ uintptr_t mmu_map_device(uint64_t phys, size_t size)
     }
     uintptr_t va = mmio_next;
     for (uint64_t pa = start; pa < end; pa += PAGE_SIZE) {
-        if (!map_page(va + (pa - start), pa, ATTR_INDX(device_attr_index) | DESC_PXN | DESC_UXN))
+        if (!map_page(va + (pa - start), pa, attrs))
             return 0;
     }
     mmio_next += end - start;
     return va + (phys - start);
+}
+
+uintptr_t mmu_map_device(uint64_t phys, size_t size)
+{
+    return map_range(phys, size, ATTR_INDX(device_attr_index) | DESC_PXN | DESC_UXN);
+}
+
+uintptr_t mmu_map_memory(uint64_t phys, size_t size)
+{
+    return map_range(phys, size, ATTR_INDX(normal_attr_index) | DESC_SH_INNER | DESC_PXN | DESC_UXN);
 }

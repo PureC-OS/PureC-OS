@@ -63,21 +63,44 @@ void fbcon_putc(char c);
 /* mmu.c */
 bool mmu_init(void);
 uintptr_t mmu_map_device(uint64_t phys, size_t size);
+uintptr_t mmu_map_memory(uint64_t phys, size_t size);
+void mmu_report(void);
 uint64_t kernel_virt_to_phys(const void *virt);
 
 /* exceptions.c */
 void exceptions_init(void);
 
+/* acpi.c: что нашли в таблицах ACPI (0 — не нашли) */
+struct aarch64_platform {
+    uint64_t uart_phys;
+    uint8_t uart_type;        /* SPCR interface type: 0x03 PL011, 0x0e SBSA generic */
+    uint64_t gicd_phys;
+    uint8_t gic_version;
+    uint64_t gicr_phys;       /* регион редистрибьюторов (MADT GICR) */
+    uint64_t gicr_length;
+    uint32_t cpu_count;       /* включённые GICC в MADT */
+    uint32_t timer_virt_gsiv; /* GTDT, виртуальный таймер EL1 */
+    uint16_t arm_boot_flags;  /* FADT: bit0 PSCI, bit1 PSCI через HVC */
+    bool from_acpi;
+};
+
+extern struct aarch64_platform platform;
+bool acpi_init(uint64_t rsdp_phys);
+/* MPIDR i-го включённого CPU из MADT (без своих массивов — идём по таблице) */
+bool acpi_cpu_mpidr(uint32_t index, uint64_t *mpidr);
+void acpi_report(void);
+
 /* gic.c */
-bool gic_init(uint64_t gicd_phys, uint64_t gicr_phys);
+bool gic_init(uint64_t gicd_phys, uint64_t gicr_phys, uint64_t gicr_length);
 void gic_enable_ppi(uint32_t intid);
 uint32_t gic_ack(void);
 void gic_eoi(uint32_t intid);
 
 /* timer.c */
-void timer_init(uint32_t hz);
+void timer_init(uint32_t hz, uint32_t intid);
 void timer_irq(void);
 uint64_t timer_ticks(void);
 uint64_t timer_frequency(void);
 
-#define TIMER_VIRT_PPI 27u
+#define TIMER_VIRT_PPI 27u /* по умолчанию, если GTDT не сказал другого */
+uint32_t timer_intid(void);
