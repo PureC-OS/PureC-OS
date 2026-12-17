@@ -14,15 +14,21 @@ void console_init(uintptr_t uart_virt)
     uart_base = uart_virt;
 }
 
-void kputc(char c)
+static void uart_putc(char c)
 {
     if (!uart_base)
         return;
     if (c == '\n')
-        kputc('\r');
+        uart_putc('\r');
     while (mmio_read32(uart_base + PL011_FR) & PL011_FR_TXFF)
         ;
     mmio_write32(uart_base + PL011_DR, (uint8_t)c);
+}
+
+void kputc(char c)
+{
+    uart_putc(c);
+    fbcon_putc(c);
 }
 
 void kputs(const char *s)

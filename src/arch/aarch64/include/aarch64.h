@@ -56,6 +56,10 @@ void kputc(char c);
 void kputs(const char *s);
 void kprintf(const char *fmt, ...);
 
+/* fbcon.c */
+void fbcon_init(void *address, uint64_t width, uint64_t height, uint64_t pitch, uint16_t bpp);
+void fbcon_putc(char c);
+
 /* mmu.c */
 bool mmu_init(void);
 uintptr_t mmu_map_device(uint64_t phys, size_t size);

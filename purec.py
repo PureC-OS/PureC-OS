@@ -917,6 +917,8 @@ def _arm_ready() -> bool:
 def _qemu_arm_base() -> List[str]:
     return ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", "cortex-a72",
             "-m", "2G", "-smp", "10", "-bios", ARM_FIRMWARE, "-no-reboot",
+            # у virt нет PS/2: без USB-клавиатуры меню Limine в окне не управляется
+            "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-tablet",
             "-drive", f"file=fat:rw:{ARM_ESP},format=raw,if=virtio"]
 
 def _qemu_arm_logged(label: str, display: List[str], serial: str, mon_name: str):

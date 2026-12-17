@@ -18,15 +18,18 @@ CFLAGS := -std=gnu11 -O1 -g -ffreestanding -fno-stack-protector -fno-pic \
 ASFLAGS := -g -I$(ROOT_DIR)/src -MMD -MP
 LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -T linker.ld
 
-C_SOURCES := boot/boot.c console.c mmu.c exceptions.c gic.c timer.c
+C_SOURCES := boot/boot.c console.c fbcon.c mem.c mmu.c exceptions.c gic.c timer.c
 S_SOURCES := start.S vectors.S
-OBJECTS := $(C_SOURCES:%.c=$(OBJ)/%.o) $(S_SOURCES:%.S=$(OBJ)/%.S.o)
+# Общие файлы ядра, которые уже не зависят от архитектуры.
+SHARED_SOURCES := drivers/display/vt_font.c
+OBJECTS := $(C_SOURCES:%.c=$(OBJ)/%.o) $(S_SOURCES:%.S=$(OBJ)/%.S.o) $(SHARED_SOURCES:%.c=$(OBJ)/shared/%.o)
 
 QEMU ?= qemu-system-aarch64
 QEMU_FIRMWARE ?= /usr/share/edk2/aarch64/QEMU_EFI.fd
 LIMINE_SHARE ?= /usr/share/limine
 QEMU_FLAGS := -M virt,gic-version=3 -cpu cortex-a72 -smp 1 -m 1G \
 	-bios $(QEMU_FIRMWARE) -device ramfb -no-reboot \
+	-device qemu-xhci -device usb-kbd -device usb-tablet \
 	-drive file=fat:rw:$(ESP),format=raw,if=virtio
 
 .PHONY: all esp qemu qemu-headless clean
@@ -38,6 +41,10 @@ $(KERNEL): $(OBJECTS) linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(OBJECTS)
 
 $(OBJ)/%.o: %.c
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJ)/shared/%.o: $(ROOT_DIR)/src/%.c
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -c $< -o $@
 

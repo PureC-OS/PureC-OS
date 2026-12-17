@@ -64,7 +64,16 @@ static void report_memory(void)
     kprintf("memmap: %lu entries, usable %lu MiB\n", mm->entry_count, usable >> 20);
 }
 
-static void paint_framebuffer(void)
+static void framebuffer_console(void)
+{
+    struct limine_framebuffer_response *r = fb_request.response;
+    if (!r || r->framebuffer_count == 0)
+        return;
+    struct limine_framebuffer *fb = r->framebuffers[0];
+    fbcon_init(fb->address, fb->width, fb->height, fb->pitch, fb->bpp);
+}
+
+static void report_framebuffer(void)
 {
     struct limine_framebuffer_response *r = fb_request.response;
     if (!r || r->framebuffer_count == 0) {
@@ -72,17 +81,8 @@ static void paint_framebuffer(void)
         return;
     }
     struct limine_framebuffer *fb = r->framebuffers[0];
-    kprintf("fb: %lux%lu bpp=%u pitch=%lu at %p\n", fb->width, fb->height, fb->bpp, fb->pitch, fb->address);
-    if (fb->bpp != 32)
-        return;
-    for (uint64_t y = 0; y < fb->height; y++) {
-        uint32_t *row = (uint32_t *)((uint8_t *)fb->address + y * fb->pitch);
-        for (uint64_t x = 0; x < fb->width; x++) {
-            uint32_t r8 = (uint32_t)(x * 255 / fb->width);
-            uint32_t g8 = (uint32_t)(y * 255 / fb->height);
-            row[x] = (r8 << 16) | (g8 << 8) | 0x80;
-        }
-    }
+    kprintf("fb: %lux%lu bpp=%u pitch=%lu at %p, text console %lux%lu\n", fb->width, fb->height, fb->bpp,
+            fb->pitch, fb->address, fb->width / 8, fb->height / 16);
 }
 
 __attribute__((noreturn)) void aarch64_entry(void)
@@ -101,6 +101,7 @@ __attribute__((noreturn)) void aarch64_entry(void)
     if (!uart)
         halt_forever();
     console_init(uart);
+    framebuffer_console();
 
     kputs("\nPureC OS aarch64: hello from EL1\n");
     kprintf("CurrentEL=%lu MIDR_EL1=%016lx MPIDR_EL1=%016lx\n", (SYSREG_READ(CurrentEL) >> 2) & 3,
@@ -116,7 +117,7 @@ __attribute__((noreturn)) void aarch64_entry(void)
     mmu_init(); /* второй раз — чтобы строчка про TCR/MAIR попала в лог */
 
     report_memory();
-    paint_framebuffer();
+    report_framebuffer();
 
     exceptions_init();
     __asm__ volatile("brk #0x42");
