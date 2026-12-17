@@ -1,7 +1,9 @@
 ROOT_DIR := $(CURDIR)
 ARCH ?= x86_64
 include $(ROOT_DIR)/src/arch/$(ARCH)/arch.mk
-override BIN_DIR    := $(ROOT_DIR)/bin
+
+BIN_DIR             ?= $(ROOT_DIR)/bin
+override BIN_DIR    := $(abspath $(BIN_DIR))
 KERNEL_DIR          := $(BIN_DIR)/kernel
 PROGRAM_DIR         := $(BIN_DIR)/programs
 ISO_ROOT            := $(BIN_DIR)/iso_root
@@ -11,6 +13,9 @@ LIMINE_CONFIG       := $(BIN_DIR)/staged/limine.conf
 LIBC_DIR            := $(ROOT_DIR)/programs/PureC-OS-Core-Programs/libc
 CRYPT_DIR           := $(ROOT_DIR)/libxcrypt
 ACPI_DIR            := $(ROOT_DIR)/acpi
+CRYPT_BUILD         ?= $(CRYPT_DIR)/build
+ACPI_BUILD          ?= $(ACPI_DIR)/build/obj
+export CRYPT_BUILD ACPI_BUILD
 
 export ROOT_DIR BIN_DIR
 
@@ -69,11 +74,11 @@ kernel:
 	$(MAKE) -C src/drivers/net/82543gc  module
 	$(MAKE) -C src/drivers/net/pcnet    module
 	$(MAKE) -C src/drivers/net/ath9k    module
-	$(MAKE) -C $(CRYPT_DIR)             module
-	$(MAKE) -C $(CRYPT_DIR)             BIN_DIR=$(BIN_DIR)
+	$(MAKE) -C $(CRYPT_DIR)             module BUILD=$(CRYPT_BUILD)
+	$(MAKE) -C $(CRYPT_DIR)             BIN_DIR=$(BIN_DIR) BUILD=$(CRYPT_BUILD)
 	@mkdir -p $(BIN_DIR)/lib
-	cp $(CRYPT_DIR)/build/libpurecrypt.a $(BIN_DIR)/lib/libpurecrypt.a
-	$(MAKE) -C $(ACPI_DIR)              module
+	cp $(CRYPT_BUILD)/libpurecrypt.a $(BIN_DIR)/lib/libpurecrypt.a
+	$(MAKE) -C $(ACPI_DIR)              module BUILD=$(ACPI_BUILD)
 	$(MAKE) -C src/drivers/random       module
 endif
 
