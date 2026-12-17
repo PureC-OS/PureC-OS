@@ -85,7 +85,7 @@ static void paint_framebuffer(void)
     }
 }
 
-__attribute__((noreturn)) void _start(void)
+__attribute__((noreturn)) void aarch64_entry(void)
 {
     if (!LIMINE_BASE_REVISION_SUPPORTED || !hhdm_request.response || !kaddr_request.response)
         halt_forever();

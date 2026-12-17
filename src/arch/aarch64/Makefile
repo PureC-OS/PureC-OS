@@ -19,7 +19,7 @@ ASFLAGS := -g -I$(ROOT_DIR)/src -MMD -MP
 LDFLAGS := -nostdlib -static -z max-page-size=0x1000 -T linker.ld
 
 C_SOURCES := boot/boot.c console.c mmu.c exceptions.c gic.c timer.c
-S_SOURCES := vectors.S
+S_SOURCES := start.S vectors.S
 OBJECTS := $(C_SOURCES:%.c=$(OBJ)/%.o) $(S_SOURCES:%.S=$(OBJ)/%.S.o)
 
 QEMU ?= qemu-system-aarch64
