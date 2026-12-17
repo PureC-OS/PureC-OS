@@ -14,7 +14,7 @@
 #define DESC_ADDR_MASK 0x0000fffffffff000ull
 #define ATTR_INDX(i) ((uint64_t)(i) << 2)
 
-#define MMIO_WINDOW_BASE 0xfffffffff0000000ull
+#define MMIO_WINDOW_BASE 0xfffffe0000000000ull
 #define MMIO_WINDOW_SIZE 0x0000000008000000ull
 
 #define EARLY_TABLES 8
@@ -94,6 +94,10 @@ static bool map_page(uintptr_t va, uint64_t pa, uint64_t attrs)
         table = table_virt(desc);
     }
     unsigned idx = (unsigned)((va >> 12) & 511);
+    if (table[idx] & DESC_VALID) {
+        kprintf("mmu: %p is already mapped, not touching it\n", (void *)va);
+        return false;
+    }
     table[idx] = (pa & DESC_ADDR_MASK) | attrs | DESC_AF | DESC_TABLE | DESC_VALID;
     __asm__ volatile("dsb ishst\n tlbi vaae1is, %0\n dsb ish\n isb" ::"r"(va >> 12) : "memory");
     return true;
