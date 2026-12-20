@@ -1,6 +1,6 @@
 # PureC OS
 
-<img src="/docs/logo/purec-01-catppuccin-dark.svg" alt="PureC OS Logo" width="256" height="256" style="display: block; margin: 0 auto;" />
+<p align="center"><img src="/docs/logo/purec-logo.svg" alt="PureC OS" width="420" /></p>
 
 PureC OS is a 64-bit operating system written from scratch in C and x86-64 assembly (NASM): SMP kernel, its own libc and dynamic linker, TCP/IP and Wi-Fi, ext2/FAT32, the pkg package manager, and a toolchain (GCC, binutils, NASM) that builds the kernel inside the OS itself.
 
