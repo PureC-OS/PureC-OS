@@ -1302,7 +1302,7 @@ void print_resolution(void) {
 
 ### 4.8. Удалённые вызовы (графика и PureGUI)
 
-С 2026-11-15 графика ядра, композитор, стол и оконный менеджер удалены из ядра и из дерева `src/userspace`. Номера остались в `src/kernel/syscall/syscall.h`, но обработчика в `syscall.c` нет: слот пуст (`sys_ni_syscall`), ядро пишет в serial `[SYSCALL] unknown n=...` и возвращает `-1`. Обёртки в libc могут остаться, но вызов из них получает тот же результат `-1`.
+С 2026-11-15 графика ядра, композитор, стол и оконный менеджер удалены из ядра и из дерева `src/userspace`. Номера остались в `src/kernel/syscall/syscall_nr.h` (генерируется), но обработчика в `syscall.c` нет: слот пуст (`sys_ni_syscall`), ядро пишет в serial `[SYSCALL] unknown n=...` и возвращает `-1`. Обёртки в libc могут остаться, но вызов из них получает тот же результат `-1`.
 
 - **Графика ядра**: `SYS_CLEAR` (151), `SYS_DRAW_RECT` (152), `SYS_DRAW_LINE` (153), `SYS_SCROLL_RECT_UP` (154), `SYS_FB_BEGIN_UPDATE` (155), `SYS_FB_END_UPDATE` (156), `SYS_FB_BLIT` (157)
 - **Текстовая консоль окна**: `SYS_CONSOLE_CONFIGURE` (158), `SYS_CONSOLE_CLEAR` (159), `SYS_CONSOLE_DISABLE` (160)
@@ -2009,7 +2009,7 @@ struct thermal_info {
     char fan[32];
 };
 ```
-- **Возврат**: `SYS_DISPLAY_SET_MODE` — результат `display_mode_apply()`; `SYS_THERMAL_INFO` — 0 при успехе, -1 если данных нет или буфер недоступен.
+- **Возврат**: `SYS_DISPLAY_SET_MODE` — результат `sys_display_set_mode` (`svga_set_mode` + `gop_apply_live`); `SYS_THERMAL_INFO` — 0 при успехе, -1 если данных нет или буфер недоступен.
 - **Обёртки**:
   - `int32_t pc_display_set_mode(uint32_t width, uint32_t height, uint32_t bpp)`
   - `int32_t pc_display_set_mode_scale(uint32_t width, uint32_t height, uint32_t bpp, uint32_t scale_percent)`
@@ -2304,4 +2304,4 @@ void give_screen_back(void) {
 | **111** | `SYS_TCP_ABORT` | handle | 0 |
 | **112** | `SYS_TCP_INFO` | handle, `struct net_tcp_info *` | 0 |
 
-Обёртки: `pc_tcp_*` в `libc/include/purec.h`.
+Обёртки: `pc_tcp_*` в `PureC-LibC/include/purec.h`.

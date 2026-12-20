@@ -4,19 +4,6 @@
 
 PureC OS is a 64-bit operating system written from scratch in C and x86-64 assembly (NASM): SMP kernel, its own libc and dynamic linker, TCP/IP and Wi-Fi, ext2/FAT32, the pkg package manager, and a toolchain (GCC, binutils, NASM) that builds the kernel inside the OS itself.
 
-- Ring-3 user programs (ELF64, dynamic `.so` loading), the PureC shell `sh`, and init with units (`init`, `initctl`, `systemctl`)
-- Network: TCP/UDP stack, DHCP client, DNS resolver, NTP client, ICMP ping, network drivers for Intel 82540EM, Intel 82543GC and AMD PCnet-PCI II (Wi-Fi drivers are in development, see [Network Support](#network-support))
-- File systems: VFS with ext2, FAT32, tmpfs, devfs, procfs and sysfs; initramfs at boot
-- Drivers: VGA text, GOP / VBE / VMware SVGA II framebuffers, PS/2 and USB keyboards and mice, AHCI and ATA PIO storage, Intel HDA audio, ACPI
-- USB host controllers: xHCI and EHCI
-- 215 working system calls (241 numbered slots, 26 of them removed and empty); the table is `src/arch/x86_64/entry/syscalls/syscall_64.tbl`, see [Syscall Reference](docs/syscalls-reference.md)
-- Self-hosting toolchain inside the OS (V2.1.0): GCC 16.2.0 with `g++` on libc++, binutils, NASM, TinyCC, GNU make and git; the kernel itself compiles inside PureC OS. OpenSSL 4.1.1 (TLS 1.3) and curl are available too, see [Porting Guide](https://github.com/pablaofficeal/PureC-OS-Test-DIST/blob/main/ported-software.md) (ports live in the Test-DIST repository)
-- Text virtual consoles tty1-tty6 (`vtcon`) with `getty` and login. The desktop, graphical login, terminal, settings, LibGUI and the display server (`videod`) are separate packages installed with `pkg` from the registry in `Trusted/` of the Test-DIST repository
-- Scheduler in `src/kernel/sched` (EEVDF-style, per-CPU run queues with load balancing)
-- Root file system chosen by `root=UUID=` on the kernel command line (state in `/proc/rootfs`); if it cannot be mounted, `/sbin/emergency` gives a rescue shell that can retry through the `root_retry` system call
-- Post-mortem panic system (`src/kernel/postmortem`): `ke_bugcheck` with stop codes, a mini dump kernel, `/proc/crashdump` and `/proc/sysrq-trigger`
-- aarch64 port (in development, `src/arch/aarch64`): QEMU `virt`, Limine, ACPI, GICv3 and the generic timer; see [ARM64](#arm64-aarch64)
-
 ---
 
 ## Software Port
@@ -57,24 +44,8 @@ Wi-Fi (in development):
 
 [Link to Syscall Reference](docs/syscalls-reference.md)
 
-## Details about Drivers PureC OS
-
-[Index of driver documentation](docs/drivers/README.md)
-
 ---
 
-## Sources and Related Repositories
-
-Kernel: [PureC-OS](https://github.com/PureC-OS/PureC-OS) (this repository).
-
-External sources are cloned by `./purec.py setup` (the `REPOS` list in `purec.py`). Submodules are listed in `.gitmodules`. This repository holds only the kernel, its drivers and modules, libc and the core command line programs. Ports (vim, curl, tcc, git, gcc, binutils, nasm, openssl, cpython, sqlite, Qt, NetSurf, SDL, Doom, GNU make), the desktop, LibGUI, the display server, `pkg` and the package registry live in [PureC-OS-Test-DIST](https://github.com/pablaofficeal/PureC-OS-Test-DIST) (`PureC-OS-Test-DIST/`), which builds them against this tree.
-
-| Repository | Directory | Purpose |
-| ----------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [PureC-OS/PureC-OS-ACPI](https://github.com/PureC-OS/PureC-OS-ACPI) | `acpi/` | ACPI subsystem: RSDP/XSDT/FADT/DSDT tables, `_S5`, shutdown/reboot. Compiled into the kernel image; `bin/modules/acpi.elf` is also built. |
-| [PureC-OS/libxcrypt](https://github.com/PureC-OS/libxcrypt) | `libxcrypt/` | libpurecrypt: SHA-512 / `$6$` password hashing (in-house, not upstream libxcrypt). Compiled into the kernel; `bin/modules/crypt.elf` is also built. |
-
----
 
 ## Build Toolschain
 
@@ -271,43 +242,3 @@ python purec.py
 - `bin/`: build output (generated)
 
 ---
-
-# TODO PureC OS Project
-
-[todo.md](todo.md)
-
----
-
-# Demo Foto
-
-## Boot Screen
-
-![PureC OC Boot](demo/Boot.png)
-
-## UserSpace on the bare metal
-
-![PureC OC UserSpace on the metal](demo/bare-metal-userspace.png)
-
-## UserSpace
-
-![PureC OC UserSpace](demo/userspace.png)
-
-## System Settings
-
-![PureC OC System Settings](demo/system-settings.png)
-
-## Network
-
-![PureC OC Network](demo/network.png)
-
-## Filesystem
-
-![PureC OC Filesystem](demo/filesystem.png)
-
-## Hex Editor
-
-![PureC OC Hex](demo/Hex.png)
-
-## System Monitor
-
-![PureC OC System Monitor](demo/system-monitor.png)

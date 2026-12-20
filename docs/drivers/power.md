@@ -46,8 +46,8 @@
 
 ## Где используется
 
-- `src/kernel/core/kernel.c:69` — `power_init()` при старте ядра.
-- `src/kernel/syscall/syscall.c:809-824` — системные вызовы выключения, перезагрузки, батареи и температуры.
+- `src/kernel/core/kernel.c` — `power_init()` при старте ядра.
+- `src/kernel/syscall/sys/system/system.c` — системные вызовы выключения, перезагрузки, батареи и температуры.
 
 ## Модуль ACPI (внешний сабмодуль `acpi/`)
 
