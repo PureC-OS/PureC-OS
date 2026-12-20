@@ -1,8 +1,8 @@
 NAME
-       mkinitcpio - install the kernel and write the boot configuration
+       mkinitcpio - install the kernel, build the boot initramfs and write the boot configuration
 
 SYNOPSIS
-       **mkinitcpio** [**-P**] [**-r** __ROOT__] [**-b** __BOOTDIR__] [**-u**] [**-n**]
+       **mkinitcpio** [**-P** | **-g**] [**-k** __VERSION__] [**-c** __MANIFEST__] [**-r** __ROOT__] [**-b** __BOOTDIR__] [**-u**] [**-n**]
 
 DESCRIPTION
        The kernel mounts its root file system only when the boot loader gives
@@ -23,20 +23,55 @@ KERNEL UPDATES
        **/usr/lib/kernel/**__VERSION__**/** (put there by the **kernel** package):
 
            the running kernel   -> __BOOTDIR__/boot/kernel-fallback.elf
+           its initramfs        -> __BOOTDIR__/boot/initfb.cpi
            kernel.elf           -> __BOOTDIR__/boot/kernel.elf
-           initramfs.cpio       -> __BOOTDIR__/boot/initramfs.cpio
-           modules/*            -> /lib/modules/
+           modules/*            -> /lib/modules/__KERNEL_VERSION__/
 
-       It then writes a new Limine configuration from the **kconfig** of that
-       kernel (name, version, resolution, command line, timeout): one entry
-       for the new kernel and one for the previous kernel, and finally sets
-       **root=UUID=** as described above. The **kernel** package runs
-       **mkinitcpio -P** from its install and upgrade hook, so a new kernel
-       never needs a reinstall. With **PKG_ROOT** set (pkg **--root**), files
-       go under that directory and **-r** names the root partition.
+       __KERNEL_VERSION__ is **KERNEL_VERSION** from the **kconfig** of the package
+       (for example 2.2.0, without the release number). Modules of older
+       kernels directly in /lib/modules/ are never touched. It then builds
+       the initramfs (see below), writes a new Limine configuration from the
+       **kconfig** (name, version, resolution, command line, timeout): one
+       entry for the new kernel and one for the previous kernel that boots
+       with the saved initramfs, and finally sets **root=UUID=** as described
+       above. The **kernel** package runs **mkinitcpio -P** from its install
+       and upgrade hook. With **PKG_ROOT** set (pkg **--root**), files go
+       under that directory and **-r** names the root partition.
+
+       The boot partition is FAT32 and the kernel driver can only create
+       files with 8.3 names (a long name is refused as "Bad file
+       descriptor"); it can overwrite existing files of any name. That is why
+       the saved files have the short names above, and why
+       kernel-fallback.elf and initramfs.cpio must already exist on the
+       partition (the image builder creates them).
+
+INITRAMFS
+       The initramfs is small: it holds only the modules the kernel needs
+       to reach the root file system. **mkinitcpio** reads
+       **/etc/kernel/manifest.conf** (a module name per line, in load order,
+       **#** comments, blank lines ignored; the default is ata, ahci, xhci,
+       ehci, ext2), takes each __name__**.so** from
+       **/lib/modules/**__KERNEL_VERSION__**/** and writes a newc cpio archive to
+       __BOOTDIR__/boot/initramfs.cpio:
+
+           etc/initramfs.modules                the names, in manifest order
+           lib/modules/__KERNEL_VERSION__/__name__.so   each listed module
+
+       A listed module that is missing is an error and nothing is written.
+       After editing the manifest run **mkinitcpio -g**.
 
 OPTIONS
-       **-P**   install the newest kernel and regenerate limine.conf.
+       **-P**   install the newest kernel, build the initramfs and regenerate
+              limine.conf.
+       **-g**   only rebuild the initramfs for the installed kernel (no
+              package install, limine.conf untouched). The UUID step runs only
+              together with **-r** or **-u**.
+       **-k** __VERSION__
+              kernel version for **-g** (default: the installed one from
+              __BOOTDIR__/boot/kernel.ver, then the package kconfig, then the
+              newest directory in /lib/modules).
+       **-c** __MANIFEST__
+              use this file instead of /etc/kernel/manifest.conf.
        **-r** __ROOT__
               root partition, for example **sda2** or **/dev/sdb2**. Without it
               the partition the system is running from is used.
@@ -49,6 +84,10 @@ OPTIONS
 
 EXIT STATUS
        0 on success, 1 on error.
+
+FILES
+       /etc/kernel/manifest.conf, /lib/modules/__VERSION__/*.so,
+       /usr/lib/kernel/__VERSION__/
 
 SEE ALSO
        blkid(8), mkfs(8), fdisk(8)

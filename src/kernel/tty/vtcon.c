@@ -1,7 +1,7 @@
 #include "vtcon.h"
 #include "../../drivers/display/console_vt.h"
 #include "../../drivers/display/display_owner.h"
-#include "../../drivers/display/gop.h"
+#include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/input/keyboard.h"
 #include "../../drivers/mouse/ps2_mouse.h"
 #include "../../drivers/mouse/usb_mouse.h"
@@ -15,7 +15,7 @@
 #include "../sync/spinlock.h"
 #include "../diagnostics/klog.h"
 #include "../process/process.h"
-#include "../../boot/boot_options.h"
+#include <arch/x86_64/boot/boot_options.h>
 
 #define CELL_W 8u
 #define CELL_H 16u
@@ -327,9 +327,14 @@ static void flush(void)
         if (ok)
             gop_vt_blit(x0, y, x1 - x0, h, shadow, screen_w);
         spin_unlock_irqrestore(&render_lock, flags);
-        if (!ok)
+        if (!ok) {
+            if (y > y0)
+                gop_vt_commit(x0, y0, x1 - x0, y - y0);
             return;
+        }
     }
+    if (y1 > y0)
+        gop_vt_commit(x0, y0, x1 - x0, y1 - y0);
 }
 
 static void send_replies(struct vtcon *c)

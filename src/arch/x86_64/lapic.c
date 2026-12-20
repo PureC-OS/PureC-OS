@@ -9,6 +9,8 @@ static volatile uint32_t *registers;
 static bool x2apic;
 static bool ready;
 static uint32_t timer_count;
+static uint64_t counts_per_ms;
+static bool tsc_deadline;
 static uint32_t read_reg(uint32_t offset) {
   return x2apic ? (uint32_t)arch_rdmsr(0x800 + offset / 16) : registers[offset / 4];
 }
@@ -64,6 +66,12 @@ bool lapic_init(void) {
   uint32_t elapsed = UINT32_MAX - read_reg(0x390);
   write_reg(0x380, 0);
   timer_count = elapsed / 2;
+  counts_per_ms = elapsed / 10;
+  {
+    uint32_t ea, eb, ec, ed;
+    arch_cpuid(1, 0, &ea, &eb, &ec, &ed);
+    tsc_deadline = (ec & (1U << 24)) != 0;
+  }
   irq_restore(flags);
   if (!timer_count) {
     ready = false;
@@ -75,9 +83,37 @@ bool lapic_init(void) {
 bool lapic_start_timer(void) {
   if (!ready)
     return false;
-  write_reg(0x320, (1U << 17) | SMP_TIMER_VECTOR);
-  write_reg(0x380, timer_count);
+  write_reg(0x320, (tsc_deadline ? (2U << 17) : 0U) | SMP_TIMER_VECTOR);
+  if (tsc_deadline)
+    arch_wrmsr(0x6E0, 0);
+  else
+    write_reg(0x380, 0);
   return true;
+}
+int lapic_timer_mode(void) {
+  if (!ready || !counts_per_ms)
+    return 0;
+  return tsc_deadline ? 2 : 1;
+}
+void lapic_timer_set_tsc(uint64_t tsc) {
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  arch_wrmsr(0x6E0, tsc);
+}
+void lapic_timer_set_ns(uint64_t ns) {
+  uint64_t counts = ns * counts_per_ms / 1000000ULL;
+  if (counts < 1)
+    counts = 1;
+  if (counts > 0xFFFFFFFFULL)
+    counts = 0xFFFFFFFFULL;
+  write_reg(0x380, (uint32_t)counts);
+}
+void lapic_timer_cancel(void) {
+  if (!ready)
+    return;
+  if (tsc_deadline)
+    arch_wrmsr(0x6E0, 0);
+  else
+    write_reg(0x380, 0);
 }
 void lapic_eoi(void) {
   if (ready)
@@ -113,4 +149,8 @@ bool lapic_send(uint32_t id, uint32_t command) {
 
 bool arch_local_timer_start(void) {
   return lapic_start_timer();
+}
+
+void arch_local_timer_stop(void) {
+  lapic_timer_cancel();
 }

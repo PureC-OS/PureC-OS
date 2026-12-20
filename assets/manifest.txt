@@ -16,81 +16,19 @@
 #   - installer: for each line, boot_get_module(<module>) -> write <dest>
 #     (via alias when set) -> verify. No per-file C code needed.
 #
-# Rules: no spaces inside fields; lines starting with # are comments;
+# Rules: @KVER@ in any field expands to KERNEL_VERSION; no spaces inside fields; lines starting with # are comments;
 # (module,dest) pairs must be unique; a module may feed several dests.
 # The installer fetches /manifest.txt directly, so it needs no entry here.
 
 # --- programs outside the packages (core programs come from the staged package root) ---
-/usr/bin/curl /usr/bin/curl - 1 bin/programs/curl
 
 # --- optional programs ---
 
-/usr/bin/cmaketest /usr/bin/cmaketest - 0 bin/programs/cmaketest
-/usr/bin/qtcoretest /usr/bin/qtcoretest - 0 bin/programs/qtcoretest
-/etc/ssl/cert.pem /etc/ssl/cert.pem - 0 rootfs/etc/ssl/cert.pem
-/usr/share/purec/selftest.sh /usr/share/purec/selftest.sh - 0 tests/guest/selftest.sh
 
 
 # --- system libraries ---
-/lib/libpurec.a /lib/libpurec.a - 1 bin/lib/libpurec.a
-/lib/libdltest.so /lib/libdltest.so - 0 bin/lib/libdltest.so
-/lib/libdltest2.so /lib/libdltest2.so - 0 bin/lib/libdltest2.so
-/lib/pc-ld.o /lib/pc-ld.o - 0 bin/lib/pc-ld.o
-/lib/libpurefs.a /lib/libpurefs.a - 1 bin/lib/libpurefs.a
-/lib/libpureaudio.a /lib/libpureaudio.a - 0 bin/lib/libpureaudio.a
 
 # --- development headers (required, except audio/tcc extras) ---
-/usr/include/purefs.h /usr/include/purefs.h - 1 src/libfs/include/purefs.h
-/usr/include/pureaudio.h /usr/include/pureaudio.h - 0 src/libaudio/include/pureaudio.h
-/usr/include/assert.h /usr/include/assert.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/assert.h
-/usr/include/ctype.h /usr/include/ctype.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/ctype.h
-/usr/include/dlfcn.h /usr/include/dlfcn.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/dlfcn.h
-/usr/include/errno.h /usr/include/errno.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/errno.h
-/usr/include/fcntl.h /usr/include/fcntl.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/fcntl.h
-/usr/include/inttypes.h /usr/include/inttypes.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/inttypes.h
-/usr/include/math.h /usr/include/math.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/math.h
-/usr/include/setjmp.h /usr/include/setjmp.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/setjmp.h
-/usr/include/signal.h /usr/include/signal.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/signal.h
-/usr/include/stdio.h /usr/include/stdio.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/stdio.h
-/usr/include/stdlib.h /usr/include/stdlib.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/stdlib.h
-/usr/include/stdint.h /usr/include/stdint.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/stdint.h
-/usr/include/limits.h /usr/include/limits.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/limits.h
-/usr/include/regex.h /usr/include/regex.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/regex.h
-/usr/include/iconv.h /usr/include/iconv.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/iconv.h
-/usr/include/endian.h /usr/include/endian.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/endian.h
-/usr/include/string.h /usr/include/string.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/string.h
-/usr/include/time.h /usr/include/time.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/time.h
-/usr/include/unistd.h /usr/include/unistd.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/unistd.h
-/usr/include/sys/stat.h /usr/include/sys/stat.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/stat.h
-/usr/include/sys/time.h /usr/include/sys/time.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/time.h
-/usr/include/sys/mman.h /usr/include/sys/mman.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/mman.h
-/usr/include/sys/ucontext.h /usr/include/sys/ucontext.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/ucontext.h
-/usr/include/dirent.h /usr/include/dirent.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/dirent.h
-/usr/include/link.h /usr/include/link.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/link.h
-/usr/include/locale.h /usr/include/locale.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/locale.h
-/usr/include/poll.h /usr/include/poll.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/poll.h
-/usr/include/sys/socket.h /usr/include/sys/socket.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/socket.h
-/usr/include/netinet/in.h /usr/include/netinet/in.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/netinet/in.h
-/usr/include/netinet/tcp.h /usr/include/netinet/tcp.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/netinet/tcp.h
-/usr/include/arpa/inet.h /usr/include/arpa/inet.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/arpa/inet.h
-/usr/include/netdb.h /usr/include/netdb.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/netdb.h
-/usr/include/wchar.h /usr/include/wchar.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/wchar.h
-/usr/include/fnmatch.h /usr/include/fnmatch.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/fnmatch.h
-/usr/include/langinfo.h /usr/include/langinfo.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/langinfo.h
-/usr/include/libgen.h /usr/include/libgen.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/libgen.h
-/usr/include/pthread.h /usr/include/pthread.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/pthread.h
-/usr/include/getopt.h /usr/include/getopt.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/getopt.h
-/usr/include/pwd.h /usr/include/pwd.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/pwd.h
-/usr/include/spawn.h /usr/include/spawn.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/spawn.h
-/usr/include/strings.h /usr/include/strings.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/strings.h
-/usr/include/sys/ioctl.h /usr/include/sys/ioctl.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/ioctl.h
-/usr/include/sys/resource.h /usr/include/sys/resource.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/resource.h
-/usr/include/sys/select.h /usr/include/sys/select.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/select.h
-/usr/include/sys/types.h /usr/include/sys/types.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/types.h
-/usr/include/sys/utsname.h /usr/include/sys/utsname.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/utsname.h
-/usr/include/sys/wait.h /usr/include/sys/wait.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/sys/wait.h
-/usr/include/termios.h /usr/include/termios.h - 1 programs/PureC-OS-Core-Programs/libc/include/hosted/termios.h
-/lib/crt0.o /lib/crt0.o - 1 bin/lib/crt0.o
 
 
 # --- /etc ---
@@ -101,18 +39,14 @@
 /etc/sudoers /etc/sudoers - 0 rootfs/etc/sudoers
 /etc/shells /etc/shells - 0 rootfs/etc/shells
 /etc/services /etc/services - 0 rootfs/etc/services
+/etc/kernel/manifest.conf /etc/kernel/manifest.conf - 0 rootfs/etc/kernel/manifest.conf
 /etc/resolv.conf /etc/resolv.conf - 0 rootfs/etc/resolv.conf
 /etc/hosts /etc/hosts - 0 rootfs/etc/hosts
 /etc/resolved.conf /etc/resolved.conf - 0 rootfs/etc/resolved.conf
 /etc/ntp.conf /etc/ntp.conf - 0 rootfs/etc/ntp.conf
-/etc/pkg/pkg.conf /etc/pkg/pkg.conf - 0 rootfs/etc/pkg/pkg.conf
-/etc/pkg/keys/purec.pub /etc/pkg/keys/purec.pub - 0 rootfs/etc/pkg/keys/purec.pub
-/etc/pkg/keys/master/purec-master.pub /etc/pkg/keys/master/purec-master.pub - 0 rootfs/etc/pkg/keys/master/purec-master.pub
-/etc/pkg/keyring.conf /etc/pkg/keyring.conf - 0 rootfs/etc/pkg/keyring.conf
 /etc/fstab /etc/fstab - 0 rootfs/etc/fstab
 /etc/motd /etc/motd - 0 rootfs/etc/motd
 /usr/lib/init/system/getty@.service /usr/lib/init/system/getty@.service - 0 rootfs/usr/lib/init/system/getty@.service
-/usr/lib/init/system/graphical.target /usr/lib/init/system/graphical.target - 0 rootfs/usr/lib/init/system/graphical.target
 /usr/lib/init/system/multi-user.target /usr/lib/init/system/multi-user.target - 0 rootfs/usr/lib/init/system/multi-user.target
 /usr/lib/init/system/netd.service /usr/lib/init/system/netd.service - 0 rootfs/usr/lib/init/system/netd.service
 /usr/lib/init/system/rescue.target /usr/lib/init/system/rescue.target - 0 rootfs/usr/lib/init/system/rescue.target
@@ -127,15 +61,18 @@
 /usr/lib/init/system/rescue.target.wants/getty@tty1.service /usr/lib/init/system/rescue.target.wants/getty@tty1.service - 0 rootfs/usr/lib/init/system/rescue.target.wants/getty@tty1.service
 /etc/issue /etc/issue - 0 rootfs/etc/issue
 
-# --- kernel modules (loaded by the device manager from /lib/modules) ---
-/lib/modules/e1000.so /lib/modules/e1000.so - 0 bin/modules/e1000.so
-/lib/modules/e1000_82543gc.so /lib/modules/e1000_82543gc.so - 0 bin/modules/e1000_82543gc.so
-/lib/modules/pcnet_am79c970a.so /lib/modules/pcnet_am79c970a.so - 0 bin/modules/pcnet_am79c970a.so
-/lib/modules/ar9285.so /lib/modules/ar9285.so - 0 bin/modules/ar9285.so
-/lib/modules/ext2.so /lib/modules/ext2.so - 0 bin/modules/ext2.so
-/lib/modules/fat32.so /lib/modules/fat32.so - 0 bin/modules/fat32.so
-/lib/modules/wolf.so /lib/modules/wolf.so - 0 bin/modules/wolf.so
-/lib/modules/random.so /lib/modules/random.so - 0 bin/modules/random.so
+# --- kernel modules (versioned: @KVER@ expands to KERNEL_VERSION from src/kernel/kconfig) ---
+/lib/modules/@KVER@/e1000.so /lib/modules/@KVER@/e1000.so - 0 bin/modules/e1000.so
+/lib/modules/@KVER@/e1000_82543gc.so /lib/modules/@KVER@/e1000_82543gc.so - 0 bin/modules/e1000_82543gc.so
+/lib/modules/@KVER@/pcnet_am79c970a.so /lib/modules/@KVER@/pcnet_am79c970a.so - 0 bin/modules/pcnet_am79c970a.so
+/lib/modules/@KVER@/ar9285.so /lib/modules/@KVER@/ar9285.so - 0 bin/modules/ar9285.so
+/lib/modules/@KVER@/ahci.so /lib/modules/@KVER@/ahci.so - 1 bin/modules/ahci.so
+/lib/modules/@KVER@/ata.so /lib/modules/@KVER@/ata.so - 1 bin/modules/ata.so
+/lib/modules/@KVER@/xhci.so /lib/modules/@KVER@/xhci.so - 1 bin/modules/xhci.so
+/lib/modules/@KVER@/ehci.so /lib/modules/@KVER@/ehci.so - 1 bin/modules/ehci.so
+/lib/modules/@KVER@/ext2.so /lib/modules/@KVER@/ext2.so - 1 bin/modules/ext2.so
+/lib/modules/@KVER@/fat32.so /lib/modules/@KVER@/fat32.so - 1 bin/modules/fat32.so
+/lib/modules/@KVER@/random.so /lib/modules/@KVER@/random.so - 0 bin/modules/random.so
 
 # --- firmware ---
 /lib/firmware/iwx-so-a0-hr-b0-77 /lib/firmware/iwx-so-a0-hr-b0-77 - 0 third_party/openbsd-iwx/firmware/iwx-so-a0-hr-b0-77

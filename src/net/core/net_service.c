@@ -67,10 +67,8 @@ void net_service_thread(void *argument){
         net_device_poll_all(NET_POLL_BUDGET);
         for(uint32_t device_index=0;device_index<net_device_count();device_index++){
             struct net_device *device=net_device_get(device_index);
-            for(uint32_t frame_index=0;frame_index<NET_POLL_BUDGET;frame_index++){
-                if(!net_device_dequeue(device,&frame)) break;
+            while(net_device_dequeue(device,&frame))
                 (void)ethernet_receive(device,frame.data,frame.length);
-            }
         }
         uint64_t now=timer_ticks();
         dhcp_poll(now);

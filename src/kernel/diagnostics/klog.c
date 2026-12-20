@@ -1,7 +1,7 @@
 #include <arch/arch.h>
 #include "klog.h"
 #include "../../arch/x86_64/gdt/include/gdt.h"
-#include "../../drivers/display/gop.h"
+#include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/display/vga.h"
 #include "../../drivers/serial/serial.h"
 #include "../../lib/string.h"
@@ -288,7 +288,7 @@ void klog_init(void)
     vga_clear();
   }
 
-  klog(KLOG_INFO, "PureC OS 64-bit kernel v2.1.0 booting...");
+  klog(KLOG_INFO, "PureC OS 64-bit kernel v2.2.0 booting...");
   if (gop_is_available())
   {
     uint32_t w = gop_get_width();
@@ -749,6 +749,13 @@ uint32_t klog_read_since(uint64_t *cursor, char *buffer, uint32_t capacity,
   }
   *cursor += amount;
   return amount;
+}
+
+void klog_ring_info(uint64_t *ring_va, uint64_t *ring_size, uint64_t *ring_pos)
+{
+  *ring_va = (uint64_t)(uintptr_t)klog_ring;
+  *ring_size = KLOG_RING_SIZE;
+  *ring_pos = klog_ring_pos;
 }
 
 uint64_t klog_total_bytes(void)

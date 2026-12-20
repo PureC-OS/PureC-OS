@@ -1,10 +1,12 @@
 #include <arch/arch.h>
 #include "ahci.h"
 
+#include "block_device.h"
 #include "storage_probe.h"
 #include "../../drivers/pci/pci.h"
 #include "../../arch/x86_64/mmio.h"
 #include "../../kernel/diagnostics/klog.h"
+#include "../../mm/vmm.h"
 #include "../../lib/string.h"
 
 #define AHCI_DEVICE_LIMIT 8
@@ -105,26 +107,14 @@ static uint8_t received_fises[AHCI_DEVICE_LIMIT][256] __attribute__((aligned(256
 static struct ahci_padded_table command_tables[AHCI_DEVICE_LIMIT] __attribute__((aligned(128)));
 static uint16_t identify_words[256] __attribute__((aligned(512)));
 static uint8_t dma_buffer[AHCI_MAX_SECTORS * 512] __attribute__((aligned(4096)));
-static uint64_t kernel_physical_base;
-static uint64_t kernel_virtual_base;
 static struct ahci_probe_stats probe_stats;
 static uint8_t device_count;
 static uint8_t selected_device = AHCI_NO_DEVICE;
-static bool mapping_ready;
 static bool probe_complete;
-
-void ahci_set_address_mapping(uint64_t direct_map_offset, uint64_t physical_base,
-                              uint64_t virtual_base)
-{
-    (void)direct_map_offset;
-    kernel_physical_base = physical_base;
-    kernel_virtual_base = virtual_base;
-    mapping_ready = true;
-}
 
 static uint64_t kernel_pointer_physical(const void *pointer)
 {
-    return (uint64_t)(uintptr_t)pointer - kernel_virtual_base + kernel_physical_base;
+    return vmm_translate(vmm_kernel_address_space(), (uint64_t)(uintptr_t)pointer);
 }
 
 static volatile uint32_t *port_registers(volatile uint32_t *hba, uint8_t port)
@@ -365,8 +355,6 @@ bool ahci_init(uint32_t linux_name_base)
     if (probe_complete)
         return device_count > 0;
     probe_complete = true;
-    if (!mapping_ready)
-        return false;
 
     struct storage_controller_info controllers[8];
     int32_t count = storage_controller_list(controllers, 8);
@@ -528,4 +516,36 @@ void ahci_get_probe_stats(struct ahci_probe_stats *stats)
 {
     if (stats)
         *stats = probe_stats;
+}
+
+static void ahci_report(void)
+{
+    struct ahci_probe_stats stats;
+    ahci_get_probe_stats(&stats);
+    klogf(KLOG_INFO, "ahci: %u SATA disk(s) identified", ahci_device_count());
+    klogf(KLOG_DEBUG,
+          "ahci: controllers=%u ports=%u sata=%u identify_failures=%u",
+          stats.controllers, stats.implemented_ports, stats.sata_ports,
+          stats.identify_failures);
+}
+
+static struct block_driver ahci_driver = {
+    .name = "ahci",
+    .order = 1,
+    .flags = BLOCK_DRIVER_FIXED,
+    .max_run_sectors = AHCI_MAX_SECTORS,
+    .init = ahci_init,
+    .device_count = ahci_device_count,
+    .get_device_info = ahci_get_device_info,
+    .select_device = ahci_select_device,
+    .read_sectors = ahci_read_sectors,
+    .write_sectors = ahci_write_sectors,
+    .flush = ahci_flush,
+    .device_name = ahci_device_name,
+    .report = ahci_report,
+};
+
+void module_init(void)
+{
+    (void)block_driver_register(&ahci_driver);
 }

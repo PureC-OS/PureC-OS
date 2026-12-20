@@ -2,9 +2,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <kernel/sched/hrtimer.h>
+#include <lib/rbtree.h>
 #define SCHEDULER_STACK_PAGES 8
 #define SCHEDULER_STACK_SIZE (SCHEDULER_STACK_PAGES * 4096u)
-#define SCHEDULER_TARGET_LATENCY_MS 20
+#define SCHEDULER_SLICE_MS 3
 
 enum sched_qos {
   SCHED_QOS_IDLE = 0,
@@ -23,7 +25,8 @@ enum thread_state {
   THREAD_READY = 1,
   THREAD_RUNNING = 2,
   THREAD_BLOCKED = 3,
-  THREAD_TERMINATED = 4
+  THREAD_TERMINATED = 4,
+  THREAD_WAKING = 5
 };
 
 struct thread {
@@ -37,11 +40,17 @@ struct thread {
   bool affinity_auto;
   uint32_t id;
   char name[32];
-  uint32_t ticks_remaining;
+  uint32_t weight;
   uint64_t runtime_ticks;
+  uint64_t runtime_ns;
   uint64_t virtual_runtime;
   uint64_t virtual_deadline;
-  uint64_t wake_tick;
+  int64_t vlag;
+  int64_t rb_min_vruntime;
+  uint64_t sleep_seq;
+  struct rb_node rb;
+  struct hrtimer sleep_timer;
+  bool queued;
   uint64_t address_space;
   struct process *process;
   bool user_mode;
@@ -55,9 +64,6 @@ struct thread {
   uint64_t migrations;
   struct thread *next;
   struct thread *hnext;
-  struct thread *rq_next;
-  struct thread *rq_prev;
-  struct thread *sleep_next;
   int16_t rq_cpu;
   int16_t last_cpu;
   uint64_t last_ran;
@@ -101,6 +107,7 @@ void scheduler_sleep(uint32_t milliseconds);
 void scheduler_prepare_wait(void);
 void scheduler_block(void);
 void scheduler_block_timeout(uint32_t milliseconds);
+bool scheduler_process_runnable(const struct process *process);
 void scheduler_wake_process_threads(const struct process *process,
                                     int skip_tid);
 void scheduler_set_fs_base(uint64_t base);
@@ -123,6 +130,8 @@ uint8_t scheduler_get_qos(int tid);
 uint32_t scheduler_qos_quantum(uint8_t qos);
 
 void scheduler_on_timer_interrupt(void);
+void scheduler_irq_exit(void);
+void scheduler_resched_check(void);
 void scheduler_asm_switch(uint64_t *old_rsp, uint64_t *new_rsp);
 
 void scheduler_init_cpu(void);

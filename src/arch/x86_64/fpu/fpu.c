@@ -1,6 +1,7 @@
+#include <arch/arch.h>
 #include "include/fpu.h"
 #include "../../../kernel/diagnostics/klog.h"
-#include "../../../kernel/diagnostics/panic.h"
+#include "../../../kernel/postmortem/bugcheck.h"
 #include "../../../lib/string.h"
 
 #define FPU_CR0_EM (1ULL << 2)
@@ -32,6 +33,12 @@ static void write_cr4(uint64_t value) {
 }
 
 bool fpu_init_cpu(void) {
+    /*
+     * Initialize the FPU for the current CPU.
+     * This function should be called once per CPU.
+     * @return true if the FPU is initialized successfully, false otherwise.
+     */
+
     uint32_t eax, ebx, ecx, edx;
     arch_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
     if (!(edx & (1U << 24)) || !(edx & (1U << 25))) return false;
@@ -44,8 +51,13 @@ bool fpu_init_cpu(void) {
 }
 
 void fpu_init(void) {
+    /*
+     * Initialize the FPU 
+     * This function initializes the FPU for the current CPU.
+     * It should be called once per CPU.
+     */
     if (fpu_ready) return;
-    if (!fpu_init_cpu()) kernel_panic("CPU lacks FXSR/SSE, cannot run SSE userspace");
+    if (!fpu_init_cpu()) BUGCHECK(BUGCHECK_ARCH_NO_SSE, "CPU lacks FXSR/SSE, cannot run SSE userspace");
     __asm__ volatile("fxsave %0" : "=m"(fpu_template) :: "memory");
     fpu_ready = true;
     klog(KLOG_OK, "fpu: FXSR/SSE enabled, per-thread eager switching");
@@ -65,6 +77,11 @@ void fpu_thread_init(void *area) {
 }
 
 void fpu_save(void *area) {
+    /*
+     * Save the FPU state to the provided area.
+     * This function should be called when switching between threads.
+     * @param area The area to save the FPU state to.
+    */
     if (!area || !fpu_ready) return;
     __asm__ volatile("fxsave %0" : "=m"(*(uint8_t(*)[FPU_STATE_SIZE])area) :: "memory");
 }

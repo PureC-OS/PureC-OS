@@ -225,6 +225,7 @@ struct format_request {
 
 #define INSTALL_USERS_MAX 8
 #define INSTALL_WHEEL_GID 10
+#define INSTALL_NETDEV_GID 11
 
 struct install_user {
   char name[INSTALL_USER_MAX];
@@ -794,6 +795,7 @@ struct syscall_regs {
 };
 
 void syscall_init(void);
+bool syscall_root_retry(void);
 int64_t syscall_handler(struct syscall_regs *regs);
 int64_t do_syscall_64(struct syscall_regs *regs);
 long x64_sys_call(const struct syscall_regs *regs, uint64_t nr);

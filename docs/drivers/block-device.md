@@ -57,9 +57,9 @@
 
 ## Где используется
 
-- `src/fs/ext2/` (`block.c`, `ext2.c`, `super.c`, `format.c`, `debug.c`) — чтение и запись секторов EXT2.
-- `src/fs/vfs.c`, `src/fs/devfs.c`, `src/fs/procfs.c`, `src/fs/sysfs.c` — выбор и информация о накопителях.
-- `src/fs/install.c` — запись на накопитель при установке системы.
+- `src/fs/ext/ext2/` (`block.c`, `ext2.c`, `super.c`, `format.c`, `debug.c`) — чтение и запись секторов EXT2.
+- `src/fs/vfs/vfs.c`, `src/fs/devfs/devfs.c`, `src/fs/procfs/procfs.c`, `src/fs/sysfs/sysfs.c` — выбор и информация о накопителях.
+- `src/kernel/install/install.c` — запись на накопитель при установке системы.
 - `src/kernel/syscall/syscall.c` — системные вызовы информации о накопителях и выбора.
 - `src/io/storage/storage_probe.c` блочный слой не вызывает: он только перечисляет контроллеры.
 

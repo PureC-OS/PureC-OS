@@ -32,6 +32,12 @@ bool dns_set_server(struct net_device *device, uint32_t server){
     return true;
 }
 
+void dns_clear_server(struct net_device *device){
+    if(!device) return;
+    struct dns_server_entry *entry=server_entry(device,false);
+    if(entry) __atomic_store_n(&entry->address,0,__ATOMIC_RELEASE);
+}
+
 uint32_t dns_get_server(struct net_device *device){
     if(!device) return 0;
     struct dns_server_entry *entry=server_entry(device,false);

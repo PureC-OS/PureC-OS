@@ -1,5 +1,6 @@
 #include <arch/x86_64/include/portio.h>
 #include "ata_pio.h"
+#include "block_device.h"
 
 #include "../../lib/string.h"
 
@@ -294,4 +295,51 @@ bool ata_pio_flush(void)
 const char *ata_pio_device_name(void)
 {
     return selected_device < device_count ? devices[selected_device].info.name : "none";
+}
+
+static bool ata_pio_read_sectors(uint32_t lba, void *buffer, uint32_t count)
+{
+    for (uint32_t done = 0; done < count; done++)
+        if (!ata_pio_read_sector(lba + done,
+                                 (uint8_t *)buffer + (uint64_t)done * BLOCK_SECTOR_SIZE))
+            return false;
+    return true;
+}
+
+static bool ata_pio_write_sectors(uint32_t lba, const void *buffer,
+                                  uint32_t count)
+{
+    for (uint32_t done = 0; done < count; done++)
+        if (!ata_pio_write_sector(lba + done,
+                                  (const uint8_t *)buffer + (uint64_t)done * BLOCK_SECTOR_SIZE))
+            return false;
+    return true;
+}
+
+static bool ata_driver_init(uint32_t name_base);
+
+static struct block_driver ata_driver = {
+    .name = "ata",
+    .order = 0,
+    .init = ata_driver_init,
+    .flags = BLOCK_DRIVER_FIXED,
+    .max_run_sectors = 8,
+    .device_count = ata_pio_device_count,
+    .get_device_info = ata_pio_get_device_info,
+    .select_device = ata_pio_select_device,
+    .read_sectors = ata_pio_read_sectors,
+    .write_sectors = ata_pio_write_sectors,
+    .flush = ata_pio_flush,
+    .device_name = ata_pio_device_name,
+};
+
+static bool ata_driver_init(uint32_t name_base)
+{
+    (void)name_base;
+    return ata_pio_init();
+}
+
+void module_init(void)
+{
+    (void)block_driver_register(&ata_driver);
 }

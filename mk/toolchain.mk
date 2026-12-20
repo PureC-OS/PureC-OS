@@ -33,8 +33,11 @@ DYN_EXE_LDFLAGS := $(INTERP_EXE_LINK_FLAGS) -L$(DYN_LIB_DIR)
 DYN_LIBPUREC := -lpurec
 SHLIB_LDFLAGS := $(SO_LINK_FLAGS)
 SHLIB_SONAME = -soname $(1)
-LIBPUREC_SOMAJOR := 2
-LIBPUREC_SOVER := 2.1.0
+# Версия libc живёт в её репозитории (сабмодуль PureC-LibC).
+LIBPUREC_SOVER := $(shell cat $(LIBC_DIR)/VERSION)
+LIBPUREC_SOMAJOR := $(firstword $(subst ., ,$(LIBPUREC_SOVER)))
+# libc собирается своим Makefile: отдаём ей наш bin/ и кросс-компилятор.
+export BIN_DIR CROSS
 LIBPURECRYPT_SOMAJOR := 1
 LIBPURECRYPT_SOVER := 1.0.0
 KMOD_SO_CFLAGS := -g -O1 -ffreestanding -fno-stack-protector -fPIC \

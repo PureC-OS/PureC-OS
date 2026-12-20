@@ -1,5 +1,5 @@
 #include "display_owner.h"
-#include "gop.h"
+#include "gop/include/gop.h"
 #include "../input/keyboard.h"
 #include "../mouse/ps2_mouse.h"
 #include "../../kernel/diagnostics/klog.h"

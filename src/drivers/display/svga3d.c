@@ -1,7 +1,7 @@
 #include <arch/arch.h>
 #include "svga3d.h"
 #include "svga.h"
-#include "gop.h"
+#include "video.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../kernel/sync/spinlock.h"
 #include "../../lib/string.h"
@@ -253,6 +253,11 @@ static spinlock_t dirty_lock = SPINLOCK_INIT;
 static volatile bool render_busy;
 static bool dirty_valid;
 static uint32_t dirty_x0, dirty_y0, dirty_x1, dirty_y1;
+static bool begin_have;
+static uint32_t begin_x, begin_y, begin_w, begin_h;
+
+static void frame_submit(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+                         bool wait);
 
 static const uint32_t otable_bytes[OTABLE_COUNT] = {
     MAX_MOBS * 16u, MAX_SURFACES * 64u, 4096u, 4096u, 4096u, 4096u};
@@ -695,7 +700,7 @@ static void fail_to_legacy(void) {
                    d.front.virt + (uint64_t)y * d.width * 4,
                    (uint64_t)d.width * 4);
     }
-    gop_retarget_front(legacy, pitch);
+    video_retarget_front(legacy, pitch);
     svga_update(0, 0, d.width, d.height);
     klogf(KLOG_WARN, "svga3d: disabled (%s), back to framebuffer mode",
           status_text);
@@ -781,7 +786,7 @@ void svga3d_screen_teardown(void) {
         d.active = false;
         void *legacy = svga_fb_virt();
         if (legacy)
-            gop_retarget_front(legacy, svga_pitch_pixels());
+            video_retarget_front(legacy, svga_pitch_pixels());
     }
     if (d.screen_defined) {
         uint32_t *c = cb_cmd(CMD_DESTROY_GB_SCREENTARGET, 4);
@@ -931,7 +936,10 @@ void svga3d_flush(void) {
             return;
         while (d.active && dirty_valid) {
             svga3d_frame_begin();
-            svga3d_frame_end(0, 0, d.width, d.height);
+            if (begin_have)
+                frame_submit(begin_x, begin_y, begin_w, begin_h, false);
+            else
+                frame_submit(0, 0, d.width, d.height, false);
         }
         __atomic_clear(&render_busy, __ATOMIC_RELEASE);
         return;
@@ -1114,13 +1122,23 @@ void svga3d_frame_begin(void) {
     d.batch_count = 0;
     d.vertex_count = 0;
     uint32_t x, y, w, h;
-    if (dirty_take(&x, &y, &w, &h))
+    begin_have = dirty_take(&x, &y, &w, &h);
+    if (begin_have) {
         surface_upload(d.front_sid, x, y, w, h);
+        begin_x = x;
+        begin_y = y;
+        begin_w = w;
+        begin_h = h;
+    }
     svga3d_quad(TEX_FRONT, 0, 0, d.width, d.height, 0, 0, d.width, d.height,
                 0xFFFFFFFFu, SVGA3D_MODE_OPAQUE);
 }
 
 void svga3d_frame_end(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    frame_submit(x, y, w, h, true);
+}
+
+static void frame_submit(uint32_t x, uint32_t y, uint32_t w, uint32_t h, bool wait) {
     if (!d.in_frame)
         return;
     d.in_frame = false;
@@ -1189,7 +1207,7 @@ void svga3d_frame_end(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     upd->y = y;
     upd->w = w;
     upd->h = h;
-    cb_flush(true);
+    cb_flush(wait);
     if (d.failed)
         fail_to_legacy();
 }
@@ -1200,5 +1218,5 @@ void svga3d_panic(void) {
     d.active = false;
     void *legacy = svga_fb_virt();
     if (legacy && svga_legacy_restore(d.width, d.height))
-        gop_retarget_front(legacy, svga_pitch_pixels());
+        video_retarget_front(legacy, svga_pitch_pixels());
 }

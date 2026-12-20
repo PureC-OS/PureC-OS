@@ -155,7 +155,20 @@ bool dhcp_init(void){
 }
 
 bool dhcp_start(struct net_device *device){
-    if(!device || !device->registered || find_client(device)) return false;
+    if(!device || !device->registered) return false;
+    struct dhcp_client *existing=find_client(device);
+    if(existing){
+        existing->offered_address=0;
+        existing->server=0;
+        existing->netmask=0;
+        existing->gateway=0;
+        existing->dns=0;
+        existing->lease_seconds=0;
+        existing->retries=0;
+        existing->transaction++;
+        __atomic_store_n(&existing->state,DHCP_STATE_INIT,__ATOMIC_RELEASE);
+        return true;
+    }
     if(!udp_port_bound(DHCP_CLIENT_PORT)
        && !udp_bind(DHCP_CLIENT_PORT,receive_message)) return false;
     for(uint8_t index=0;index<NET_DEVICE_MAX_COUNT;index++){

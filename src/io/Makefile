@@ -6,8 +6,6 @@ IO_OBJECT := $(BIN_DIR)/io/io.o
 IO_MAP := $(BIN_DIR)/io/io.map
 
 SOURCES := \
-	storage/ata_pio.c \
-	storage/ahci.c \
 	storage/block_device.c \
 	storage/storage_probe.c \
 	io_sched.c \

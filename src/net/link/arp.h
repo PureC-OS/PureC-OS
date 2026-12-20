@@ -33,6 +33,7 @@ bool arp_set_local_ipv4(struct net_device *device, uint32_t address);
 uint32_t arp_get_local_ipv4(struct net_device *device);
 bool arp_lookup(struct net_device *device, uint32_t ipv4, uint8_t mac[6]);
 bool arp_resolve(struct net_device *device, uint32_t ipv4, uint8_t mac[6]);
+void arp_confirm(struct net_device *device, const uint8_t mac[6]);
 void arp_poll(uint64_t now_ms);
 uint32_t arp_cache_snapshot(struct arp_cache_record *records,
                             uint32_t capacity);

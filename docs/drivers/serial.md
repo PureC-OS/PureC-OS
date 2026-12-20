@@ -37,7 +37,7 @@
 
 ## Где используется
 
-- `src/boot/boot.c:219` и `src/boot/grub_main.c:28` — инициализация в начале загрузки.
+- `src/arch/x86_64/boot/boot.c:219` и `src/arch/x86_64/boot/grub_main.c:28` — инициализация в начале загрузки.
 - `src/kernel/syscall/syscall.c` — вывод неизвестных системных вызовов и адресов.
 - `src/arch/x86_64/idt/c/idt.c` — сообщения об обработке `#BP`.
 - Пути `[GOP]`, `[PIC]`, `[INT]`, `[TEST]` в загрузочном коде.

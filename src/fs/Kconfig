@@ -1,0 +1,10 @@
+# PureC OS filesystem configuration: one Kconfig per filesystem.
+# Format: KEY=value, one per line, no quotes (same as src/kernel/kconfig).
+# y = built into the kernel, m = loadable module, n = not built.
+include $(FS_DIR)/devfs/Kconfig
+include $(FS_DIR)/procfs/Kconfig
+include $(FS_DIR)/sysfs/Kconfig
+include $(FS_DIR)/tmpfs/Kconfig
+include $(FS_DIR)/initramfs/Kconfig
+include $(FS_DIR)/ext/Kconfig
+include $(FS_DIR)/fat/Kconfig

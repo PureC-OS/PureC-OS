@@ -27,7 +27,7 @@
    - [4.13. Управление Питанием и Системная Информация](#413-управление-питанием-и-системная-информация)
    - [4.14. Права Доступа и sudo](#414-права-доступа-и-sudo)
    - [4.15. Экран и Ввод (видеосервер, этап 2)](#415-экран-и-ввод-видеосервер-этап-2)
-   - [4.16. Идентификаторы, пространства имён, mount и таймеры (224–239)](#416-идентификаторы-пространства-имён-mount-и-таймеры-224239)
+   - [4.16. Идентификаторы, пространства имён, mount и таймеры (224–240)](#416-идентификаторы-пространства-имён-mount-и-таймеры-224240)
 
 ---
 
@@ -320,6 +320,7 @@
 | **237** | `SYS_UMOUNT2` | `umount2()` | Размонтирование |
 | **238** | `SYS_SETITIMER` | `setitimer()` | Интервальный таймер `ITIMER_REAL` |
 | **239** | `SYS_GETITIMER` | `getitimer()` | Остаток интервального таймера |
+| **240** | `SYS_ROOT_RETRY` | — (`__pc_syscall6`) | Повторная попытка смонтировать корневую ФС (аварийная консоль) |
 | — | ~~`SYS_DRAW_TEXT`~~ удалён | — | Текст рисует userspace-бэкенд `src/gfx/text.h` поверх `SYS_DRAW_RECT`; `pc_draw_text()` в libc сохранён и работает без ядра |
 | — | ~~`SYS_DRAW_TEXT_SIZED`~~ удалён | — | Аналогично, `pc_draw_text_sized()` рендерится в userspace |
 | — | ~~`SYS_SET_FONT_FACE`~~ удалён | — | Начертание — настройка бэкенда (`gfx_font_face_t`), у ядра шрифтов нет |
@@ -1301,7 +1302,7 @@ void print_resolution(void) {
 
 ### 4.8. Удалённые вызовы (графика и PureGUI)
 
-С 2026-11-15 графика ядра, композитор, стол и оконный менеджер удалены из ядра и из дерева `src/userspace`. Номера остались в `src/kernel/syscall/syscall.h`, но обработчика в `syscall.c` нет: слот пуст (`sys_ni_syscall`), ядро пишет в serial `[SYSCALL] unknown n=...` и возвращает `-1`. Обёртки в libc могут остаться, но вызов из них получает тот же результат `-1`.
+С 2026-11-15 графика ядра, композитор, стол и оконный менеджер удалены из ядра и из дерева `src/userspace`. Номера остались в `src/kernel/syscall/syscall_nr.h` (генерируется), но обработчика в `syscall.c` нет: слот пуст (`sys_ni_syscall`), ядро пишет в serial `[SYSCALL] unknown n=...` и возвращает `-1`. Обёртки в libc могут остаться, но вызов из них получает тот же результат `-1`.
 
 - **Графика ядра**: `SYS_CLEAR` (151), `SYS_DRAW_RECT` (152), `SYS_DRAW_LINE` (153), `SYS_SCROLL_RECT_UP` (154), `SYS_FB_BEGIN_UPDATE` (155), `SYS_FB_END_UPDATE` (156), `SYS_FB_BLIT` (157)
 - **Текстовая консоль окна**: `SYS_CONSOLE_CONFIGURE` (158), `SYS_CONSOLE_CLEAR` (159), `SYS_CONSOLE_DISABLE` (160)
@@ -2008,7 +2009,7 @@ struct thermal_info {
     char fan[32];
 };
 ```
-- **Возврат**: `SYS_DISPLAY_SET_MODE` — результат `display_mode_apply()`; `SYS_THERMAL_INFO` — 0 при успехе, -1 если данных нет или буфер недоступен.
+- **Возврат**: `SYS_DISPLAY_SET_MODE` — результат `sys_display_set_mode` (`svga_set_mode` + `gop_apply_live`); `SYS_THERMAL_INFO` — 0 при успехе, -1 если данных нет или буфер недоступен.
 - **Обёртки**:
   - `int32_t pc_display_set_mode(uint32_t width, uint32_t height, uint32_t bpp)`
   - `int32_t pc_display_set_mode_scale(uint32_t width, uint32_t height, uint32_t bpp, uint32_t scale_percent)`
@@ -2211,7 +2212,7 @@ void give_screen_back(void) {
 
 ---
 
-### 4.16. Идентификаторы, пространства имён, mount и таймеры (224–239)
+### 4.16. Идентификаторы, пространства имён, mount и таймеры (224–240)
 
 Ошибки возвращаются как `-KERR_*` (значения совпадают с Linux errno, см. `src/kernel/syscall/syscall.h`). Обёртки находятся в `programs/PureC-OS-Core-Programs/libc/posix.c`; libc приводит отрицательный результат к `errno` и `-1`.
 
@@ -2275,9 +2276,15 @@ void give_screen_back(void) {
 - **Описание**: поддерживается только `ITIMER_REAL` (0); по истечении процессу доставляется сигнал.
 - **Возврат**: `0`; `-KERR_INVAL` — другой `which` или некорректное значение; `-KERR_FAULT` — недоступный указатель; `-KERR_AGAIN` и `-KERR_NOMEM` — нехватка ресурсов при создании таймера.
 
+#### `SYS_ROOT_RETRY` (240)
+- **Регистры**: `rdi` = UUID корня строкой (может быть `0`: тогда берётся UUID из `root=UUID=` командной строки), `rsi` = буфер для текстового описания состояния корня (может быть `0`), `rdx` = размер буфера.
+- **Обёртки**: нет, вызывается через `__pc_syscall6(SYS_ROOT_RETRY, ...)`; пользователь — `/sbin/emergency` (`programs/PureC-OS-Core-Programs/emergency/main.c`).
+- **Описание**: повторно пробует найти и смонтировать корневую ФС (с повторным сканированием USB-накопителей) и переключиться с initramfs на неё. Только для root. В буфер пишется то же описание, что отдаёт `/proc/rootfs`.
+- **Возврат**: `0` — корень смонтирован; `-KERR_PERM` — не root; `-KERR_FAULT` — недоступный указатель; `-KERR_BUSY` — корень уже смонтирован (при заданном UUID) или занята ФС; `-KERR_INVAL` — некорректный UUID; `-KERR_NODEV` — корень найти не удалось.
+
 ---
 
-## TCP-сокеты (300–308)
+## TCP-сокеты (104–112)
 
 Стек TCP живёт в ядре (`src/net/transport/tcp.c`); сокет принадлежит создавшему
 процессу и закрывается (RST) при его завершении. В `rbx` для блокирующих вызовов
@@ -2297,4 +2304,4 @@ void give_screen_back(void) {
 | **111** | `SYS_TCP_ABORT` | handle | 0 |
 | **112** | `SYS_TCP_INFO` | handle, `struct net_tcp_info *` | 0 |
 
-Обёртки: `pc_tcp_*` в `libc/include/purec.h`.
+Обёртки: `pc_tcp_*` в `PureC-LibC/include/purec.h`.

@@ -44,8 +44,8 @@
 #include "net/802.11/include/802.h"
 #include "net/core/net_device.h"
 #include "net/wifi/wifi.h"
-#include "boot/install_source.h"
-#include "fs/vfs.h"
+#include "fs/vfs/vfs.h"
+#include "kernel/module/firmware.h"
 
 #define IWX_DEVICE_FAMILY_AX210 2
 #define IWX_CFG_MAC_TYPE_SO 0x37
@@ -63,7 +63,6 @@
 #define IWX_PAGE_SIZE 4096
 #define IWX_FW_NAME "iwx-so-a0-hr-b0-77"
 #define IWX_FW_PATH "/lib/firmware/" IWX_FW_NAME
-#define IWX_FW_MAX_SIZE (4u * 1024u * 1024u)
 #define IWX_NUM_2GHZ_CHANNELS 14
 #define IWX_NUM_5GHZ_CHANNELS 37
 #define IWX_NCHAN (IWX_NUM_2GHZ_CHANNELS + IWX_NUM_5GHZ_CHANNELS)
@@ -150,7 +149,10 @@ static void iwx_swq_reset(struct iwx_swq *q)
     q->tail = q->head;
 }
 #define IWX_STATION_ID 0
-#define IWX_MQ_BUF 1024
+/* Тело кадра = LLC/SNAP (8) + IP-пакет до MTU 1500. Было 1024 — и любой
+ * пакет больше ~1016 байт (TLS ClientHello от OpenSSL с ML-KEM, полный
+ * TCP-сегмент) не влезал, вставал во главе TX-очереди и душил ВСЮ передачу. */
+#define IWX_MQ_BUF 2048
 #define IWX_EXP2(x) ((1 << (x)) - 1)
 
 static const uint8_t iwx_nvm_channels_8000[IWX_NCHAN] = {
@@ -280,6 +282,9 @@ struct iwx_sc {
     int mq_tail_hw;
     int mq_enabled;
     volatile uint32_t mq_txresp;
+    uint32_t mq_stall_txresp;
+    uint64_t mq_stall_since;
+    uint64_t mq_stall_logged;
     uint16_t mq_last_status;
     int rate_v2;
     int lmac_id;
@@ -920,60 +925,23 @@ parse_out:
 
 static bool iwx_load_firmware_file(struct iwx_sc *sc)
 {
-    const void *addr = NULL;
-    uint64_t size = 0;
-    if (boot_get_module(IWX_FW_PATH, &addr, &size) && addr && size) {
-        sc->fw_raw = addr;
-        sc->fw_size = size;
-        klogf(KLOG_INFO, "iwx: firmware from boot module %s (%llu bytes)", IWX_FW_PATH,
-              (unsigned long long)size);
-        return true;
-    }
-    klogf(KLOG_INFO, "iwx: no boot module %s, waiting for root fs", IWX_FW_PATH);
     for (int i = 0; i < 150 && !vfs_is_root_mounted(); i++)
         scheduler_sleep(200);
     if (!vfs_is_root_mounted()) {
         klogf(KLOG_ERROR, "iwx: root fs not mounted after 30 s");
         return false;
     }
-    int32_t fd = vfs_open(IWX_FW_PATH);
-    if (fd < 0) {
-        klogf(KLOG_ERROR, "iwx: cannot open %s (%d)", IWX_FW_PATH, fd);
+    void *fw = NULL;
+    uint64_t size = 0;
+    if (!firmware_load(IWX_FW_NAME, &fw, &size)) {
+        klogf(KLOG_ERROR, "iwx: cannot load firmware %s", IWX_FW_PATH);
         return false;
     }
-    uint64_t pa = pmm_allocate_contiguous(IWX_FW_MAX_SIZE / IWX_PAGE_SIZE);
-    if (!pa) {
-        klogf(KLOG_ERROR, "iwx: no memory for firmware buffer");
-        vfs_close(fd);
-        return false;
-    }
-    uint8_t *buf = pmm_physical_to_virtual(pa);
-    uint64_t total = 0;
-    for (;;) {
-        uint32_t chunk = 65536;
-        if (total + chunk > IWX_FW_MAX_SIZE)
-            chunk = (uint32_t)(IWX_FW_MAX_SIZE - total);
-        if (chunk == 0) {
-            klogf(KLOG_ERROR, "iwx: firmware file larger than %u bytes", IWX_FW_MAX_SIZE);
-            vfs_close(fd);
-            return false;
-        }
-        int32_t n = vfs_read(fd, buf + total, chunk);
-        if (n < 0) {
-            klogf(KLOG_ERROR, "iwx: read error %d at %llu", n, (unsigned long long)total);
-            vfs_close(fd);
-            return false;
-        }
-        if (n == 0)
-            break;
-        total += (uint64_t)n;
-    }
-    vfs_close(fd);
-    sc->fw_raw = buf;
-    sc->fw_size = total;
-    klogf(KLOG_INFO, "iwx: firmware from vfs %s (%llu bytes)", IWX_FW_PATH,
-          (unsigned long long)total);
-    return total > 0;
+    sc->fw_raw = fw;
+    sc->fw_size = size;
+    klogf(KLOG_INFO, "iwx: firmware %s (%llu bytes)", IWX_FW_PATH,
+          (unsigned long long)size);
+    return true;
 }
 
 static int iwx_set_hw_ready(struct iwx_sc *sc)
@@ -1461,8 +1429,8 @@ static void iwx_rx_tx_resp(struct iwx_sc *sc, const struct iwx_rx_packet *pkt, u
     uint32_t ssn = 0;
     memcpy(&ssn, (const uint8_t *)&r->status + r->frame_count * sizeof(struct iwx_agg_tx_status), 4);
     sc->mq_last_status = st;
-    if (qid == IWX_MQ_ID)
-        sc->mq_tail_hw = (int)(le32toh(ssn) & 0xffff);
+    if (qid == IWX_MQ_ID && le32toh(ssn) < (uint32_t)sc->max_tfd_queue_size)
+        sc->mq_tail_hw = (int)le32toh(ssn);
     sc->mq_txresp++;
     bool ok = st == IWX_TX_STATUS_SUCCESS || st == IWX_TX_STATUS_DIRECT_DONE;
     if (ok)
@@ -2968,8 +2936,26 @@ static bool iwx_tx_frame(struct iwx_sc *sc, const uint8_t *frame, uint16_t len, 
     if (!sc->mq_enabled || !sc->ap || len < hdrlen || len - hdrlen > IWX_MQ_BUF)
         return false;
     uint32_t inflight = (uint32_t)(sc->mq_cur_hw - sc->mq_tail_hw) & 0xffff;
-    if (inflight >= IWX_TX_RING_COUNT - 8)
+    if (inflight >= IWX_TX_RING_COUNT - 8) {
+        uint64_t now = timer_ticks();
+        if (sc->mq_stall_txresp != sc->mq_txresp || !sc->mq_stall_since) {
+            sc->mq_stall_txresp = sc->mq_txresp;
+            sc->mq_stall_since = now;
+        }
+        if (now - sc->mq_stall_logged >= 1000) {
+            sc->mq_stall_logged = now;
+            klogf(KLOG_WARN, "iwx: tx ring full: cur_hw %d tail_hw %d inflight %u txresp %u last status 0x%x",
+                  sc->mq_cur_hw, sc->mq_tail_hw, inflight, sc->mq_txresp, sc->mq_last_status);
+        }
+        if (now - sc->mq_stall_since >= 2000) {
+            klogf(KLOG_ERROR, "iwx: tx ring stalled %llu ms, resyncing tail %d -> %d",
+                  (unsigned long long)(now - sc->mq_stall_since), sc->mq_tail_hw, sc->mq_cur_hw);
+            sc->mq_tail_hw = sc->mq_cur_hw;
+            sc->mq_stall_since = 0;
+        }
         return false;
+    }
+    sc->mq_stall_since = 0;
     bool is_data = (frame[0] & 0x0c) == 0x08;
     uint32_t rate = is_data ? iwx_data_rate(sc) : iwx_mgmt_rate(sc);
     int idx = sc->mq_cur;
@@ -3673,6 +3659,14 @@ static void iwx_drain_tx(struct iwx_sc *sc)
         if (!flen) {
             iwx_swq_pop(&iwx_txsw);
             sc->net.stats.tx_dropped++;
+            continue;
+        }
+        if (flen < 24 || flen - 24 > IWX_MQ_BUF) {
+            /* Такой кадр не отправится никогда — выкидываем, а не держим
+             * им очередь, иначе за ним встанет вообще всё, включая ping. */
+            iwx_swq_pop(&iwx_txsw);
+            sc->net.stats.tx_dropped++;
+            klogf(KLOG_WARN, "iwx: dropping oversized tx frame (%u bytes)", flen);
             continue;
         }
         if (!iwx_tx_frame(sc, buf, flen, 0))

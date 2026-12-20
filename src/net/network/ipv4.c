@@ -3,6 +3,7 @@
 #include "../link/ethernet.h"
 #include "../util/byteorder.h"
 #include "../../lib/string.h"
+#include <arch/arch.h>
 
 #define IPV4_HANDLER_CAPACITY 8
 #define IPV4_DEFAULT_TTL 64
@@ -64,6 +65,7 @@ static void receive_packet(const struct ethernet_packet *frame){
         if(destination!=IPV4_BROADCAST && destination!=directed_broadcast
            && destination!=interface->address) return;
     }
+    arp_confirm(frame->device,frame->source);
     struct ipv4_packet packet={
         .device=frame->device,
         .source=net_read_be32(data+12),
@@ -158,8 +160,9 @@ enum ipv4_send_result ipv4_send_from(struct net_device *device,
         if(!arp_resolve(device,next_hop,destination_mac))
             return IPV4_SEND_WAITING_ARP;
     }
-    if(__atomic_test_and_set(&transmit_lock,__ATOMIC_ACQUIRE))
-        return IPV4_SEND_ERROR;
+
+    while(__atomic_test_and_set(&transmit_lock,__ATOMIC_ACQUIRE))
+        arch_cpu_relax();
     transmit_packet[0]=0x45;
     transmit_packet[1]=0;
     net_write_be16(transmit_packet+2,(uint16_t)(IPV4_HEADER_MIN_LENGTH+length));

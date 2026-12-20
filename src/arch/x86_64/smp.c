@@ -4,12 +4,13 @@
 #include <arch/x86_64/lapic.h>
 #include <kernel/smp/percpu.h>
 #include <arch/x86_64/cpufreq.h>
+#include <arch/x86_64/cpuidle.h>
 #include <kernel/sync/spinlock.h>
 #include <kernel/diagnostics/klog.h>
-#include <kernel/diagnostics/panic.h>
+#include <kernel/postmortem/bugcheck.h>
 #include <drivers/interrupts/timer.h>
 #include <kernel/process/scheduler.h>
-#include <boot/limine.h>
+#include <arch/x86_64/boot/limine.h>
 #include <arch/x86_64/gdt/include/gdt.h>
 #include <arch/x86_64/idt/include/idt.h>
 #include <arch/x86_64/fpu/include/fpu.h>
@@ -230,6 +231,7 @@ bool smp_start_cpu(struct limine_smp_response *response,
 void smp_start_all(struct limine_smp_response *response){
     arch_pat_init_bsp();
     cpufreq_init_bsp();
+    cpuidle_init_bsp();
     if(!lapic_init()){
         klog(KLOG_WARN, "smp: LAPIC unavailable; BSP scheduling only");
         return;
@@ -252,7 +254,7 @@ void smp_release_scheduler(void){
         if(cpu_is_online(id)) (void)lapic_send(id,SMP_RESCHEDULE_VECTOR);
 }
 void smp_reschedule_cpu(uint32_t id){
-    if(id!=gdt_current_cpu_id() && (scheduler_active_mask()&(1U<<id)))
+    if(id!=percpu_cpu_id() && (scheduler_active_mask()&(1U<<id)))
         (void)lapic_send(id,SMP_RESCHEDULE_VECTOR);
 }
 void smp_reschedule_all(void){
@@ -309,13 +311,13 @@ static void tlb_shootdown_targets(uint64_t space){
         }
         targets|=1U<<id;
         __atomic_store_n(&tlb_request[id],generation,__ATOMIC_RELEASE);
-        if(!lapic_send(id,4U<<8)) kernel_panic("smp: TLB IPI send failed");
+        if(!lapic_send(id,4U<<8)) BUGCHECK_EX(BUGCHECK_SMP_TLB_IPI_SEND_FAILED,id,generation,0,0,"TLB IPI send to CPU%u failed",id);
     }
     uint64_t start=timer_ticks();
     for(uint32_t id=0;id<cpu_registered_count();id++){
         if(!(targets&(1U<<id))) continue;
         while(__atomic_load_n(&tlb_ack[id],__ATOMIC_ACQUIRE)!=generation){
-            if(timer_ticks()-start>1000) kernel_panic("smp: TLB acknowledgement timeout");
+            if(timer_ticks()-start>1000) BUGCHECK_EX(BUGCHECK_SMP_TLB_ACK_TIMEOUT,id,generation,0,0,"CPU%u did not acknowledge TLB shootdown",id);
             arch_cpu_relax();
         }
     }
@@ -332,9 +334,10 @@ void smp_stop_others(void){
     __atomic_fetch_or(&stop_mask,mask,__ATOMIC_RELEASE);
     for(uint32_t id=0;id<cpu_registered_count();id++)
         if(mask&(1U<<id)) (void)lapic_send(id,4U<<8);
-    uint64_t start=timer_ticks();
+    uint64_t hz=timer_tsc_hz();
+    uint64_t deadline=arch_read_timestamp()+(hz?hz:2000000000ULL);
     while((__atomic_load_n(&stopped_mask,__ATOMIC_ACQUIRE)&mask)!=mask){
-        if(timer_ticks()-start>100) break;
+        if((int64_t)(arch_read_timestamp()-deadline)>=0) break;
         arch_cpu_relax();
     }
 }

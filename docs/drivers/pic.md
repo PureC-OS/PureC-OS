@@ -30,8 +30,8 @@
 
 ## Где вызывается
 
-- `src/boot/boot.c:297` — основной путь загрузки: `pic_remap(0x20,0x28); pic_mask_all();`
-- `src/boot/grub_main.c:50-51` — путь через Multiboot2 (GRUB) делает то же самое.
+- `src/arch/x86_64/boot/boot.c:297` — основной путь загрузки: `pic_remap(0x20,0x28); pic_mask_all();`
+- `src/arch/x86_64/boot/grub_main.c:50-51` — путь через Multiboot2 (GRUB) делает то же самое.
 
 Отдельно разблокировкой линий занимаются вызывающие драйверы: например, `timer_init` снимает маску с IRQ0 (см. [timer.md](timer.md)).
 

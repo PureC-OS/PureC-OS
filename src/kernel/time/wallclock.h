@@ -1,8 +1,6 @@
 #pragma once
-
 #include <stdbool.h>
 #include <stdint.h>
-
 #define WALLCLOCK_SOURCE_NONE 0
 #define WALLCLOCK_SOURCE_RTC 1
 #define WALLCLOCK_SOURCE_SET 2
@@ -12,7 +10,6 @@
 #define WALLCLOCK_STEP_LIMIT_MS (100LL * 365 * 86400 * 1000)
 #define WALLCLOCK_TZ_LIMIT 1440
 #define WALLCLOCK_ZONE_PATH "/etc/timezone"
-
 void wallclock_init(void);
 bool wallclock_valid(void);
 uint32_t wallclock_source(void);

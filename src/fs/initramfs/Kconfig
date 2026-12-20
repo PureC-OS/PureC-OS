@@ -1,0 +1,3 @@
+# initramfs: cpio root the kernel starts from before switch_root.
+# y = built into the kernel (boot needs it, n is not supported yet).
+CONFIG_INITRAMFS=y

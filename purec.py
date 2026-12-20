@@ -4,9 +4,10 @@ PureC OS — Build & Setup TUI
 Usage:
     ./purec.py                  interactive menu (arrows / hotkeys / mouse)
     ./purec.py setup [repo]     clone all (or one) external repos
-    ./purec.py build [target]   build (all / kernel / programs / iso / libs / userspace)
+    ./purec.py build [target]   build (all / kernel / programs / iso / libs / arm64)
     ./purec.py run              launch in QEMU
     ./purec.py debug            QEMU debug / run submenu
+    ./purec.py arm64            ARM64 (aarch64) test submenu in QEMU virt
     ./purec.py clean            remove build artefacts
     ./purec.py status           show repos, ISO and host tools
 """
@@ -35,6 +36,11 @@ except ImportError:
 ROOT = os.path.dirname(os.path.abspath(__file__))
 BIN  = os.path.join(ROOT, "bin")
 ISO  = os.path.join(BIN, "purec_limine.iso")
+ARM_DIR    = os.path.join(BIN, "aarch64")
+ARM_KERNEL = os.path.join(ARM_DIR, "kernel.elf")
+ARM_ESP    = os.path.join(ARM_DIR, "esp")
+ARM_SRC    = os.path.join(ROOT, "src", "arch", "aarch64")
+ARM_FIRMWARE = "/usr/share/edk2/aarch64/QEMU_EFI.fd"
 LAST_LOG = os.path.join(BIN, "purec-last.log")
 
 class C:
@@ -108,9 +114,6 @@ class Repo:
     desc:  str
 
 REPOS: List[Repo] = [
-    Repo("wolfssl",            "https://github.com/PureC-OS/wolfssl.git",
-         "wolfssl",            "wolfssl/wolfcrypt/src/aes.c",
-         "wolfCrypt / TLS stack"),
     Repo("libxcrypt",          "https://github.com/PureC-OS/libxcrypt.git",
          "libxcrypt",          "libxcrypt/src/sha512.c",
          "SHA-512 / $6$ password hashing"),
@@ -120,12 +123,6 @@ REPOS: List[Repo] = [
     Repo("PureC-OS-UACPI",     "https://github.com/uACPI/uACPI.git",
          "acpi/AML/uACPI",      "acpi/AML/uACPI/source",
          "uACPI AML interpreter"),
-    Repo("PureC-TCC",          "https://github.com/PureC-OS/PureC-TCC.git",
-         "tcc",                "tcc",
-         "C compiler port for Ring-3"),
-    Repo("PureC-OS-Userspace", "https://github.com/PureC-OS/PureC-OS-Userspace.git",
-         "userspace",          "userspace",
-         "Desktop + Ring-3 apps"),
 ]
 
 def _present(r: Repo) -> bool:
@@ -141,7 +138,7 @@ LOGO = [
     r"|  __/| |_| | | |  __/ |___  |_| |___) |",
     r"|_|    \__,_|_|  \___|\____|\___/|____/ ",
 ]
-SUBTITLE = "64-bit OS written in C and x86_64 assembly"
+SUBTITLE = "64-bit OS written in C, x86_64 and AArch64 assembly"
 
 def _rule(width: int) -> str:
     return c(C.OVERLAY, "  " + "─" * max(4, width - 4))
@@ -653,6 +650,9 @@ HOST_TOOLS = [
     ("git", "repo fetching"),
     ("xorriso", "ISO creation"),
     ("qemu-system-x86_64", "emulator"),
+    ("clang", "AArch64 compiler"),
+    ("ld.lld", "AArch64 linker"),
+    ("qemu-system-aarch64", "AArch64 emulator"),
 ]
 
 def cmd_status():
@@ -748,7 +748,7 @@ TARGETS = {
     "programs":  (["programs"], "Build Ring-3 programs"),
     "iso":       (["iso"], "Assemble ISO image"),
     "libs":      (["libraries"], "Build libraries"),
-    "userspace": (["userspace"], "Build Userspace"),
+    "arm64":     (["ARCH=aarch64", "kernel"], "Build ARM64 (aarch64) kernel"),
 }
 
 def cmd_build(target: str = "all") -> int:
@@ -766,6 +766,8 @@ def cmd_build(target: str = "all") -> int:
         _ok("Build succeeded!")
         if target in ("all", "iso") and os.path.isfile(ISO):
             _ok(f"ISO: {ISO}  ({os.path.getsize(ISO) / 1_048_576:.1f} MB)")
+        if target == "arm64" and os.path.isfile(ARM_KERNEL):
+            _ok(f"Kernel: {ARM_KERNEL}  ({os.path.getsize(ARM_KERNEL) / 1024:.1f} KB)")
     else:
         _err(f"Build failed (exit {rc})")
     print()
@@ -891,6 +893,108 @@ def cmd_debug():
 def cmd_run():
     qemu_graphics()
 
+# ── ARM64 (aarch64) в QEMU virt ─────────────────────────────────────────────
+# Те же режимы, что и в Debug: окно / без окна / лог в консоль / лог в файл /
+# GPU / GPU + лог. Отличия от x86: дисплей ramfb (или virtio-gpu вместо vmware),
+# KVM для aarch64 на x86-хосте нет, поэтому всегда TCG.
+
+ARM_LOG_FILE = os.path.join(ARM_DIR, "qemu-debug.log")
+ARM_GPU_LOG_FILE = os.path.join(ARM_DIR, "qemu-gpu-debug.log")
+
+def _arm_ready() -> bool:
+    if not shutil.which("qemu-system-aarch64"):
+        _err("qemu-system-aarch64 not found in PATH")
+        return False
+    if not os.path.isfile(ARM_FIRMWARE):
+        _err(f"UEFI firmware not found: {ARM_FIRMWARE} (pacman -S edk2-aarch64)")
+        return False
+    _step("Building ARM64 kernel + ESP")
+    if _run_live(["make", "-C", ARM_SRC, "esp"], "make -C src/arch/aarch64 esp") != 0:
+        _err("ARM64 build failed")
+        return False
+    return True
+
+def _qemu_arm_base() -> List[str]:
+    return ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", "cortex-a72",
+            "-m", "2G", "-smp", "10", "-bios", ARM_FIRMWARE, "-no-reboot",
+            # у virt нет PS/2: без USB-клавиатуры меню Limine в окне не управляется
+            "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-tablet",
+            "-drive", f"file=fat:rw:{ARM_ESP},format=raw,if=virtio"]
+
+def _qemu_arm_logged(label: str, display: List[str], serial: str, mon_name: str):
+    os.makedirs(ARM_DIR, exist_ok=True)
+    int_log  = serial.replace(".log", "-internal.log")
+    mon_sock = os.path.join(ARM_DIR, mon_name)
+    try:
+        if os.path.exists(mon_sock): os.unlink(mon_sock)
+    except OSError:
+        pass
+    _step(label)
+    _info(f"Serial : {serial}")
+    _info(f"QEMU   : {int_log}")
+    _info(f"Monitor: {mon_sock}")
+    _info(f"hang?    socat - UNIX-CONNECT:{mon_sock}   then: info registers / info status")
+    print()
+    _run_live(
+        _qemu_arm_base() + display + [
+            "-serial", f"file:{serial}",
+            "-monitor", f"unix:{mon_sock},server,nowait",
+            "-D", int_log,
+            "-d", "int,cpu_reset,guest_errors",
+        ],
+        label,
+    )
+    if os.path.isfile(serial):
+        _ok(f"Serial log: {serial}")
+
+def arm_graphics():
+    _header()
+    if not _arm_ready(): return
+    _step("QEMU ARM64 — graphical mode (ramfb)")
+    _run_live(_qemu_arm_base() + ["-device", "ramfb", "-serial", "stdio"], "QEMU ARM64 (graphics)")
+
+def arm_nographic():
+    _header()
+    if not _arm_ready(): return
+    _step("QEMU ARM64 — no graphics")
+    _info("Ctrl-A then X exits QEMU\n")
+    subprocess.run(_qemu_arm_base() + ["-nographic"])
+
+def arm_log_console():
+    _header()
+    if not _arm_ready(): return
+    _step("QEMU ARM64 — graphics + live serial log")
+    _run_live(_qemu_arm_base() + ["-device", "ramfb", "-serial", "stdio"], "QEMU ARM64 (serial → console)")
+
+def arm_log_file():
+    _header()
+    if not _arm_ready(): return
+    _qemu_arm_logged("QEMU ARM64 — graphics + logs → file", ["-device", "ramfb"], ARM_LOG_FILE, "qemu-mon.sock")
+
+def arm_gpu_graphics():
+    _header()
+    if not _arm_ready(): return
+    _step("QEMU ARM64 — GPU (virtio-gpu) graphical mode")
+    _run_live(_qemu_arm_base() + ["-device", "virtio-gpu-pci", "-serial", "stdio"], "QEMU ARM64 GPU (graphics)")
+
+def arm_gpu_log_file():
+    _header()
+    if not _arm_ready(): return
+    _qemu_arm_logged("QEMU ARM64 — GPU (virtio-gpu) + logs → file", ["-device", "virtio-gpu-pci"],
+                     ARM_GPU_LOG_FILE, "qemu-gpu-mon.sock")
+
+def cmd_arm64():
+    items = [
+        MenuItem("1", "Run with graphics",    "QEMU virt, ramfb window, serial → console",       arm_graphics,     icon="▶"),
+        MenuItem("2", "Run without graphics", "No window — serial in terminal (nographic)",      arm_nographic,    icon="▢"),
+        MenuItem("3", "Log → console",        "Graphics + live serial log in the TUI box",        arm_log_console,  icon="≡"),
+        MenuItem("4", "Log → file",           "Graphics + serial & QEMU log → bin/aarch64/*.log", arm_log_file,     icon="▤"),
+        MenuItem("5", "GPU graphics",         "QEMU -device virtio-gpu-pci, serial → console",   arm_gpu_graphics, icon="◈"),
+        MenuItem("6", "GPU log → file",       "virtio-gpu, logs → bin/aarch64/qemu-gpu-*.log",    arm_gpu_log_file, icon="▤"),
+        MenuItem("b", "Back",                 "",                                                 None,             icon="←"),
+    ]
+    _menu_loop("ARM64 test (QEMU virt)", items, C.SKY)
+
 def _status_line() -> str:
     have, total = _deps_ready()
     parts = [c(C.GREEN if have == total else C.YELLOW, "●") + c(C.SUB, f" deps {have}/{total}")]
@@ -909,11 +1013,12 @@ def _menu():
         MenuItem("1", "Setup / Fetch deps",  "Clone all missing external repositories", lambda: cmd_setup(), icon="↓"),
         MenuItem("2", "Fetch one repo…",     "Pick a single repository to clone",        cmd_setup_pick,     icon="⇣"),
         MenuItem("3", "Build all",           "Build kernel + programs + ISO",            lambda: cmd_build("all"), icon="⚒"),
-        MenuItem("4", "Build…",              "Pick a target: kernel, programs, iso, libs, apps", cmd_build_pick, icon="⚙"),
+        MenuItem("4", "Build…",              "Pick a target: kernel, programs, iso, libs, arm64", cmd_build_pick, icon="⚙"),
         MenuItem("5", "Run  (QEMU)",         "Launch PureC OS in QEMU",                  cmd_run,            icon="▶"),
         MenuItem("6", "Debug / Run options", "Submenu: graphics / nographic / logs",     cmd_debug,          icon="◈"),
-        MenuItem("7", "Dependency status",   "Repos, host tools, ISO info",              cmd_status,         icon="≡"),
-        MenuItem("8", "Clean",               "Remove all build artefacts",               cmd_clean,          icon="✕", danger=True),
+        MenuItem("7", "ARM64 test",          "aarch64 kernel in QEMU virt: same modes as Debug", cmd_arm64,  icon="⌁"),
+        MenuItem("8", "Dependency status",   "Repos, host tools, ISO info",              cmd_status,         icon="≡"),
+        MenuItem("9", "Clean",               "Remove all build artefacts",               cmd_clean,          icon="✕", danger=True),
         MenuItem("q", "Quit",                "",                                         None,               icon="⏻"),
     ]
     _menu_loop("Main menu", items, C.MAUVE, _status_line, on_back_exit=True)
@@ -932,6 +1037,7 @@ def main():
     elif cmd == "build":   sys.exit(cmd_build(arg or "all"))
     elif cmd == "run":     cmd_run()
     elif cmd == "debug":   cmd_debug()
+    elif cmd == "arm64":   cmd_arm64()
     elif cmd == "clean":   cmd_clean()
     elif cmd == "status":  cmd_status()
     elif cmd in ("-h", "--help", "help"): print(__doc__)

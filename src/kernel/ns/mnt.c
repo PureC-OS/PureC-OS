@@ -1,4 +1,4 @@
-#include <fs/vfs_mount.h>
+#include <fs/vfs/vfs_mount.h>
 #include <kernel/ns/mnt.h>
 #include <kernel/process/process.h>
 #include <lib/string.h>

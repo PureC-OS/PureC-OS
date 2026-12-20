@@ -7,6 +7,7 @@ ARCH_USER_CFLAGS := -mcmodel=small
 ARCH_LINKER_SCRIPT := $(ROOT_DIR)/linker-limine.ld
 ARCH_EFI_NAME := BOOTX64.EFI
 ARCH_C_SOURCES := \
+	arch/x86_64/boot/boot.c \
 	arch/x86_64/cpu.c \
 	arch/x86_64/mmu.c \
 	arch/x86_64/gdt/c/gdt.c \
@@ -15,8 +16,10 @@ ARCH_C_SOURCES := \
 	arch/x86_64/mmio.c \
 	arch/x86_64/lapic.c \
 	arch/x86_64/cpufreq.c \
+	arch/x86_64/cpuidle.c \
 	arch/x86_64/pat.c \
 	arch/x86_64/smp.c \
+	arch/x86_64/postmortem.c \
 	arch/x86_64/pic.c \
 	arch/x86_64/timer.c \
 	arch/x86_64/entry/syscall_64.c \

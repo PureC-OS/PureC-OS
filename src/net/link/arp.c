@@ -198,17 +198,38 @@ uint32_t arp_get_local_ipv4(struct net_device *device){
 bool arp_lookup(struct net_device *device, uint32_t ipv4, uint8_t mac[6]){
     if(!device || !ipv4 || !mac) return false;
     uint64_t now=timer_ticks();
+    bool refresh=false;
     lock_cache();
     struct arp_entry *entry=find_entry(device,ipv4);
-    bool found=entry && entry->state==ARP_ENTRY_VALID
-        && now-entry->updated_ms<ARP_CACHE_TTL_MS;
-    if(found) memcpy(mac,entry->mac,6);
-    else if(entry && entry->state==ARP_ENTRY_VALID){
-        entry->state=ARP_ENTRY_FREE;
-        counters.cache_expirations++;
+    bool found=entry && entry->state==ARP_ENTRY_VALID;
+    if(found){
+        memcpy(mac,entry->mac,6);
+        if(now-entry->updated_ms>=ARP_CACHE_TTL_MS*3/4
+           && now-entry->last_request_ms>=ARP_REQUEST_INTERVAL_MS){
+            entry->last_request_ms=now;
+            refresh=true;
+        }
     }
     unlock_cache();
+    if(refresh){
+        uint32_t local_ipv4=arp_get_local_ipv4(device);
+        if(local_ipv4 && send_packet(device,ARP_OPERATION_REQUEST,local_ipv4,0,ipv4))
+            counters.requests_sent++;
+    }
     return found;
+}
+
+void arp_confirm(struct net_device *device, const uint8_t mac[6]){
+    if(!device || !mac || !mac_is_unicast(mac)) return;
+    uint64_t now=timer_ticks();
+    lock_cache();
+    for(uint32_t index=0;index<ARP_CACHE_CAPACITY;index++){
+        struct arp_entry *entry=&cache[index];
+        if(entry->state==ARP_ENTRY_VALID && entry->device==device
+           && memcmp(entry->mac,mac,6)==0)
+            entry->updated_ms=now;
+    }
+    unlock_cache();
 }
 
 bool arp_resolve(struct net_device *device, uint32_t ipv4, uint8_t mac[6]){

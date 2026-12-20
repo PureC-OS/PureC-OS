@@ -195,7 +195,8 @@ void wifi_notify_connected(const char *ssid, const uint8_t bssid[6], int8_t rssi
     mgr.last_error = 0;
     if(mgr.active->net){
         mgr.active->net->cached_link_up = true;
-
+        (void)ipv4_unconfigure(mgr.active->net);
+        dns_clear_server(mgr.active->net);
         (void)dhcp_start(mgr.active->net);
         klogf(KLOG_OK, "wifi: associated to '%s' bssid=%02x:%02x:%02x:%02x:%02x:%02x rssi=%d - starting DHCP",
             ssid, bssid?bssid[0]:0,bssid?bssid[1]:0,bssid?bssid[2]:0,bssid?bssid[3]:0,bssid?bssid[4]:0,bssid?bssid[5]:0, rssi);
@@ -290,7 +291,10 @@ bool wifi_disconnect(void){
     if(mgr.active->net){
         mgr.active->net->cached_link_up = false;
 
-        (void)ipv4_configure(mgr.active->net, 0, 0, 0);
+        /* ipv4_configure(0,0,0) ничего не делал (на нулях сразу false) —
+         * старый IP, шлюз и DNS прошлой сети так и висели. */
+        (void)ipv4_unconfigure(mgr.active->net);
+        dns_clear_server(mgr.active->net);
     }
     if(was_connected && mgr.active->ops && mgr.active->ops->disconnect){
         (void)mgr.active->ops->disconnect(mgr.active->context);

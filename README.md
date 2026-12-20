@@ -4,20 +4,11 @@
 
 PureC OS is a 64-bit operating system written from scratch in C and x86-64 assembly (NASM): SMP kernel, its own libc and dynamic linker, TCP/IP and Wi-Fi, ext2/FAT32, the pkg package manager, and a toolchain (GCC, binutils, NASM) that builds the kernel inside the OS itself.
 
-- Ring-3 user programs (ELF64, dynamic `.so` loading), the PureC shell `sh`, and init with units (`init`, `initctl`, `systemctl`)
-- Network: TCP/UDP stack, DHCP client, DNS resolver, NTP client, ICMP ping, network drivers for Intel 82540EM, Intel 82543GC and AMD PCnet-PCI II (Wi-Fi drivers are in development, see [Network Support](#network-support))
-- File systems: VFS with ext2, FAT32, tmpfs, devfs, procfs and sysfs; initramfs at boot
-- Drivers: VGA text, GOP / VBE / VMware SVGA II framebuffers, PS/2 and USB keyboards and mice, AHCI and ATA PIO storage, Intel HDA audio, ACPI
-- USB host controllers: xHCI and EHCI
-- 214 working system calls (240 numbered slots, 26 of them removed and empty), see [Syscall Reference](docs/syscalls-reference.md)
-- Self-hosting toolchain inside the OS (V2.1.0): GCC 16.2.0 with `g++` on libc++, binutils, NASM, TinyCC, GNU make and git; the kernel itself compiles inside PureC OS. OpenSSL 4.1.1 (TLS 1.3) and curl are available too, see [Porting Guide](ported-software.md)
-- Text virtual consoles tty1-tty6 (`vtcon`) with `getty` and login. The desktop, graphical login, terminal, settings, LibGUI and the display server (`videod`) are separate packages installed with `pkg` from the registry in `Trusted/`
-
 ---
 
 ## Software Port
 
-[Porting Guide](ported-software.md)
+[Porting Guide](https://github.com/pablaofficeal/PureC-OS-Test-DIST/blob/main/ported-software.md) (ports live in the Test-DIST repository)
 
 ---
 
@@ -53,33 +44,8 @@ Wi-Fi (in development):
 
 [Link to Syscall Reference](docs/syscalls-reference.md)
 
-## Details about Drivers PureC OS
-
-[Index of driver documentation](docs/drivers/README.md)
-
 ---
 
-## Sources and Related Repositories
-
-Kernel: [PureC-OS](https://github.com/PureC-OS/PureC-OS) (this repository).
-
-External sources are cloned by `./purec.py setup` (the `REPOS` list in `purec.py`). Submodules are listed in `.gitmodules`. Ports that have their own fetch script (`mk/git/fetch.sh`, `mk/netsurf/fetch.sh`, `mk/cxx/fetch.sh`, `mk/qt/fetch.sh`) are fetched by those scripts.
-
-| Repository | Directory | Purpose |
-| ----------------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [PureC-OS/PureC-OS-ACPI](https://github.com/PureC-OS/PureC-OS-ACPI) | `acpi/` | ACPI subsystem: RSDP/XSDT/FADT/DSDT tables, `_S5`, shutdown/reboot. Compiled into the kernel image; `bin/modules/acpi.elf` is also built. |
-| [PureC-OS/libxcrypt](https://github.com/PureC-OS/libxcrypt) | `libxcrypt/` | libpurecrypt: SHA-512 / `$6$` password hashing (in-house, not upstream libxcrypt). Compiled into the kernel; `bin/modules/crypt.elf` is also built. |
-| [PureC-OS/PureC-TCC](https://github.com/PureC-OS/PureC-TCC) | `tcc/` | C compiler (TCC port) for building Ring-3 programs within the OS. |
-| [PureC-OS/PureC-OS-Userspace](https://github.com/PureC-OS/PureC-OS-Userspace) | `userspace/` | Desktop (shell, panels, applications on `video-backend`), shipped as the `userspace` package. |
-| [PureC-OS/video-backend](https://github.com/PureC-OS/video-backend) | `video-backend/` | Display server `videod` and its client library, shipped as the `video-backend` package. |
-| [PureC-OS/PureC-OS-LibGui](https://github.com/PureC-OS/PureC-OS-LibGui) | `PureC-OS-LibGui/` | PureGUI toolkit (`libgui`), shipped as the `libgui` package. |
-| [pablaofficeal/PureC-OS-QT-Terminal](https://github.com/pablaofficeal/PureC-OS-QT-Terminal) | `programs/PureC-OS-QT-Terminal/` | Terminal emulator, shipped as the `terminal` package. |
-| [pablaofficeal/PureC-OS-QT-Login](https://github.com/pablaofficeal/PureC-OS-QT-Login) | `programs/PureC-OS-QT-Login/` | Graphical login screen, shipped as the `login` package. |
-| [pablaofficeal/PureC-OS-Settings](https://github.com/pablaofficeal/PureC-OS-Settings) | `programs/PureC-OS-Settings/` | System settings, shipped as the `settings` package. |
-| [PureC-OS/purec-os-pkg](https://github.com/PureC-OS/purec-os-pkg) | `programs/purec-os-pkg/` | Package manager `pkg`. |
-| [PureC-OS/PureC-OS-Trusted-PKG-URL](https://github.com/PureC-OS/PureC-OS-Trusted-PKG-URL) | `Trusted/` | Package registry: `registry.conf` (repositories) and `repository.conf` (packages). |
-
----
 
 ## Build Toolschain
 
@@ -268,52 +234,11 @@ python purec.py
 ## Project layout
 
 - `src/`: kernel (`src/kernel`), drivers (`src/drivers`), storage and file systems (`src/io`, `src/fs`), network stack (`src/net`), C library (`programs/PureC-OS-Core-Programs/libc`), and Ring-3 core programs (`programs/PureC-OS-Core-Programs`: `init`, `getty`, `sh`, `installer`, `netd`, `dhcpc`, `resolved`, `ntpd`, the `utils` set, and others)
-- `mk/`: build fragments for ports (`git`, `curl`, `vim`, `qt`, `netsurf`, `cxx`, `tcc`, `gcc`, `binutils`, `nasm`, `openssl`, `sysroot`), asset generation (`gen_assets.py`) and the package tools (`pkg`)
+- `mk/`: kernel build (`main.mk`, `toolchain.mk`, `kernel-package.mk`), code generators (syscall table, ksyms, VT font, ath9k), asset generation (`gen_assets.py`) and the package tools (`mkpkg`, `pkgsign`, `mkrepo`)
 - `rootfs/`: `/etc` seed files installed by the installer
 - `assets/`: install manifest (`manifest.txt`), man pages and fonts
-- `programs/`: `purec-os-pkg` (package manager) and the Terminal, Login and Settings packages
-- `video-backend/`, `PureC-OS-LibGui/`, `userspace/`, `Trusted/`: packages and the package registry
+- `PureC-OS-Test-DIST/`: the distribution: ports, desktop, packages, package registry and the Live ISO
 - `docs/`: documentation, including [drivers](docs/drivers/README.md) and [syscalls](docs/syscalls-reference.md)
 - `bin/`: build output (generated)
 
 ---
-
-# TODO PureC OS Project
-
-[todo.md](todo.md)
-
----
-
-# Demo Foto
-
-## Boot Screen
-
-![PureC OC Boot](demo/Boot.png)
-
-## UserSpace on the bare metal
-
-![PureC OC UserSpace on the metal](demo/bare-metal-userspace.png)
-
-## UserSpace
-
-![PureC OC UserSpace](demo/userspace.png)
-
-## System Settings
-
-![PureC OC System Settings](demo/system-settings.png)
-
-## Network
-
-![PureC OC Network](demo/network.png)
-
-## Filesystem
-
-![PureC OC Filesystem](demo/filesystem.png)
-
-## Hex Editor
-
-![PureC OC Hex](demo/Hex.png)
-
-## System Monitor
-
-![PureC OC System Monitor](demo/system-monitor.png)

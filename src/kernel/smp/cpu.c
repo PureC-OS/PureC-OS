@@ -1,5 +1,5 @@
 #include "cpu.h"
-#include "../../boot/limine.h"
+#include <arch/x86_64/boot/limine.h>
 #include "../diagnostics/klog.h"
 
 #include <stddef.h>

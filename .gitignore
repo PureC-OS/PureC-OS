@@ -19,14 +19,3 @@ kernel.map
 *PureC-OS-1.2.6 (2)/
 *.obsidian/
 old/
-netsurf-libs/
-cxx-libs/
-/qt-src/
-cxx-libs/llvm-project
-/ladybird-src/
-*netsurf-libs/*
-/git/
-/nasm/
-/binutils/
-/gcc/
-/openssl/

@@ -5,7 +5,10 @@
 #include "../../io/storage/storage_probe.h"
 #include "../../arch/x86_64/mmio.h"
 #include "../../kernel/diagnostics/klog.h"
+#include "../../mm/vmm.h"
 #include "../../lib/string.h"
+#include "../../io/storage/block_device.h"
+#include "../../kernel/syscall/syscall.h"
 
 #define EHCI_DEVICE_LIMIT 4
 #define EHCI_TIMEOUT 50000000U
@@ -115,15 +118,12 @@ static struct ehci_device devices[EHCI_DEVICE_LIMIT];
 
 static volatile uint8_t *capability_base;
 static volatile uint32_t *operational;
-static uint64_t kernel_physical_base;
-static uint64_t kernel_virtual_base;
 static uint32_t dma_segment;
 static uint32_t bot_tag = 1;
 static uint8_t controller_number;
 static uint8_t device_count;
 static uint8_t selected_device = EHCI_NO_DEVICE;
 static uint8_t root_port_count;
-static bool mapping_ready;
 static bool probe_complete;
 static uint16_t known_port_bitmap;
 static struct ehci_probe_stats probe_stats;
@@ -146,18 +146,9 @@ bool ehci_topology_changed(void)
     return operational && connected_port_bitmap() != known_port_bitmap;
 }
 
-void ehci_set_address_mapping(uint64_t direct_map_offset, uint64_t physical_base,
-                              uint64_t virtual_base)
-{
-    (void)direct_map_offset;
-    kernel_physical_base = physical_base;
-    kernel_virtual_base = virtual_base;
-    mapping_ready = true;
-}
-
 static uint64_t physical_address(const void *pointer)
 {
-    return (uint64_t)(uintptr_t)pointer - kernel_virtual_base + kernel_physical_base;
+    return vmm_translate(vmm_kernel_address_space(), (uint64_t)(uintptr_t)pointer);
 }
 
 static uint32_t read_be32(const uint8_t *data)
@@ -777,11 +768,6 @@ bool ehci_init(uint32_t linux_name_base)
         return device_count > 0;
     }
     probe_complete = true;
-    if (!mapping_ready)
-    {
-        klog(KLOG_ERROR, "ehci: mapping not ready");
-        return false;
-    }
     bool was_screen = klog_is_screen_enabled();
     klog_set_screen_enabled(false);
     struct storage_controller_info controllers[8];
@@ -822,11 +808,6 @@ bool ehci_init(uint32_t linux_name_base)
 
 bool ehci_rescan(uint32_t linux_name_base)
 {
-    if (!mapping_ready)
-    {
-        klog(KLOG_ERROR, "ehci: rescan mapping not ready");
-        return false;
-    }
     selected_device = EHCI_NO_DEVICE;
     device_count = 0;
     memset(devices, 0, sizeof(devices));
@@ -983,4 +964,59 @@ void ehci_get_probe_stats(struct ehci_probe_stats *stats)
 {
     if (stats)
         *stats = probe_stats;
+}
+
+static void ehci_fill_status(struct usb_scan_status *status, bool verbose)
+{
+    struct ehci_probe_stats stats;
+    ehci_get_probe_stats(&stats);
+    if (status)
+    {
+        status->ehci_connected_ports = stats.connected_ports;
+        status->ehci_high_speed_ports = stats.high_speed_ports;
+        status->ehci_disks = stats.mass_storage_devices;
+        status->ehci_failures = stats.failures;
+        status->ehci_stage = stats.last_stage;
+    }
+    if (!verbose)
+        return;
+    klogf(KLOG_INFO,
+          "usb-rescan: ehci connected=%u high-speed=%u disks=%u failures=%u "
+          "stage=%u",
+          stats.connected_ports, stats.high_speed_ports,
+          stats.mass_storage_devices, stats.failures, stats.last_stage);
+}
+
+static void ehci_report(void)
+{
+    struct ehci_probe_stats stats;
+    ehci_get_probe_stats(&stats);
+    klogf(KLOG_INFO,
+          "ehci: controllers=%u connected=%u high-speed=%u usb-storage=%u "
+          "failures=%u stage=%u",
+          stats.controllers, stats.connected_ports, stats.high_speed_ports,
+          stats.mass_storage_devices, stats.failures, stats.last_stage);
+}
+
+static struct block_driver ehci_driver = {
+    .name = "ehci",
+    .order = 3,
+    .flags = BLOCK_DRIVER_USB,
+    .init = ehci_init,
+    .device_count = ehci_device_count,
+    .get_device_info = ehci_get_device_info,
+    .select_device = ehci_select_device,
+    .read_sectors = ehci_read_sectors,
+    .write_sectors = ehci_write_sectors,
+    .flush = ehci_flush_cache,
+    .device_name = ehci_device_name,
+    .rescan = ehci_rescan,
+    .topology_changed = ehci_topology_changed,
+    .report = ehci_report,
+};
+
+void module_init(void)
+{
+    (void)block_driver_register_usb_status(ehci_fill_status);
+    (void)block_driver_register(&ehci_driver);
 }

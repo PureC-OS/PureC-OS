@@ -20,7 +20,7 @@
 
 Также вызывается `detect_tsc_frequency()` и запоминается стартовое значение TSC.
 
-Вызывается из `src/boot/boot.c:314` как `timer_init(1000)`.
+Вызывается из `src/arch/x86_64/boot/boot.c:314` как `timer_init(1000)`.
 
 ### `void timer_tick(void)`
 

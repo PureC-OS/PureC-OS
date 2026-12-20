@@ -2,6 +2,8 @@ ROOT_DIR ?= $(abspath ../..)
 include $(ROOT_DIR)/mk/toolchain.mk
 include $(ROOT_DIR)/src/kernel/kconfig
 KMEM_DEBUG ?= 0
+BUGCHECK_REBOOT_SECONDS ?= 15
+BUGCHECK_SYSRQ ?= 1
 ifneq ($(KERNEL_ARCH),$(ARCH))
 $(error KERNEL_ARCH=$(KERNEL_ARCH) does not match ARCH=$(ARCH))
 endif
@@ -41,9 +43,10 @@ CPPFLAGS += -I$(ATH9K_DIR)/include
 DOT11_DIR := $(ROOT_DIR)/src/net/802.11
 CPPFLAGS += -I$(DOT11_DIR)/include -I$(ROOT_DIR)/src
 CPPFLAGS += -DKMEM_DEBUG=$(KMEM_DEBUG)
+CPPFLAGS += -DBUGCHECK_REBOOT_SECONDS=$(BUGCHECK_REBOOT_SECONDS) -DBUGCHECK_SYSRQ=$(BUGCHECK_SYSRQ)
+CPPFLAGS += -DPM_REGION_BASE=$(PM_REGION_BASE)ULL -DPM_REGION_SIZE=$(PM_REGION_SIZE)ULL
 
 C_SOURCES := $(ARCH_C_SOURCES) \
-	boot/boot.c \
 	kernel/core/kernel.c \
 	kernel/core/init.c \
 	kernel/core/system_info.c \
@@ -56,6 +59,8 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/process/program_alias.c \
 	kernel/process/elf.c \
 	kernel/module/kmod_so.c \
+	kernel/module/firmware.c \
+	kernel/module/kmod_initramfs.c \
 	kernel/random/krandom.c \
 	kernel/time/civil.c \
 	kernel/time/rtc.c \
@@ -80,13 +85,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	mm/kmalloc.c \
 	mm/shm.c \
 	mm/vmm.c \
-	mm/oom/oom.c \
-	mm/oom/oom_account.c \
-	mm/oom/oom_victim.c \
-	mm/oom/oom_pressure.c \
-	mm/oom/oom_reclaim.c \
-	mm/oom/oom_gate.c \
-	mm/oom/oom_info.c \
+	mm/oom.c \
 	kernel/syscall/syscall.c \
 	kernel/syscall/sys/common.c \
 	kernel/syscall/sys/fs/fs.c \
@@ -111,14 +110,15 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/trace/trace.c \
 	drivers/serial/serial.c \
 	drivers/display/vga.c \
-	drivers/display/fb.c \
-	drivers/display/gop.c \
+	drivers/display/gop/fb.c \
+	drivers/display/gop/gop.c \
 	drivers/display/display_owner.c \
 	drivers/display/console_vt.c \
 	drivers/display/vt_font.c \
 	drivers/display/vbe.c \
 	drivers/display/svga.c \
 	drivers/display/svga3d.c \
+	drivers/display/video.c \
 	drivers/mouse/ps2_mouse.c \
 	drivers/mouse/usb_mouse.c \
 	drivers/mouse/vbox_mouse.c \
@@ -129,10 +129,13 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/diagnostics/klog_disk.c \
 	kernel/diagnostics/boot_diag.c \
 	kernel/diagnostics/ksym.c \
-	kernel/diagnostics/qr.c \
-	kernel/diagnostics/panic_qr.c \
-	kernel/diagnostics/panic_screen.c \
-	kernel/diagnostics/panic.c \
+	kernel/postmortem/panic/drm/qr.c \
+	kernel/postmortem/panic/drm/panic_qr.c \
+	kernel/postmortem/panic/drm/panic_screen.c \
+	kernel/postmortem/bugcheck_codes.c \
+	kernel/postmortem/bugcheck.c \
+	kernel/postmortem/sysrq.c \
+	kernel/postmortem/region.c \
 	drivers/input/keyboard.c \
 	drivers/input/hid_keymap.c \
 	drivers/pci/pci.c \
@@ -166,41 +169,27 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	net/api/sockstat.c \
 	net/tests/qemu_network_test.c \
 	net/core/net_service.c \
-	drivers/usb/xhci.c \
-	drivers/usb/ehci.c \
-	fs/install.c \
-	fs/ext2/block.c \
-	fs/ext2/bcache.c \
-	fs/ext2/super.c \
-	fs/ext2/inode.c \
-	fs/ext2/dir.c \
-	fs/ext2/file.c \
-	fs/ext2/format.c \
-	fs/ext2/meta.c \
-	fs/ext2/ext2.c \
-	fs/ext2/debug.c \
-	fs/vfs.c \
-	fs/vfs_path.c \
-	fs/vfs_alias.c \
-	fs/vfs_perm.c \
-	fs/install_accounts.c \
-	fs/vfs_mount.c \
-	fs/vfs_backends.c \
-	fs/devfs.c \
-	fs/procfs.c \
-	fs/sysfs.c \
-	fs/tmpfs.c \
-	fs/vfs_fat32.c \
+	kernel/install/install.c \
+	kernel/install/install_accounts.c \
 	kernel/diagnostics/journal.c \
 	lib/format.c \
-	fs/initramfs.c \
-	kernel/process/scheduler.c \
+	kernel/sched/core.c \
+	kernel/sched/fair.c \
+	kernel/sched/timer.c \
+	kernel/sched/balance.c \
+	kernel/sched/thread.c \
+	lib/rbtree.c \
 	drivers/power/power.c \
 	drivers/audio/audio_hda.c \
 	drivers/audio/audio.c \
 	kernel/devices/device_manager.c
+
+FS_KBUILD := 1
+include $(ROOT_DIR)/src/fs/Makefile
+C_SOURCES += $(fs-y)
+
 CPP_SOURCES :=
-ASM_SOURCES := $(ARCH_ASM_SOURCES)
+ASM_SOURCES := $(ARCH_ASM_SOURCES) kernel/postmortem/pm_image.asm
 C_OBJECTS := $(C_SOURCES:%.c=$(OBJ_DIR)/%.o)
 CPP_OBJECTS := $(CPP_SOURCES:%.cpp=$(OBJ_DIR)/%.o)
 ASM_OBJECTS := $(ASM_SOURCES:%.asm=$(OBJ_DIR)/%.asm.o)
@@ -225,6 +214,7 @@ acpi-fetch:
 	fi
 
 SYSCALL_TBL := $(ROOT_DIR)/src/arch/$(ARCH)/entry/syscalls/syscall_64.tbl
+BUILD_DB ?= $(ROOT_DIR)/db/builds.db
 SYSCALL_GEN := $(ROOT_DIR)/mk/syscalltbl.py
 SYSCALL_STAMP := $(OBJ_DIR)/syscalls.stamp
 
@@ -245,12 +235,21 @@ $(TARGET): $(OBJECTS) $(LINKER_SCRIPT)
 	@mkdir -p $(@D)
 	@if [ -f $@ ]; then cp $@ $(FALLBACK); fi
 	$(LD) -T $(LINKER_SCRIPT) -Map=$(KERNEL_LD_MAP) -o $@ $(OBJECTS)
-	@$(CROSS)nm -n --defined-only $@ | python3 $(ROOT_DIR)/mk/ksyms.py $@
+	@$(CROSS)nm -n --defined-only $@ | CROSS="$(CROSS)" python3 $(ROOT_DIR)/mk/ksyms.py $@
 	@{ echo "# PureC-OS kernel.map"; echo "# build $(BUILD_UUID) $(BUILD_DATE)"; $(CROSS)nm -n --defined-only $@; } > $(KERNEL_MAP)
-	@python3 $(ROOT_DIR)/mk/build_db.py record --db $(ROOT_DIR)/db/builds.db --uuid "$(BUILD_UUID)" --time "$(BUILD_DATE)" --map "$(KERNEL_MAP)"
+	@python3 $(ROOT_DIR)/mk/build_db.py record --db $(BUILD_DB) --uuid "$(BUILD_UUID)" --time "$(BUILD_DATE)" --map "$(KERNEL_MAP)"
 	@echo "kernel.map: $$(wc -l < $(KERNEL_MAP)) symbols -> $(KERNEL_MAP)"
 	@echo "ld map: $(KERNEL_LD_MAP)"
 	@if [ ! -f $(FALLBACK) ]; then cp $@ $(FALLBACK); fi
+
+PM_MINI_DIR := $(BIN_DIR)/obj/kernel/postmortem/mini
+PM_MINI_BIN := $(PM_MINI_DIR)/bugcheck.bin
+
+$(PM_MINI_BIN): force
+	@$(MAKE) -C $(ROOT_DIR)/src/kernel/postmortem/kernel
+
+$(OBJ_DIR)/kernel/postmortem/pm_image.asm.o: $(PM_MINI_BIN)
+$(OBJ_DIR)/kernel/postmortem/pm_image.asm.o: ARCH_NASM_FLAGS += -i$(PM_MINI_DIR)/
 
 $(IO_OBJECT): force
 	@$(MAKE) -C $(ROOT_DIR)/src/io

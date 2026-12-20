@@ -46,6 +46,14 @@ static bool frame_is_used(uint64_t frame) {
   return (frame_bitmap[frame >> 3] & (uint8_t)(1U << (frame & 7))) != 0;
 }
 
+static uint64_t excluded_base;
+static uint64_t excluded_end;
+
+void pmm_exclude_range(uint64_t physical_base, uint64_t size) {
+  excluded_base = physical_base & ~(PMM_PAGE_SIZE - 1);
+  excluded_end = (physical_base + size + PMM_PAGE_SIZE - 1) & ~(PMM_PAGE_SIZE - 1);
+}
+
 void pmm_init(const struct limine_memmap_response *memory_map,
               uint64_t hhdm_offset) {
   ready = false;
@@ -77,6 +85,8 @@ void pmm_init(const struct limine_memmap_response *memory_map,
     for (uint64_t address = begin; address < end; address += PMM_PAGE_SIZE) {
       uint64_t frame = address / PMM_PAGE_SIZE;
       if (frame == 0 || !frame_is_used(frame))
+        continue;
+      if (address >= excluded_base && address < excluded_end)
         continue;
       clear_frame(frame);
       free_frames++;
@@ -362,4 +372,35 @@ uint32_t pmm_frame_shared(uint64_t physical_address) {
   uint32_t shared = (frame_refs && frame < frame_limit) ? frame_refs[frame] : 0;
   spin_unlock_irqrestore(&pmm_lock, irq_flags);
   return shared;
+}
+
+uint64_t pmm_release_range(uint64_t physical_base, uint64_t size) {
+  if (!size || physical_base > UINT64_MAX - size)
+    return 0;
+  uint64_t begin = (physical_base + PMM_PAGE_SIZE - 1) & ~(PMM_PAGE_SIZE - 1);
+  uint64_t end = (physical_base + size) & ~(PMM_PAGE_SIZE - 1);
+  if (end > PMM_MAX_PHYSICAL_BYTES)
+    end = PMM_MAX_PHYSICAL_BYTES;
+  if (begin >= end)
+    return 0;
+  uint64_t released = 0;
+  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
+  if (ready) {
+    for (uint64_t address = begin; address < end; address += PMM_PAGE_SIZE) {
+      uint64_t frame = address / PMM_PAGE_SIZE;
+      if (frame == 0 || frame >= frame_limit || !frame_is_used(frame))
+        continue;
+      if (address >= excluded_base && address < excluded_end)
+        continue;
+      if (frame_refs)
+        frame_refs[frame] = 0;
+      clear_frame(frame);
+      free_frames++;
+      released++;
+      if (frame < allocation_cursor)
+        allocation_cursor = frame;
+    }
+  }
+  spin_unlock_irqrestore(&pmm_lock, irq_flags);
+  return released;
 }
