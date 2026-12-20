@@ -30,5 +30,4 @@ SECTIONS
         *(.bss .bss.*)
     }
     _kernel_end = .;
-    /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }
