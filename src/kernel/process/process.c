@@ -2006,9 +2006,9 @@ int32_t process_waitpid(int32_t pid, int32_t *status, uint32_t options)
     }
     else if (!have_child)
       result = -KERR_CHILD;
-    else if (options & 1U)
+    else if ((options & 1U) && !exiting)
       result = 0;
-    else if (signal_pending_current())
+    else if (!(options & 1U) && signal_pending_current())
       result = -KERR_INTR;
     else
     {
