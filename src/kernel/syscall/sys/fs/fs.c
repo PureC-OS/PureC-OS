@@ -34,7 +34,6 @@ long sys_fd_write(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
 long sys_fd_open(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
          uint64_t a5, uint64_t a6)
 {
-  (void)a3;
   (void)a4;
   (void)a5;
   (void)a6;
@@ -46,7 +45,7 @@ long sys_fd_open(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                            sizeof(absolute));
   if (resolved < 0)
     return resolved;
-  return fd_open(absolute, (uint32_t)a2);
+  return fd_open(absolute, (uint32_t)a2, (uint32_t)a3);
 }
 
 long sys_fd_ctl(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,

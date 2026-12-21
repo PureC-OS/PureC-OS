@@ -10,6 +10,7 @@ static mutex_t process_mutex;
 #include "../../fs/vfs/vfs.h"
 #include "../../fs/vfs/vfs_alias.h"
 #include "../../fs/vfs/vfs_path.h"
+#include "../../fs/vfs/vfs_perm.h"
 #include "../../lib/string.h"
 #include "../../mm/oom.h"
 #include "../../mm/pmm.h"
@@ -2257,6 +2258,25 @@ static void exec_command_line_apply(struct process *process,
   }
 }
 
+/* Можно ли текущему процессу запускать этот файл: каталог нельзя, root
+   только если хоть один x-бит стоит, остальные по обычным правам. Нет
+   метаданных (initramfs и т.п.) - не ломаем, разрешаем как раньше. */
+int32_t process_exec_check(const char *resolved)
+{
+  struct file_perm_info perm;
+  if (vfs_get_perm(resolved, &perm) < 0)
+    return 0;
+  if (perm.reserved)
+    return -KERR_ACCES;
+  uint32_t euid = process_current_uid();
+  if (euid == 0)
+    return (perm.mode & 0111) ? 0 : -KERR_ACCES;
+  struct vfs_perm_meta meta = {perm.mode, perm.uid, perm.gid};
+  return vfs_perm_allowed(euid, process_current_gid(), &meta, 1)
+             ? 0
+             : -KERR_ACCES;
+}
+
 int32_t process_execve(struct syscall_regs *regs, const char *path,
                        const char *const *argv, const char *const *envp)
 {
@@ -2266,6 +2286,9 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
     return -KERR_INVAL;
   char resolved[VFS_PATH_MAX];
   int32_t status = process_resolve_path(path, resolved, sizeof(resolved));
+  if (status < 0)
+    return status;
+  status = process_exec_check(resolved);
   if (status < 0)
     return status;
 

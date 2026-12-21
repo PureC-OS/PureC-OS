@@ -117,6 +117,7 @@ struct ns_common *process_ns_get(uint32_t pid, uint32_t type);
 int32_t process_waitpid(int32_t pid, int32_t *status, uint32_t options);
 int32_t process_execve(struct syscall_regs *regs, const char *path,
                        const char *const *argv, const char *const *envp);
+int32_t process_exec_check(const char *resolved);
 int32_t process_resolve_path(const char *path, char *out, uint32_t capacity);
 int32_t process_chdir(const char *path);
 int32_t process_getcwd(char *buffer, uint32_t capacity);
