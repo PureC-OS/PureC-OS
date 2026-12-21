@@ -1,5 +1,6 @@
 #include "vfs_backends.h"
 #include "../../io/storage/block_device.h"
+#include "../../kernel/diagnostics/build_stamp.h"
 #include "../../lib/string.h"
 #include "../initramfs/initramfs.h"
 #include "vfs_path.h"
@@ -123,7 +124,7 @@ struct kernelfs_file {
 };
 
 static const struct kernelfs_file kernelfs_files[] = {
-    {"/version", "version", "PureC OS kernel 2.2.0\n"},
+    {"/version", "version", kernel_banner},
     {"/panic", "panic.cfg", "panic-screan=classic\n #panic-screan=qr\n"},
     {"/init", "init",
      "pid1=/bin/init shell=/bin/program/terminal editor=/bin/program/nano\n"},

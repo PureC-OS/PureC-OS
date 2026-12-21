@@ -8,6 +8,7 @@
 #include <io/storage/block_device.h>
 #include <io/storage/storage_types.h>
 #include <io/swap.h>
+#include <kernel/diagnostics/build_stamp.h>
 #include <kernel/ns/nsproxy.h>
 #include <fs/vfs/rootfs.h>
 #include <kernel/postmortem/region.h>
@@ -176,7 +177,7 @@ static void generate_empty(struct pbuf *out, uint32_t pid) {
 
 static void generate_version(struct pbuf *out, uint32_t pid) {
   (void)pid;
-  emit(out, "PureC OS kernel 2.2.0 (x86_64)\n");
+  emit(out, "%s kernel %s (x86_64)\n", kernel_name, kernel_version);
 }
 
 static void generate_cmdline(struct pbuf *out, uint32_t pid) {

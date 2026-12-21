@@ -256,7 +256,7 @@ $(IO_OBJECT): force
 
 $(GEN_STAMP): force
 	@mkdir -p $(@D)
-	@printf 'const char kernel_build_uuid[] = "%s";\nconst char kernel_build_time[] = "%s";\nconst char kernel_name[] = "%s";\nconst char kernel_version[] = "%s";\n' "$(BUILD_UUID)" "$(BUILD_DATE)" "$(KERNEL_NAME)" "$(KERNEL_VERSION)" > $@
+	@printf 'const char kernel_build_uuid[] = "%s";\nconst char kernel_build_time[] = "%s";\nconst char kernel_name[] = "%s";\nconst char kernel_version[] = "%s";\nconst char kernel_banner[] = "%s kernel %s\\n";\n' "$(BUILD_UUID)" "$(BUILD_DATE)" "$(KERNEL_NAME)" "$(KERNEL_VERSION)" "$(KERNEL_NAME)" "$(KERNEL_VERSION)" > $@
 
 $(GEN_STAMP_OBJ): $(GEN_STAMP)
 	@mkdir -p $(@D)
