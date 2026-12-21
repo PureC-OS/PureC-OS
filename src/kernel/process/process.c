@@ -47,7 +47,6 @@ static mutex_t process_mutex;
 #define PROCESS_STOP_KICK_MS 10
 #define USER_TOP_ADDRESS 0x0000800000000000ULL
 #define SPAWN_PATH_CAP 128
-#define SPAWN_FILE_LIMIT (64ULL * 1024ULL * 1024ULL)
 #define SPAWN_READ_CHUNK 1048576U
 
 struct spawn_image
@@ -176,7 +175,9 @@ static bool spawn_load_image(const char *requested, struct spawn_image *out)
   uint64_t blob_size = 0;
   if (vfs_stat(path, &st) >= 0)
     blob_size = st.size;
-  if (!blob_size || blob_size > SPAWN_FILE_LIMIT)
+  // Потолка по размеру нет: clang весит 117 МБ, и это нормально. Если памяти
+  // не хватит, pmm_allocate_contiguous ниже сам скажет «нет», а не мы наугад.
+  if (!blob_size)
   {
     vfs_close(fd);
     return false;
