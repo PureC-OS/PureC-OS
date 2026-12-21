@@ -2263,15 +2263,17 @@ static void exec_command_line_apply(struct process *process,
    метаданных (initramfs и т.п.) - не ломаем, разрешаем как раньше. */
 int32_t process_exec_check(const char *resolved)
 {
-  struct file_perm_info perm;
-  if (vfs_get_perm(resolved, &perm) < 0)
+  struct vfs_perm_meta meta;
+  bool directory = false, known = false;
+  if (vfs_get_exec_perm(resolved, &meta, &directory, &known) < 0)
     return 0;
-  if (perm.reserved)
+  if (directory)
     return -KERR_ACCES;
+  if (!known)
+    return 0;
   uint32_t euid = process_current_uid();
   if (euid == 0)
-    return (perm.mode & 0111) ? 0 : -KERR_ACCES;
-  struct vfs_perm_meta meta = {perm.mode, perm.uid, perm.gid};
+    return (meta.mode & 0111) ? 0 : -KERR_ACCES;
   return vfs_perm_allowed(euid, process_current_gid(), &meta, 1)
              ? 0
              : -KERR_ACCES;

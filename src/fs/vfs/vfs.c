@@ -395,17 +395,25 @@ static bool overlay_file_meta(const char *path, struct vfs_perm_meta *meta) {
   return true;
 }
 
-static void effective_meta(const char *path, bool directory,
-                           struct vfs_perm_meta *meta) {
+// true - права реально где-то записаны, false - подставили дефолт наугад.
+static bool effective_meta_known(const char *path, bool directory,
+                                 struct vfs_perm_meta *meta) {
   if (!directory && overlay_file_meta(path, meta))
-    return;
+    return true;
   const char *relative;
   char buffer[VFS_PATH_MAX];
   struct vfs_mount *mount = meta_mount(path, &relative, buffer, sizeof(buffer));
   if (mount && mount->ops->get_meta(mount->context, relative, meta) >= 0)
-    return;
-  if (!vfs_perm_get(path, meta))
-    vfs_perm_default(meta, directory);
+    return true;
+  if (vfs_perm_get(path, meta))
+    return true;
+  vfs_perm_default(meta, directory);
+  return false;
+}
+
+static void effective_meta(const char *path, bool directory,
+                           struct vfs_perm_meta *meta) {
+  (void)effective_meta_known(path, directory, meta);
 }
 
 static int32_t store_meta(const char *path, const struct vfs_perm_meta *meta) {
@@ -1927,6 +1935,22 @@ int32_t vfs_get_perm(const char *path, struct file_perm_info *out) {
   out->uid = meta.uid;
   out->gid = meta.gid;
   out->reserved = directory ? 1 : 0;
+  return 0;
+}
+
+// Для execve: права файла и признак, что они настоящие. Если прав нигде нет
+// (дефолтные 0644), execve x не проверяет, иначе live-ISO без метаданных
+// не запустит даже init.
+int32_t vfs_get_exec_perm(const char *path, struct vfs_perm_meta *meta,
+                          bool *directory, bool *known) {
+  MUTEX_SCOPE(&vfs_mutex);
+  if (!meta || !directory || !known)
+    return FS_ERROR_INVALID;
+  struct vfs_resolved resolved;
+  int32_t status = resolve_existing(path, &resolved, directory);
+  if (status < 0)
+    return status;
+  *known = effective_meta_known(resolved.path, *directory, meta);
   return 0;
 }
 
