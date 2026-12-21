@@ -2279,6 +2279,67 @@ int32_t process_exec_check(const char *resolved)
              : -KERR_ACCES;
 }
 
+struct exec_layout
+{
+  uint64_t space;
+  uint64_t pointer_bytes;
+  uint64_t strings_start;
+  uint64_t data_start;
+  uint64_t sp;
+  const char *alias;
+  struct built_image built;
+};
+
+/* Читает файл и собирает новое адресное пространство. Зовётся БЕЗ
+   process_mutex: на большом бинарнике это десятки миллисекунд, а под этим
+   замком стоят fork, wait и каждый open/close в системе. Трогаем тут только
+   своё: образ, args и пространство, которого ещё никто не видит. */
+static int32_t exec_build_layout(const char *resolved,
+                                 const struct exec_args *args,
+                                 struct exec_layout *out)
+{
+  memset(out, 0, sizeof(*out));
+  struct spawn_image image;
+  int32_t loaded = spawn_load_image(resolved, &image);
+  if (loaded == -KERR_NOENT && program_alias_resolve(resolved, &out->alias) &&
+      out->alias)
+  {
+    int32_t alias_loaded = spawn_load_image(out->alias, &image);
+    if (alias_loaded == 0 || alias_loaded != -KERR_NOENT)
+      loaded = alias_loaded;
+  }
+  if (loaded < 0)
+    return loaded;
+
+  out->pointer_bytes = 8ULL * (1ULL + args->argc + 1ULL + args->envc + 1ULL);
+  out->strings_start = USER_STACK_TOP - args->size;
+  bool interp = image_has_interp(image.data, image.size);
+  out->data_start =
+      interp ? ((out->strings_start - interp_data_bytes(resolved)) & ~15ULL)
+             : out->strings_start;
+  uint64_t aux_bytes = interp ? AUXV_BYTES : 0;
+  out->sp = (out->data_start - out->pointer_bytes - aux_bytes) & ~15ULL;
+  uint64_t stack_pages =
+      (USER_STACK_TOP - (out->sp - 8) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE +
+      USER_STACK_PAGES;
+  int32_t status = 0;
+  if (stack_pages > USER_STACK_MAX_PAGES / 2)
+    status = -KERR_2BIG;
+  else if (!(out->space = vmm_create_address_space()))
+    status = -KERR_NOMEM;
+  else if (!build_user_image(image.data, image.size, out->space, stack_pages,
+                             &out->built))
+    status = -KERR_NOEXEC;
+  if (image.owned)
+    kvmap_free((void *)image.data, image.pages);
+  if (status < 0 && out->space)
+  {
+    vmm_destroy_address_space(out->space);
+    out->space = 0;
+  }
+  return status;
+}
+
 int32_t process_execve(struct syscall_regs *regs, const char *path,
                        const char *const *argv, const char *const *envp)
 {
@@ -2294,18 +2355,8 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
   if (status < 0)
     return status;
 
-  uint32_t new_euid = process->euid;
-  uint32_t new_egid = process->egid;
-  {
-    struct file_perm_info exec_perm;
-    if (vfs_get_perm(resolved, &exec_perm) >= 0 && !exec_perm.reserved)
-    {
-      if (exec_perm.mode & 04000)
-        new_euid = exec_perm.uid;
-      if (exec_perm.mode & 02000)
-        new_egid = exec_perm.gid;
-    }
-  }
+  struct file_perm_info exec_perm;
+  bool has_perm = vfs_get_perm(resolved, &exec_perm) >= 0 && !exec_perm.reserved;
 
   struct exec_args args = {0};
   args.phys = pmm_allocate_contiguous(EXEC_ARG_PAGES);
@@ -2331,55 +2382,34 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
     return status;
   }
 
-  struct spawn_image image;
-  const char *loaded_path = resolved;
-  const char *alias = 0;
-  int32_t loaded = spawn_load_image(resolved, &image);
-  if (loaded == -KERR_NOENT && program_alias_resolve(resolved, &alias) && alias)
+  struct exec_layout layout;
+  mutex_unlock(&process_mutex);
+  status = exec_build_layout(resolved, &args, &layout);
+  mutex_lock(&process_mutex);
+  /* Пока грузились, соседний поток мог начать завершать процесс. */
+  if (status >= 0 && process_exit_pending())
   {
-    int32_t alias_loaded = spawn_load_image(alias, &image);
-    if (alias_loaded == 0 || alias_loaded != -KERR_NOENT)
-      loaded = alias_loaded;
+    vmm_destroy_address_space(layout.space);
+    status = -KERR_INTR;
   }
-  if (loaded < 0)
+  if (status < 0)
   {
     pmm_free_contiguous(args.phys, EXEC_ARG_PAGES);
-    return loaded;
+    return status;
   }
-  (void)loaded_path;
-
-  uint64_t pointer_bytes = 8ULL * (1ULL + args.argc + 1ULL + args.envc + 1ULL);
-  uint64_t strings_start = USER_STACK_TOP - args.size;
-  bool interp = image_has_interp(image.data, image.size);
-  uint64_t data_start =
-      interp ? ((strings_start - interp_data_bytes(resolved)) & ~15ULL)
-             : strings_start;
-  uint64_t aux_bytes = interp ? AUXV_BYTES : 0;
-  uint64_t sp = (data_start - pointer_bytes - aux_bytes) & ~15ULL;
-  uint64_t stack_pages =
-      (USER_STACK_TOP - (sp - 8) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE +
-      USER_STACK_PAGES;
-  if (stack_pages > USER_STACK_MAX_PAGES / 2)
-  {
-    if (image.owned)
-      kvmap_free((void *)image.data, image.pages);
-    pmm_free_contiguous(args.phys, EXEC_ARG_PAGES);
-    return -KERR_2BIG;
-  }
-
-  uint64_t new_space = vmm_create_address_space();
-  struct built_image built;
-  bool built_ok = new_space && build_user_image(image.data, image.size,
-                                                new_space, stack_pages, &built);
-  if (image.owned)
-    kvmap_free((void *)image.data, image.pages);
-  if (!built_ok)
-  {
-    if (new_space)
-      vmm_destroy_address_space(new_space);
-    pmm_free_contiguous(args.phys, EXEC_ARG_PAGES);
-    return new_space ? -KERR_NOEXEC : -KERR_NOMEM;
-  }
+  /* uid и gid читаем только сейчас: пока замка не было, соседний поток мог
+     сбросить права, и старое значение вернуло бы их обратно. */
+  uint32_t new_euid = has_perm && (exec_perm.mode & 04000) ? exec_perm.uid
+                                                          : process->euid;
+  uint32_t new_egid = has_perm && (exec_perm.mode & 02000) ? exec_perm.gid
+                                                          : process->egid;
+  struct built_image built = layout.built;
+  const char *alias = layout.alias;
+  uint64_t new_space = layout.space;
+  uint64_t pointer_bytes = layout.pointer_bytes;
+  uint64_t strings_start = layout.strings_start;
+  uint64_t data_start = layout.data_start;
+  uint64_t sp = layout.sp;
 
   uint64_t table_size = pointer_bytes;
   uint64_t table_pages = (table_size + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
