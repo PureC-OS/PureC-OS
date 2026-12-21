@@ -4,6 +4,7 @@
 #include "../kernel/sync/spinlock.h"
 #include "../kernel/diagnostics/klog.h"
 #include "../lib/string.h"
+#include "kmalloc.h"
 #include "oom.h"
 #include "pmm.h"
 #include "../io/swap.h"
@@ -47,6 +48,7 @@ static void space_unregister(uint64_t address_space);
 #define USER_TOP ARCH_MMU_USER_TOP
 
 static uint64_t kernel_address_space;
+static void kvmap_init(void);
 
 static void tlb_flush_space(uint64_t address_space, uint64_t virtual_address)
 {
@@ -65,6 +67,7 @@ void vmm_init(void)
   arch_mmu_enable_write_protect();
   klogf(KLOG_OK, "vmm: kernel cr3=0x%llx nx=%s", kernel_address_space,
         nx_enabled ? "on" : "unsupported");
+  kvmap_init();
 }
 
 bool vmm_init_cpu(void)
@@ -791,4 +794,167 @@ void vmm_swap_pause(void)
 void vmm_swap_resume(void)
 {
   __atomic_sub_fetch(&swap_pause_count, 1, __ATOMIC_ACQ_REL);
+}
+
+/*
+ * Виртуальные диапазоны ядра под страницы, которые лежат в физике где попало
+ * (kvmap). Берём один пустой PML4-слот в ядерной половине и создаём его
+ * ЗАРАНЕЕ, пока ни один процесс не клонировал корень: новые адресные
+ * пространства копируют PML4 целиком, так что PDPT у всех общий и всё, что мы
+ * потом намапим снизу, видят все. Дальше аллокатор: bump-указатель плюс
+ * список свободных кусков (kmalloc, без статических лимитов).
+ */
+struct kvmap_hole
+{
+  uint64_t start;
+  uint64_t pages;
+  struct kvmap_hole *next;
+};
+
+static spinlock_t kvmap_lock = SPINLOCK_INIT;
+static uint64_t kvmap_base, kvmap_cursor, kvmap_end;
+static struct kvmap_hole *kvmap_holes;
+
+static void kvmap_init(void)
+{
+  uint64_t *pml4 = (uint64_t *)pmm_physical_to_virtual(kernel_address_space);
+  for (uint64_t index = 510; index > 256; index--)
+  {
+    if (pml4[index] & VMM_PAGE_PRESENT)
+      continue;
+    uint64_t table = pmm_allocate_page();
+    if (!table)
+      break;
+    pml4[index] = table | VMM_PAGE_PRESENT | VMM_PAGE_WRITABLE;
+    kvmap_base = 0xFFFF000000000000ULL | (index << 39);
+    kvmap_cursor = kvmap_base;
+    kvmap_end = kvmap_base + (1ULL << 39);
+    return;
+  }
+  klogf(KLOG_ERROR, "vmm: kvmap region unavailable%s", "");
+}
+
+static uint64_t kvmap_range_get(uint64_t pages)
+{
+  uint64_t irq_flags = spin_lock_irqsave(&kvmap_lock);
+  uint64_t result = 0;
+  for (struct kvmap_hole **link = &kvmap_holes; *link; link = &(*link)->next)
+  {
+    struct kvmap_hole *hole = *link;
+    if (hole->pages < pages)
+      continue;
+    result = hole->start;
+    hole->start += pages * PMM_PAGE_SIZE;
+    hole->pages -= pages;
+    if (!hole->pages)
+    {
+      *link = hole->next;
+      spin_unlock_irqrestore(&kvmap_lock, irq_flags);
+      kfree(hole);
+      return result;
+    }
+    break;
+  }
+  if (!result && kvmap_cursor && pages <= (kvmap_end - kvmap_cursor) / PMM_PAGE_SIZE)
+  {
+    result = kvmap_cursor;
+    kvmap_cursor += pages * PMM_PAGE_SIZE;
+  }
+  spin_unlock_irqrestore(&kvmap_lock, irq_flags);
+  return result;
+}
+
+static void kvmap_range_put(uint64_t start, uint64_t pages)
+{
+  struct kvmap_hole *node = kmalloc(sizeof(*node));
+  uint64_t irq_flags = spin_lock_irqsave(&kvmap_lock);
+  if (start + pages * PMM_PAGE_SIZE == kvmap_cursor)
+  {
+    kvmap_cursor = start; // хвост просто возвращаем указателю
+    spin_unlock_irqrestore(&kvmap_lock, irq_flags);
+    kfree(node);
+    return;
+  }
+  if (!node)
+  {
+    // памяти на запись о дырке нет: виртуальный кусок теряем, это не страшно
+    spin_unlock_irqrestore(&kvmap_lock, irq_flags);
+    return;
+  }
+  node->start = start;
+  node->pages = pages;
+  node->next = kvmap_holes;
+  kvmap_holes = node;
+  spin_unlock_irqrestore(&kvmap_lock, irq_flags);
+}
+
+// Снимает отображение и отдаёт кадры. Страницы, которых нет, пропускает.
+static void kvmap_unmap(uint64_t start, uint64_t pages)
+{
+  uint64_t frames[64];
+  uint64_t done = 0;
+  while (done < pages)
+  {
+    uint64_t held = 0;
+    uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+    while (done < pages && held < 64)
+    {
+      uint64_t address = start + done * PMM_PAGE_SIZE;
+      uint64_t *slot = arch_mmu_walk(kernel_address_space, address, false, 0);
+      if (slot && (*slot & VMM_PAGE_PRESENT))
+      {
+        frames[held++] = *slot & PAGE_ADDRESS_MASK;
+        *slot = 0;
+        arch_tlb_flush_page(address);
+      }
+      done++;
+    }
+    if (held)
+      smp_tlb_shootdown(); // другие ядра не должны видеть старые кадры
+    spin_unlock_irqrestore(&vmm_lock, irq_flags);
+    for (uint64_t i = 0; i < held; i++)
+      pmm_free_page(frames[i]);
+  }
+}
+
+void *kvmap_alloc(uint64_t pages)
+{
+  if (!pages)
+    return 0;
+  uint64_t start = kvmap_range_get(pages);
+  if (!start)
+    return 0;
+  uint64_t mapped = 0;
+  while (mapped < pages)
+  {
+    // страницы берём по одной и без vmm_lock: pmm сам себя запирает
+    uint64_t frame = pmm_allocate_page();
+    bool ok = frame != 0;
+    if (ok)
+    {
+      uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+      ok = vmm_map_page_locked(kernel_address_space,
+                               start + mapped * PMM_PAGE_SIZE, frame,
+                               VMM_PAGE_WRITABLE | VMM_PAGE_NX);
+      spin_unlock_irqrestore(&vmm_lock, irq_flags);
+      if (!ok)
+        pmm_free_page(frame);
+    }
+    if (!ok)
+    {
+      kvmap_unmap(start, mapped);
+      kvmap_range_put(start, pages);
+      return 0;
+    }
+    mapped++;
+  }
+  return (void *)(uintptr_t)start;
+}
+
+void kvmap_free(void *address, uint64_t pages)
+{
+  if (!address || !pages)
+    return;
+  kvmap_unmap((uint64_t)(uintptr_t)address, pages);
+  kvmap_range_put((uint64_t)(uintptr_t)address, pages);
 }

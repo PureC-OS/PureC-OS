@@ -53,3 +53,6 @@ bool vmm_map_device_range(uint64_t address_space, uint64_t virtual_address,
 uint32_t vmm_swap_reclaim(uint32_t want_pages);
 void vmm_swap_pause(void);
 void vmm_swap_resume(void);
+// Виртуально непрерывный буфер ядра из разбросанных страниц (нули внутри).
+void *kvmap_alloc(uint64_t pages);
+void kvmap_free(void *address, uint64_t pages);

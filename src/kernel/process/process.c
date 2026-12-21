@@ -53,9 +53,8 @@ struct spawn_image
 {
   const void *data;
   uint64_t size;
-  uint64_t phys;
   uint64_t pages;
-  bool owned;
+  bool owned; // data лежит в kvmap_alloc, освобождать kvmap_free
   char path[SPAWN_PATH_CAP];
 };
 
@@ -135,8 +134,8 @@ static int32_t spawn_fail(struct process *process, struct spawn_image *images,
   last_spawn_error = message;
   for (uint64_t i = 0; i < image_count; i++)
   {
-    if (images[i].owned && images[i].phys)
-      pmm_free_contiguous(images[i].phys, images[i].pages);
+    if (images[i].owned)
+      kvmap_free((void *)images[i].data, images[i].pages);
   }
   vmm_destroy_address_space(process->address_space);
   process->address_space = 0;
@@ -150,7 +149,8 @@ static const char *canonical_path(const char *path, char *buffer,
   return vfs_alias_resolve(path, buffer, capacity) >= 0 ? buffer : path;
 }
 
-static bool spawn_load_image(const char *requested, struct spawn_image *out)
+// 0 - всё хорошо, иначе -KERR_NOENT / -KERR_NOMEM / -KERR_NOEXEC.
+static int32_t spawn_load_image(const char *requested, struct spawn_image *out)
 {
   char canonical[512];
   const char *path = canonical_path(requested, canonical, sizeof(canonical));
@@ -166,30 +166,29 @@ static bool spawn_load_image(const char *requested, struct spawn_image *out)
     out->data = ram;
     out->size = ram_size;
     out->owned = false;
-    return out->size > 0;
+    return out->size > 0 ? 0 : -KERR_NOEXEC;
   }
   int32_t fd = vfs_open(path);
   if (fd < 0)
-    return false;
+    return -KERR_NOENT;
   struct file_stat_info st = {0};
   uint64_t blob_size = 0;
   if (vfs_stat(path, &st) >= 0)
     blob_size = st.size;
-  // Потолка по размеру нет: clang весит 117 МБ, и это нормально. Если памяти
-  // не хватит, pmm_allocate_contiguous ниже сам скажет «нет», а не мы наугад.
+  // Потолка по размеру нет: clang весит 117 МБ, и это нормально. Буфер
+  // собираем из разрозненных страниц (kvmap), непрерывная физика не нужна.
   if (!blob_size)
   {
     vfs_close(fd);
-    return false;
+    return -KERR_NOEXEC;
   }
   uint64_t pages = (blob_size + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
-  uint64_t phys = pmm_allocate_contiguous(pages);
-  if (!phys)
+  uint8_t *vbuf = (uint8_t *)kvmap_alloc(pages);
+  if (!vbuf)
   {
     vfs_close(fd);
-    return false;
+    return -KERR_NOMEM;
   }
-  uint8_t *vbuf = (uint8_t *)pmm_physical_to_virtual(phys);
   uint64_t done = 0;
   bool failed = false;
   while (done < blob_size)
@@ -207,15 +206,14 @@ static bool spawn_load_image(const char *requested, struct spawn_image *out)
   vfs_close(fd);
   if (failed || done != blob_size)
   {
-    pmm_free_contiguous(phys, pages);
-    return false;
+    kvmap_free(vbuf, pages);
+    return -KERR_NOEXEC;
   }
   out->data = vbuf;
   out->size = done;
-  out->phys = phys;
   out->pages = pages;
   out->owned = true;
-  return true;
+  return 0;
 }
 
 static struct process *process_find_by_pid(uint32_t pid)
@@ -530,7 +528,7 @@ static bool build_user_image(const void *image, uint64_t image_size,
                        &phdr_vaddr, &phnum, &phent, &exe_entry_raw))
   {
     struct spawn_image interp_image;
-    if (!spawn_load_image(interp_path, &interp_image))
+    if (spawn_load_image(interp_path, &interp_image) < 0)
     {
       last_spawn_error = "program interpreter not found";
       return false;
@@ -540,8 +538,8 @@ static bool build_user_image(const void *image, uint64_t image_size,
     bool ok = elf_load_interp_image(interp_image.data, interp_image.size,
                                     address_space, ELF_INTERP_BASE,
                                     &interp_loaded);
-    if (interp_image.owned && interp_image.phys)
-      pmm_free_contiguous(interp_image.phys, interp_image.pages);
+    if (interp_image.owned)
+      kvmap_free((void *)interp_image.data, interp_image.pages);
     if (!ok ||
         !elf_load_exec_deferred(image, image_size, address_space, exe_bias,
                                 &loaded))
@@ -2311,13 +2309,17 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
   struct spawn_image image;
   const char *loaded_path = resolved;
   const char *alias = 0;
-  bool loaded = spawn_load_image(resolved, &image);
-  if (!loaded && program_alias_resolve(resolved, &alias) && alias)
-    loaded = spawn_load_image(alias, &image);
-  if (!loaded)
+  int32_t loaded = spawn_load_image(resolved, &image);
+  if (loaded == -KERR_NOENT && program_alias_resolve(resolved, &alias) && alias)
+  {
+    int32_t alias_loaded = spawn_load_image(alias, &image);
+    if (alias_loaded == 0 || alias_loaded != -KERR_NOENT)
+      loaded = alias_loaded;
+  }
+  if (loaded < 0)
   {
     pmm_free_contiguous(args.phys, EXEC_ARG_PAGES);
-    return -KERR_NOENT;
+    return loaded;
   }
   (void)loaded_path;
 
@@ -2334,8 +2336,8 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
       USER_STACK_PAGES;
   if (stack_pages > USER_STACK_MAX_PAGES / 2)
   {
-    if (image.owned && image.phys)
-      pmm_free_contiguous(image.phys, image.pages);
+    if (image.owned)
+      kvmap_free((void *)image.data, image.pages);
     pmm_free_contiguous(args.phys, EXEC_ARG_PAGES);
     return -KERR_2BIG;
   }
@@ -2344,8 +2346,8 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
   struct built_image built;
   bool built_ok = new_space && build_user_image(image.data, image.size,
                                                 new_space, stack_pages, &built);
-  if (image.owned && image.phys)
-    pmm_free_contiguous(image.phys, image.pages);
+  if (image.owned)
+    kvmap_free((void *)image.data, image.pages);
   if (!built_ok)
   {
     if (new_space)
