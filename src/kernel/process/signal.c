@@ -1,4 +1,5 @@
 #include <arch/arch.h>
+#include <arch/x86_64/fpu/include/fpu.h>
 #include "signal.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
@@ -30,7 +31,22 @@ struct signal_frame {
   uint64_t signo;
   uint64_t saved_mask;
   struct syscall_regs regs;
+  uint8_t fpu[FPU_STATE_SIZE];
 };
+
+static uint32_t fpu_mxcsr_mask(void) {
+  static uint32_t cached;
+  uint32_t mask = __atomic_load_n(&cached, __ATOMIC_RELAXED);
+  if (mask)
+    return mask;
+  uint8_t image[FPU_STATE_SIZE] __attribute__((aligned(16)));
+  fpu_thread_init(image);
+  memcpy(&mask, image + 28, sizeof(mask));
+  if (!mask)
+    mask = 0xFFBFu;
+  __atomic_store_n(&cached, mask, __ATOMIC_RELAXED);
+  return mask;
+}
 
 static bool signal_valid(int32_t sig) { return sig >= 1 && sig <= SIGNAL_COUNT; }
 
@@ -229,6 +245,9 @@ static void deliver_handler(struct process *process, struct syscall_regs *regs,
   frame->signo = (uint64_t)sig;
   frame->saved_mask = process->sig_blocked;
   frame->regs = *regs;
+  uint8_t fpu_image[FPU_STATE_SIZE] __attribute__((aligned(16)));
+  fpu_save(fpu_image);
+  memcpy(frame->fpu, fpu_image, sizeof(fpu_image));
   process->sig_blocked |= action->mask;
   if (!(action->flags & SIGNAL_FLAG_NODEFER))
     process->sig_blocked |= SIG_BIT(sig);
@@ -319,7 +338,7 @@ void signal_fault(int32_t sig, struct syscall_regs *regs) {
   signal_deliver(regs);
 }
 
-int32_t signal_return(struct syscall_regs *regs) {
+int64_t signal_return(struct syscall_regs *regs) {
   struct process *process = process_current();
   if (!process)
     return -KERR_INVAL;
@@ -332,6 +351,13 @@ int32_t signal_return(struct syscall_regs *regs) {
   if (frame.regs.rip >= USER_TOP_ADDRESS || frame.regs.rsp >= USER_TOP_ADDRESS)
     process_exit_signal(SIGSEGV);
   process->sig_blocked = frame.saved_mask & ~SIG_UNBLOCKABLE;
+  uint8_t fpu_image[FPU_STATE_SIZE] __attribute__((aligned(16)));
+  memcpy(fpu_image, frame.fpu, sizeof(fpu_image));
+  uint32_t mxcsr;
+  memcpy(&mxcsr, fpu_image + 24, sizeof(mxcsr));
+  mxcsr &= fpu_mxcsr_mask();
+  memcpy(fpu_image + 24, &mxcsr, sizeof(mxcsr));
+  fpu_restore(fpu_image);
   *regs = frame.regs;
   regs->cs = USER_CODE_SELECTOR;
   regs->ss = USER_DATA_SELECTOR;

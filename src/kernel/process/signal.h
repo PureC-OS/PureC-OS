@@ -46,7 +46,7 @@ bool signal_children_discarded(const struct process *parent);
 bool signal_pending_current(void);
 void signal_deliver(struct syscall_regs *regs);
 void signal_fault(int32_t sig, struct syscall_regs *regs);
-int32_t signal_return(struct syscall_regs *regs);
+int64_t signal_return(struct syscall_regs *regs);
 int32_t signal_action_set(int32_t sig, const struct ksigaction *action,
                           struct ksigaction *previous);
 int32_t signal_mask_change(int32_t how, const uint64_t *set, uint64_t *previous);
