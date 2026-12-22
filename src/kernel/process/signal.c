@@ -32,7 +32,11 @@ struct signal_frame {
   uint64_t saved_mask;
   struct syscall_regs regs;
   uint8_t fpu[FPU_STATE_SIZE];
+  struct ksiginfo info;
 };
+
+static struct wait_queue signal_waits = WAIT_QUEUE_INIT;
+static uint64_t signal_posts;
 
 static uint32_t fpu_mxcsr_mask(void) {
   static uint32_t cached;
@@ -102,6 +106,19 @@ static bool action_ignored(const struct process *process, int32_t sig) {
   return (SIG_DEFAULT_IGNORED & SIG_BIT(sig)) != 0;
 }
 
+static bool signal_discarded(const struct process *process, int32_t sig) {
+  if (sig == SIGKILL ||
+      (process->sig_blocked & ~SIG_UNBLOCKABLE & SIG_BIT(sig)))
+    return false;
+  return action_ignored(process, sig);
+}
+
+static void signal_post(struct process *process, int32_t sig) {
+  __atomic_fetch_or(&process->sig_pending, SIG_BIT(sig), __ATOMIC_SEQ_CST);
+  __atomic_fetch_add(&signal_posts, 1, __ATOMIC_SEQ_CST);
+  wait_queue_wake_all(&signal_waits);
+}
+
 int32_t signal_send(uint32_t pid, int32_t sig) {
   if (sig < 0 || sig > SIGNAL_COUNT)
     return -KERR_INVAL;
@@ -130,9 +147,8 @@ int32_t signal_send(uint32_t pid, int32_t sig) {
     }
   }
   int32_t tid = target->thread_id;
-  if (sig && (sig == SIGKILL || !action_ignored(target, sig))) {
-    __atomic_fetch_or(&target->sig_pending, SIG_BIT(sig), __ATOMIC_SEQ_CST);
-  }
+  if (sig && !signal_discarded(target, sig))
+    signal_post(target, sig);
   process_table_unlock();
   if (sig)
     scheduler_unblock(tid);
@@ -150,7 +166,7 @@ int32_t signal_send_kernel(uint32_t pid, int32_t sig) {
     return -KERR_SRCH;
   }
   int32_t tid = target->thread_id;
-  __atomic_fetch_or(&target->sig_pending, SIG_BIT(sig), __ATOMIC_SEQ_CST);
+  signal_post(target, sig);
   process_table_unlock();
   scheduler_unblock(tid);
   scheduler_wake_process_threads(target, -1);
@@ -161,9 +177,9 @@ void signal_send_locked(struct process *target, int32_t sig) {
   if (!target || !signal_valid(sig) || target->state == PROCESS_EXITED ||
       target->state == PROCESS_FREE)
     return;
-  if (sig != SIGKILL && action_ignored(target, sig))
+  if (signal_discarded(target, sig))
     return;
-  __atomic_fetch_or(&target->sig_pending, SIG_BIT(sig), __ATOMIC_SEQ_CST);
+  signal_post(target, sig);
   scheduler_unblock(target->thread_id);
 }
 
@@ -176,21 +192,45 @@ bool signal_children_discarded(const struct process *parent) {
 }
 
 void signal_notify_child_exit(struct process *parent) {
-  if (!action_ignored(parent, SIGCHLD) ||
-      (parent->signals &&
-       parent->signals->actions[SIGCHLD].handler != SIGNAL_ACTION_IGNORE &&
-       parent->signals->actions[SIGCHLD].handler != SIGNAL_ACTION_DEFAULT))
-    __atomic_fetch_or(&parent->sig_pending, SIG_BIT(SIGCHLD),
-                      __ATOMIC_SEQ_CST);
+  if (!signal_discarded(parent, SIGCHLD))
+    signal_post(parent, SIGCHLD);
 }
 
 void signal_raise_current(int32_t sig) {
   struct process *process = process_current();
   if (!process || !signal_valid(sig))
     return;
-  if (sig == SIGKILL || !action_ignored(process, sig))
-    __atomic_fetch_or(&process->sig_pending, SIG_BIT(sig), __ATOMIC_SEQ_CST);
+  if (!signal_discarded(process, sig))
+    signal_post(process, sig);
 }
+
+int32_t signal_take(uint64_t mask) {
+  struct process *process = process_current();
+  if (!process)
+    return 0;
+  mask &= ~SIG_UNBLOCKABLE;
+  for (int32_t sig = 1; sig <= SIGNAL_COUNT; sig++) {
+    if (!(mask & SIG_BIT(sig)))
+      continue;
+    uint64_t before = __atomic_fetch_and(&process->sig_pending, ~SIG_BIT(sig),
+                                         __ATOMIC_SEQ_CST);
+    if (before & SIG_BIT(sig))
+      return sig;
+  }
+  return 0;
+}
+
+bool signal_ready(uint64_t mask) {
+  struct process *process = process_current();
+  return process && (__atomic_load_n(&process->sig_pending, __ATOMIC_SEQ_CST) &
+                     mask & ~SIG_UNBLOCKABLE);
+}
+
+uint64_t signal_generation(void) {
+  return __atomic_load_n(&signal_posts, __ATOMIC_SEQ_CST);
+}
+
+struct wait_queue *signal_wait_queue(void) { return &signal_waits; }
 
 static uint64_t deliverable(const struct process *process) {
   uint64_t pending = __atomic_load_n(&process->sig_pending, __ATOMIC_SEQ_CST);
@@ -225,7 +265,8 @@ static bool frame_writable(uint64_t address, uint64_t size) {
 }
 
 static void deliver_handler(struct process *process, struct syscall_regs *regs,
-                            int32_t sig, const struct ksigaction *action) {
+                            int32_t sig, const struct ksigaction *action,
+                            const struct ksiginfo *info) {
   uint64_t frame_size = (sizeof(struct signal_frame) + 15) & ~15ULL;
   uint64_t top = (regs->rsp - USER_RED_ZONE) & ~15ULL;
   struct thread *thread = scheduler_current_thread();
@@ -248,6 +289,7 @@ static void deliver_handler(struct process *process, struct syscall_regs *regs,
   uint8_t fpu_image[FPU_STATE_SIZE] __attribute__((aligned(16)));
   fpu_save(fpu_image);
   memcpy(frame->fpu, fpu_image, sizeof(fpu_image));
+  frame->info = *info;
   process->sig_blocked |= action->mask;
   if (!(action->flags & SIGNAL_FLAG_NODEFER))
     process->sig_blocked |= SIG_BIT(sig);
@@ -257,7 +299,7 @@ static void deliver_handler(struct process *process, struct syscall_regs *regs,
   regs->rip = action->handler;
   regs->rsp = sp;
   regs->rdi = (uint64_t)sig;
-  regs->rsi = 0;
+  regs->rsi = (uint64_t)(uintptr_t)&frame->info;
   regs->rdx = 0;
   regs->rax = 0;
 }
@@ -294,19 +336,19 @@ void signal_deliver(struct syscall_regs *regs) {
     }
     if (action.handler >= USER_TOP_ADDRESS)
       process_exit_signal(SIGSEGV);
-    deliver_handler(process, regs, sig, &action);
+    struct ksiginfo info = {.signo = sig};
+    deliver_handler(process, regs, sig, &action, &info);
     return;
   }
 }
 
-void signal_fault(int32_t sig, struct syscall_regs *regs) {
+void signal_fault(int32_t sig, struct syscall_regs *regs, int32_t code,
+                  uint64_t address) {
   struct process *process = process_current();
-  uint64_t fault_address;
-  fault_address = arch_fault_address();
   klogf(KLOG_WARN, "fault: pid=%d signal=%d rip=%llx rsp=%llx cr2=%llx",
         process ? (int)process->pid : -1, (int)sig,
         (unsigned long long)regs->rip, (unsigned long long)regs->rsp,
-        (unsigned long long)fault_address);
+        (unsigned long long)address);
   if (process) {
     klogf(KLOG_WARN, "fault: rdi=%llx rsi=%llx rax=%llx rbp=%llx",
           (unsigned long long)regs->rdi, (unsigned long long)regs->rsi,
@@ -334,8 +376,11 @@ void signal_fault(int32_t sig, struct syscall_regs *regs) {
                  !(process->sig_blocked & SIG_BIT(sig));
   if (!handled)
     process_exit_signal(sig);
-  __atomic_fetch_or(&process->sig_pending, SIG_BIT(sig), __ATOMIC_SEQ_CST);
-  signal_deliver(regs);
+  struct ksigaction action = process->signals->actions[sig];
+  if (action.handler >= USER_TOP_ADDRESS)
+    process_exit_signal(SIGSEGV);
+  struct ksiginfo info = {.signo = sig, .code = code, .address = address};
+  deliver_handler(process, regs, sig, &action, &info);
 }
 
 int64_t signal_return(struct syscall_regs *regs) {

@@ -36,6 +36,7 @@ struct process;
 struct syscall_regs;
 struct ksigaction;
 struct kernel_stack;
+struct wait_queue;
 
 int32_t signal_send(uint32_t pid, int32_t sig);
 int32_t signal_send_kernel(uint32_t pid, int32_t sig);
@@ -45,7 +46,12 @@ void signal_notify_child_exit(struct process *parent);
 bool signal_children_discarded(const struct process *parent);
 bool signal_pending_current(void);
 void signal_deliver(struct syscall_regs *regs);
-void signal_fault(int32_t sig, struct syscall_regs *regs);
+void signal_fault(int32_t sig, struct syscall_regs *regs, int32_t code,
+                  uint64_t address);
+int32_t signal_take(uint64_t mask);
+bool signal_ready(uint64_t mask);
+uint64_t signal_generation(void);
+struct wait_queue *signal_wait_queue(void);
 int64_t signal_return(struct syscall_regs *regs);
 int32_t signal_action_set(int32_t sig, const struct ksigaction *action,
                           struct ksigaction *previous);

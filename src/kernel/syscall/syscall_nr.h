@@ -241,6 +241,8 @@
 #define SYS_SETITIMER 238
 #define SYS_GETITIMER 239
 #define SYS_ROOT_RETRY 240
+#define SYS_SIGNALFD 241
+#define SYS_FLOCK 242
 
-#define SYS_NR 241
-#define SYS_MAX 240
+#define SYS_NR 243
+#define SYS_MAX 242

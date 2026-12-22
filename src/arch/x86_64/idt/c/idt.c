@@ -282,11 +282,18 @@ static void isr_dispatch(uint64_t vector, uint64_t err, uint64_t rip, uint64_t c
               "process: pid=%d exception=%u rip=0x%llx cr2=0x%llx",
               process_current_pid(),(uint32_t)vector,rip,cr2);
         int32_t sig = SIGSEGV;
-        if(vector==0 || vector==16 || vector==19) sig = SIGFPE;
-        else if(vector==6) sig = SIGILL;
-        else if(vector==17) sig = SIGBUS;
+        int32_t code = 0;
+        uint64_t address = rip;
+        if(vector==0 || vector==16 || vector==19){ sig = SIGFPE; code = vector==0 ? KFPE_INTDIV : 0; }
+        else if(vector==6){ sig = SIGILL; code = KILL_ILLOPC; }
+        else if(vector==17){ sig = SIGBUS; code = KBUS_ADRALN; }
+        else if(vector==14){
+            address = cr2;
+            code = (err & 1) ? KSEGV_ACCERR : KSEGV_MAPERR;
+            if(process_fault_past_object(cr2)){ sig = SIGBUS; code = KBUS_ADRERR; }
+        }
         else if(vector==1 || vector==3) sig = SIGTRAP;
-        signal_fault(sig,(struct syscall_regs*)regs);
+        signal_fault(sig,(struct syscall_regs*)regs,code,address);
         scheduler_leave_kernel();
         return;
     }
