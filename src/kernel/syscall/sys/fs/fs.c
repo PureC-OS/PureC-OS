@@ -4,7 +4,9 @@
 #include <fs/vfs/vfs_path.h>
 #include <lib/string.h>
 #include <kernel/process/process.h>
+#include <kernel/ipc/flock.h>
 #include <kernel/process/fdtable.h>
+#include <kernel/process/ofd.h>
 #include <kernel/process/scheduler.h>
 #include "../common.h"
 

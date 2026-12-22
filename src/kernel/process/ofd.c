@@ -169,6 +169,8 @@ void ofd_release(int32_t index)
     if (--table[index].refs == 0)
     {
       dropped = table[index];
+      if (dropped.kind == OFD_FILE)
+        flock_release(index);
       table[index].kind = OFD_FREE;
     }
   }

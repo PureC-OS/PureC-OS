@@ -1,5 +1,5 @@
 #include "flock.h"
-#include "../../fs/vfs/vfs.h"
+#include "../../fs/vfs/vfs_path.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
 #include "../process/ofd.h"
@@ -78,6 +78,8 @@ static int32_t lock_store(int32_t ofd, const char *path, bool exclusive)
 
 void flock_release(int32_t ofd)
 {
+  if (!__atomic_load_n(&locks, __ATOMIC_ACQUIRE))
+    return;
   mutex_lock(&lock_mutex);
   bool dropped = lock_drop(ofd);
   mutex_unlock(&lock_mutex);
@@ -124,8 +126,11 @@ int32_t flock_apply(int32_t ofd, int32_t operation)
       result = (operation & KLOCK_NB) ? -KERR_AGAIN : -KERR_INTR;
       break;
     }
+    bool dropped = lock_drop(ofd);
     wait_queue_add(&lock_waits, &entry);
     mutex_unlock(&lock_mutex);
+    if (dropped)
+      wait_queue_wake_all(&lock_waits);
     (void)wait_entry_block(&entry, WAIT_FOREVER);
     wait_queue_remove(&lock_waits, &entry);
   }
