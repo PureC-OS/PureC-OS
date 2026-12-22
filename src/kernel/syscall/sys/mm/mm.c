@@ -34,7 +34,7 @@ long sys_mmap(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
     if (!request.length)
       return -KERR_INVAL;
     shm = shm_create((request.length + PMM_PAGE_SIZE - 1) &
-                     ~(PMM_PAGE_SIZE - 1));
+                     ~(PMM_PAGE_SIZE - 1), false);
     if (shm < 0)
       return shm;
   }
