@@ -9,6 +9,7 @@
 #include "../../fs/vfs/vfs.h"
 #include "../../lib/string.h"
 #include "../ipc/evfd.h"
+#include "../ipc/flock.h"
 #include "../ipc/pipe.h"
 #include "../ipc/unix.h"
 #include "../../mm/shm.h"

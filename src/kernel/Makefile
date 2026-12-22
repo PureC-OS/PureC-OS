@@ -71,6 +71,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/ipc/pipe.c \
 	kernel/ipc/pty.c \
 	kernel/ipc/evfd.c \
+	kernel/ipc/flock.c \
 	kernel/ipc/inputdev.c \
 	kernel/ipc/unix.c \
 	kernel/process/signal.c \

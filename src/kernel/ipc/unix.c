@@ -1,6 +1,7 @@
 #include "unix.h"
 #include "../../fs/vfs/vfs.h"
 #include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"
 #include "../process/ofd.h"
 #include "../process/process.h"
@@ -9,17 +10,17 @@
 #include "../sync/waitqueue.h"
 #include "../syscall/syscall.h"
 
-#define UNIX_MAX 128
+#define UNIX_MAX 1024
 #define UNIX_PAGES 4
 #define UNIX_CAPACITY (UNIX_PAGES * 4096U)
 #define UNIX_BACKLOG 16
-#define UNIX_FDQ 8
 
 struct fd_entry
 {
+  struct fd_entry *next;
   uint64_t position;
   uint32_t count;
-  int32_t ofds[UNIX_FDS_PER_MESSAGE];
+  int32_t ofds[];
 };
 
 struct usock
@@ -47,8 +48,8 @@ struct usock
   uint32_t backlog;
   uint32_t pending_count;
   int32_t pending[UNIX_BACKLOG];
-  uint32_t fdq_count;
-  struct fd_entry fdq[UNIX_FDQ];
+  struct fd_entry *fdq_head;
+  struct fd_entry *fdq_tail;
   struct unix_cred creator;
 };
 
@@ -70,6 +71,13 @@ static void unix_wake(int32_t id)
   struct usock *s = sock_get(id);
   if (s && s->peer >= 0 && s->peer < UNIX_MAX)
     wait_queue_wake_all(&unix_waits[s->peer]);
+}
+
+static void fd_entry_drop(struct fd_entry *entry, uint32_t first)
+{
+  for (uint32_t i = first; i < entry->count; i++)
+    ofd_release(entry->ofds[i]);
+  kfree(entry);
 }
 
 static void creator_fill(struct unix_cred *cred)
@@ -139,8 +147,6 @@ int32_t unix_pair(int32_t type, int32_t ids[2])
 
 void unix_release(int32_t id)
 {
-  int32_t dropped[UNIX_FDQ * UNIX_FDS_PER_MESSAGE];
-  uint32_t dropped_count = 0;
   int32_t orphans[UNIX_BACKLOG];
   uint32_t orphan_count = 0;
   mutex_lock(&unix_mutex);
@@ -162,16 +168,18 @@ void unix_release(int32_t id)
   unix_wake(id);
   for (uint32_t i = 0; i < s->pending_count; i++)
     orphans[orphan_count++] = s->pending[i];
-  for (uint32_t e = 0; e < s->fdq_count; e++)
-    for (uint32_t i = 0; i < s->fdq[e].count; i++)
-      dropped[dropped_count++] = s->fdq[e].ofds[i];
+  struct fd_entry *dropped = s->fdq_head;
   pmm_free_contiguous(s->phys, UNIX_PAGES);
   memset(s, 0, sizeof(*s));
   mutex_unlock(&unix_mutex);
   for (uint32_t i = 0; i < orphan_count; i++)
     unix_release(orphans[i]);
-  for (uint32_t i = 0; i < dropped_count; i++)
-    ofd_release(dropped[i]);
+  while (dropped)
+  {
+    struct fd_entry *next = dropped->next;
+    fd_entry_drop(dropped, 0);
+    dropped = next;
+  }
 }
 
 static bool name_matches(const struct usock *s, bool abstract_name,
@@ -541,16 +549,11 @@ int32_t unix_peer_cred(int32_t id, struct unix_cred *out)
   return result;
 }
 
-int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
-                  const int32_t *ofds, uint32_t ofd_count, bool nonblock,
-                  uint32_t flags)
+static int32_t stream_send(int32_t id, const struct unix_iov *iov,
+                           uint32_t count, uint64_t total,
+                           struct fd_entry **attach, bool nonblock,
+                           uint32_t flags)
 {
-  uint64_t total = 0;
-  for (uint32_t i = 0; i < count; i++)
-    total += iov[i].length;
-  if (ofd_count > UNIX_FDS_PER_MESSAGE || (ofd_count && !total))
-    return -KERR_INVAL;
-  bool attach = ofd_count != 0;
   uint64_t written = 0;
   uint32_t segment = 0;
   uint64_t offset = 0;
@@ -584,8 +587,7 @@ int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
       return written ? (int32_t)written : -KERR_PIPE;
     }
     uint32_t space = UNIX_CAPACITY - p->count;
-    bool slot_ready = !attach || p->fdq_count < UNIX_FDQ;
-    if (space && slot_ready)
+    if (space)
     {
       uint64_t amount = total - written;
       if (amount > space)
@@ -593,14 +595,15 @@ int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
       uint64_t room = iov[segment].length - offset;
       if (amount > room)
         amount = room;
-      if (attach)
+      if (*attach)
       {
-        struct fd_entry *entry = &p->fdq[p->fdq_count++];
-        entry->position = p->in_total;
-        entry->count = ofd_count;
-        for (uint32_t i = 0; i < ofd_count; i++)
-          entry->ofds[i] = ofds[i];
-        attach = false;
+        (*attach)->position = p->in_total;
+        if (p->fdq_tail)
+          p->fdq_tail->next = *attach;
+        else
+          p->fdq_head = *attach;
+        p->fdq_tail = *attach;
+        *attach = 0;
       }
       const uint8_t *source = (const uint8_t *)(uintptr_t)(iov[segment].base + offset);
       uint32_t tail = (p->head + p->count) % UNIX_CAPACITY;
@@ -631,6 +634,32 @@ int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
     wait_queue_remove(queue, &entry);
   }
   return (int32_t)written;
+}
+
+int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
+                  const int32_t *ofds, uint32_t ofd_count, bool nonblock,
+                  uint32_t flags)
+{
+  uint64_t total = 0;
+  for (uint32_t i = 0; i < count; i++)
+    total += iov[i].length;
+  if (ofd_count > UNIX_FDS_PER_MESSAGE || (ofd_count && !total))
+    return -KERR_INVAL;
+  struct fd_entry *attach = 0;
+  if (ofd_count)
+  {
+    attach = (struct fd_entry *)kmalloc(sizeof(*attach) +
+                                        ofd_count * sizeof(attach->ofds[0]));
+    if (!attach)
+      return -KERR_NOMEM;
+    attach->next = 0;
+    attach->position = 0;
+    attach->count = ofd_count;
+    memcpy(attach->ofds, ofds, ofd_count * sizeof(attach->ofds[0]));
+  }
+  int32_t sent = stream_send(id, iov, count, total, &attach, nonblock, flags);
+  kfree(attach);
+  return sent;
 }
 
 int32_t unix_recv(int32_t id, const struct unix_iov *iov, uint32_t count,
@@ -670,18 +699,15 @@ int32_t unix_recv(int32_t id, const struct unix_iov *iov, uint32_t count,
     if (s->count)
     {
       uint64_t limit = capacity < s->count ? capacity : s->count;
-      struct fd_entry *entry = 0;
-      if (s->fdq_count)
+      struct fd_entry *taken = 0;
+      struct fd_entry *barrier = s->fdq_head;
+      if (barrier && barrier->position == s->out_total)
       {
-        if (s->fdq[0].position == s->out_total)
-        {
-          entry = &s->fdq[0];
-          if (s->fdq_count > 1 && s->fdq[1].position - s->out_total < limit)
-            limit = s->fdq[1].position - s->out_total;
-        }
-        else if (s->fdq[0].position - s->out_total < limit)
-          limit = s->fdq[0].position - s->out_total;
+        taken = barrier;
+        barrier = barrier->next;
       }
+      if (barrier && barrier->position - s->out_total < limit)
+        limit = barrier->position - s->out_total;
       bool peek = (flags & UNIX_MSG_PEEK) != 0;
       uint64_t copied = 0;
       uint32_t cursor = s->head;
@@ -701,33 +727,28 @@ int32_t unix_recv(int32_t id, const struct unix_iov *iov, uint32_t count,
         s->head = (s->head + (uint32_t)copied) % UNIX_CAPACITY;
         s->count -= (uint32_t)copied;
         s->out_total += copied;
-        if (entry && ofd_count)
+        if (taken)
         {
-          uint32_t deliver = entry->count < ofd_capacity ? entry->count : ofd_capacity;
-          for (uint32_t i = 0; i < deliver; i++)
-            ofds[i] = entry->ofds[i];
-          *ofd_count = deliver;
-          for (uint32_t i = deliver; i < entry->count; i++)
-            ofd_release(entry->ofds[i]);
-          if (truncated && deliver < entry->count)
-            *truncated = true;
-        }
-        else if (entry)
-        {
-          for (uint32_t i = 0; i < entry->count; i++)
-            ofd_release(entry->ofds[i]);
-          if (truncated)
-            *truncated = true;
-        }
-        if (entry)
-        {
-          for (uint32_t i = 1; i < s->fdq_count; i++)
-            s->fdq[i - 1] = s->fdq[i];
-          s->fdq_count--;
+          s->fdq_head = taken->next;
+          if (!s->fdq_head)
+            s->fdq_tail = 0;
         }
         unix_wake(id);
       }
       mutex_unlock(&unix_mutex);
+      if (taken && !peek)
+      {
+        uint32_t deliver = ofd_count ? taken->count : 0;
+        if (deliver > ofd_capacity)
+          deliver = ofd_capacity;
+        for (uint32_t i = 0; i < deliver; i++)
+          ofds[i] = taken->ofds[i];
+        if (ofd_count)
+          *ofd_count = deliver;
+        if (truncated && deliver < taken->count)
+          *truncated = true;
+        fd_entry_drop(taken, deliver);
+      }
       return (int32_t)copied;
     }
     if (s->peer_gone || s->eof_in)

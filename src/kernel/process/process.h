@@ -123,6 +123,7 @@ int32_t process_chdir(const char *path);
 int32_t process_getcwd(char *buffer, uint32_t capacity);
 bool process_handle_stack_fault(uint64_t address);
 bool process_handle_lazy_fault(uint64_t address, uint64_t error);
+bool process_fault_past_object(uint64_t address);
 void process_exit_signal(int32_t signal) __attribute__((noreturn));
 int32_t process_wait(uint32_t pid, int32_t *status, bool nohang);
 struct process *process_current(void);

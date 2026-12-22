@@ -1537,8 +1537,10 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
       !vma_lookup(process->vmas, address, &prot, &area_start, &area_end) ||
       area_end < old_end)
     return -KERR_INVAL;
-  if (vma_range_has_shm(process->vmas, address, old_end))
-    return -KERR_INVAL;
+  int32_t shm = -1;
+  uint64_t shm_offset = 0;
+  if (!vma_lookup_shm(process->vmas, address, &shm, &shm_offset))
+    shm = -1;
   if (new_pages == old_pages)
     return (int64_t)address;
   if (new_pages < old_pages)
@@ -1558,7 +1560,8 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
   if (new_end > old_end && mmap_range_ok(process, old_end, extra) &&
       vma_range_free(process->vmas, old_end, new_end))
   {
-    int status = vma_map(process->vmas, old_end, new_end, prot);
+    int status = mmap_vma_insert(process, old_end, new_end - old_end, prot, shm,
+                                 shm_offset + old_pages);
     if (status < 0)
       return status;
     return (int64_t)address;
@@ -1572,13 +1575,13 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
     target = vma_find_gap(process->vmas, bytes, MMAP_BASE, MMAP_END);
   if (!target)
     return -KERR_NOMEM;
-  int status = vma_map(process->vmas, target, target + bytes, prot);
+  int status = mmap_vma_insert(process, target, bytes, prot, shm, shm_offset);
   if (status < 0)
     return status;
   uint64_t map_flags = mmap_prot_flags(prot);
   uint64_t moved = 0;
   bool failed = false;
-  for (uint64_t page = 0; page < old_pages && !failed; page++)
+  for (uint64_t page = 0; shm < 0 && page < old_pages && !failed; page++)
   {
     uint64_t source = address + page * PMM_PAGE_SIZE;
     if (!vmm_present_count(process->address_space, source, 1))
@@ -1704,6 +1707,17 @@ static int lazy_map_page(struct process *process, uint64_t page,
     vmm_protect_range(process->address_space, page, 1,
                       mmap_prot_flags(current), false);
   return 1;
+}
+
+bool process_fault_past_object(uint64_t address)
+{
+  struct process *process = process_current();
+  int32_t shm;
+  uint64_t index;
+  if (!process || !process->vmas ||
+      !vma_lookup_shm(process->vmas, address, &shm, &index))
+    return false;
+  return index >= (shm_size(shm) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
 }
 
 bool process_handle_lazy_fault(uint64_t address, uint64_t error)

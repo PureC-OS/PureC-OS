@@ -112,10 +112,12 @@ long sys_memfd_create(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   (void)a6;
   if (!readable_string((const char *)(uintptr_t)a1))
     return -KERR_FAULT;
-  int32_t shm = shm_create(0);
+  if (a2 & ~(uint64_t)(KMFD_CLOEXEC | KMFD_ALLOW_SEALING))
+    return -KERR_INVAL;
+  int32_t shm = shm_create(0, (a2 & KMFD_ALLOW_SEALING) != 0);
   if (shm < 0)
     return shm;
-  return fd_install_shm(shm, (a2 & 1) ? 02000000U : 0U);
+  return fd_install_shm(shm, (a2 & KMFD_CLOEXEC) ? 02000000U : 0U);
 }
 
 long sys_shm_open(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
