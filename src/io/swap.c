@@ -22,7 +22,7 @@ static uint32_t swap_start;
 static uint32_t swap_pages;
 static uint32_t swap_used;
 static uint32_t swap_cursor;
-static uint8_t *swap_refs;
+static uint16_t *swap_refs;
 static uint64_t swap_refs_phys;
 static uint64_t swap_refs_pages;
 static uint64_t swap_out_count;
@@ -74,7 +74,7 @@ bool swap_enable(uint32_t device_index, uint32_t start_lba, uint32_t sectors)
     uint32_t pages = read_u32(page + 12);
     if (pages < 2 || pages > SWAP_MAX_PAGES || pages > sectors / SWAP_PAGE_SECTORS)
         return false;
-    uint64_t ref_pages = ((uint64_t)pages + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
+    uint64_t ref_pages = ((uint64_t)pages * sizeof(*swap_refs) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
     uint64_t phys = pmm_allocate_contiguous(ref_pages);
     if (!phys)
     {
@@ -82,7 +82,7 @@ bool swap_enable(uint32_t device_index, uint32_t start_lba, uint32_t sectors)
         return false;
     }
     uint64_t flags = spin_lock_irqsave(&swap_lock);
-    swap_refs = (uint8_t *)pmm_physical_to_virtual(phys);
+    swap_refs = (uint16_t *)pmm_physical_to_virtual(phys);
     swap_refs_phys = phys;
     swap_refs_pages = ref_pages;
     swap_device = device_index;
@@ -188,7 +188,7 @@ bool swap_dup(uint32_t slot)
     if (!swap_enabled() || slot == 0 || slot >= swap_pages)
         return false;
     uint64_t flags = spin_lock_irqsave(&swap_lock);
-    bool ok = swap_refs[slot] != 0 && swap_refs[slot] < 255;
+    bool ok = swap_refs[slot] != 0 && swap_refs[slot] < UINT16_MAX;
     if (ok)
         swap_refs[slot]++;
     spin_unlock_irqrestore(&swap_lock, flags);
@@ -200,7 +200,7 @@ void swap_free(uint32_t slot)
     if (!swap_enabled() || slot == 0 || slot >= swap_pages)
         return;
     uint64_t flags = spin_lock_irqsave(&swap_lock);
-    if (swap_refs[slot] && swap_refs[slot] != 255 && --swap_refs[slot] == 0)
+    if (swap_refs[slot] && --swap_refs[slot] == 0)
         swap_used--;
     spin_unlock_irqrestore(&swap_lock, flags);
 }

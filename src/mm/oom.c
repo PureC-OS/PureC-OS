@@ -27,6 +27,9 @@
 // больше 64 метров за раз в свап не гоним а то повиснем нахуй
 #define OOM_SWAP_BATCH_MAX 16384ULL
 
+// метр сверху чтоб следующий page fault сразу опять не упёрся
+#define OOM_SWAP_SLACK_PAGES 256ULL
+
 /* Ну после убийства ждём полторы секунды
  * Труп ещё память не отдал, без паузы эта хуйня перебьёт полсистемы
  */
@@ -184,7 +187,12 @@ static void oom_swap_out(uint64_t pages)
     return;
 
   uint64_t free_pages = oom_free_pages();
-  uint64_t target = oom_reserve_pages * 2 + pages;
+  /* Мелочи хватает одного резерва, жирному куску нужно два
+   * Гнать всегда по максимуму нельзя, page fault повиснет на секунды
+   */
+  uint64_t reserve = pages > OOM_LOW_MAX_PAGES ? oom_reserve_pages * 2
+                                               : oom_reserve_pages;
+  uint64_t target = reserve + pages + OOM_SWAP_SLACK_PAGES;
   if (free_pages >= target)
     return;
   uint64_t want = target - free_pages;
