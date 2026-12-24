@@ -478,11 +478,27 @@ static void generate_pid_cwd(struct pbuf *out, uint32_t pid) {
     emit(out, "%s\n", extra.cwd[0] ? extra.cwd : "/");
 }
 
+/* seq pid родители,через,запятую имя */
+static void generate_oom_kills(struct pbuf *out, uint32_t pid) {
+  (void)pid;
+  struct process_oom_event *events = kmalloc(sizeof(*events) * PROCESS_OOM_EVENTS);
+  if (!events)
+    return;
+  uint32_t count = process_oom_events(events, PROCESS_OOM_EVENTS);
+  for (uint32_t i = 0; i < count; i++) {
+    emit(out, "%u %u ", events[i].seq, events[i].pid);
+    for (uint32_t p = 0; p < PROCESS_OOM_PARENTS && events[i].parents[p]; p++)
+      emit(out, p ? ",%u" : "%u", events[i].parents[p]);
+    emit(out, "%s %s\n", events[i].parents[0] ? "" : "0", events[i].name);
+  }
+  kfree(events);
+}
+
 static const struct proc_entry root_entries[] = {
     {"version", generate_version},       {"uptime", generate_uptime},
     {"cmdline", generate_cmdline},
     {"meminfo", generate_meminfo},       {"slabinfo", generate_slabinfo},       {"cpuinfo", generate_cpuinfo},
-    {"stat", generate_stat},
+    {"stat", generate_stat},             {"oom_kills", generate_oom_kills},
     {"mounts", generate_mounts},         {"interrupts", generate_interrupts},
     {"filesystems", generate_filesystems},
     {"partitions", generate_partitions},

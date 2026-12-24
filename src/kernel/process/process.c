@@ -658,6 +658,43 @@ void process_init(void)
   klog(KLOG_OK, "process: dynamic table ready (limit=RAM)");
 }
 
+/* Кого убили за память и чей он ребёнок. Потом спросить будет не у кого:
+ * процесса уже нет. Читает videod через /proc/oom_kills
+ * Замок свой, потому что procfs под process_mutex ходить нельзя, там ABBA
+ */
+static struct process_oom_event oom_events[PROCESS_OOM_EVENTS];
+static uint32_t oom_event_seq;
+static spinlock_t oom_event_lock = SPINLOCK_INIT;
+
+static void oom_event_record_locked(const struct process *victim)
+{
+  struct process_oom_event event = {.pid = victim->pid};
+  strncpy(event.name, victim->name, sizeof(event.name) - 1);
+  uint32_t parent = victim->parent_pid;
+  for (uint32_t i = 0; i < PROCESS_OOM_PARENTS && parent; i++)
+  {
+    event.parents[i] = parent;
+    const struct process *p = process_find_by_pid(parent);
+    parent = p ? p->parent_pid : 0;
+  }
+  uint64_t flags = spin_lock_irqsave(&oom_event_lock);
+  event.seq = ++oom_event_seq;
+  oom_events[(event.seq - 1) % PROCESS_OOM_EVENTS] = event;
+  spin_unlock_irqrestore(&oom_event_lock, flags);
+}
+
+uint32_t process_oom_events(struct process_oom_event *out, uint32_t capacity)
+{
+  uint64_t flags = spin_lock_irqsave(&oom_event_lock);
+  uint32_t count = oom_event_seq < PROCESS_OOM_EVENTS ? oom_event_seq : PROCESS_OOM_EVENTS;
+  if (count > capacity)
+    count = capacity;
+  for (uint32_t i = 0; i < count; i++)
+    out[i] = oom_events[(oom_event_seq - count + i) % PROCESS_OOM_EVENTS];
+  spin_unlock_irqrestore(&oom_event_lock, flags);
+  return count;
+}
+
 /* Ну OOM выбрал жертву, мы её и валим
  * Живому SIGKILL, а если уже зомби то сами сносим нахуй
  */
@@ -670,7 +707,12 @@ uint32_t process_oom_kill(uint32_t pid)
   if (target->pid == 1)
     return 0;
   if (target->state != PROCESS_EXITED)
-    return signal_send_kernel(pid, SIGKILL) == 0 ? pid : 0;
+  {
+    if (signal_send_kernel(pid, SIGKILL) != 0)
+      return 0;
+    oom_event_record_locked(target);
+    return pid;
+  }
   if (!process_threads_stopped(target))
     return 0;
   int exiting_tid = target->thread_id;
@@ -1732,6 +1774,9 @@ bool process_handle_lazy_fault(uint64_t address, uint64_t error)
   {
     klogf(KLOG_WARN, "oom: pid=%u got no page for 0x%llx, killed",
           process->pid, (unsigned long long)address);
+    mutex_lock(&process_mutex);
+    oom_event_record_locked(process);
+    mutex_unlock(&process_mutex);
     process_exit_signal(SIGKILL);
   }
   return status == 1;

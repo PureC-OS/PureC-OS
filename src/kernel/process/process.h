@@ -190,6 +190,18 @@ uint32_t process_pids_with_stdin(bool (*match)(int32_t object, void *ctx), void 
                                  uint32_t capacity);
 struct oom_candidate;
 void process_oom_select(struct oom_candidate *best);
+
+#define PROCESS_OOM_EVENTS 16
+#define PROCESS_OOM_PARENTS 8
+struct process_oom_event
+{
+  uint32_t seq;
+  uint32_t pid;
+  uint32_t parents[PROCESS_OOM_PARENTS];
+  char name[32];
+};
+/* Последние убитые за память, от старых к новым. Возвращает сколько записал */
+uint32_t process_oom_events(struct process_oom_event *out, uint32_t capacity);
 uint32_t process_oom_kill(uint32_t pid);
 struct process_proc_info {
   uint32_t uid;
