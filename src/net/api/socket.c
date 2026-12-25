@@ -342,6 +342,18 @@ int32_t sock_connect(int32_t id, const struct sock_addr_in *address,
     return map_error(err ? err : TCP_ERR_RESET, true, false);
 }
 
+static bool address_is_local(uint32_t address)
+{
+    for (uint32_t i = 0; i < net_device_count(); i++)
+    {
+        struct net_device *device = net_device_get(i);
+        struct ipv4_interface_config config;
+        if (device && ipv4_get_config(device, &config) && config.address == address)
+            return true;
+    }
+    return false;
+}
+
 int32_t sock_bind(int32_t id, const struct sock_addr_in *address)
 {
     struct sock s;
@@ -355,7 +367,10 @@ int32_t sock_bind(int32_t id, const struct sock_addr_in *address)
     if (s.dgram)
         return udpe_bind(s.udp, __builtin_bswap32(address->address_be), port,
                          s.reuse);
-    int32_t status = tcp_bind(s.tcp, port);
+    uint32_t host = __builtin_bswap32(address->address_be);
+    if (host && !address_is_local(host))
+        return -KERR_ADDRNOTAVAIL;
+    int32_t status = tcp_bind(s.tcp, host, port);
     return status == TCP_OK ? 0 : map_error(status, false, false);
 }
 

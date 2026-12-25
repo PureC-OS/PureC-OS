@@ -1115,8 +1115,8 @@ int32_t tcp_listen(int32_t handle, uint16_t port, uint8_t backlog)
         backlog = 1;
     if (backlog > TCP_ACCEPT_BACKLOG_MAX)
         backlog = TCP_ACCEPT_BACKLOG_MAX;
+    // local_address не трогаем: там адрес из bind, иначе 127.0.0.1 торчал бы нахуй в сеть.
     s->local_port = port;
-    s->local_address = 0;
     s->backlog = backlog;
     s->state = TCP_STATE_LISTEN;
     return TCP_OK;
@@ -1310,18 +1310,19 @@ static void abort_children(int32_t parent)
     }
 }
 
-int32_t tcp_bind(int32_t handle, uint16_t port)
+// Порт 0 = "дай любой свободный", его сразу видно в getsockname. Адрес 0 = слушаем везде.
+int32_t tcp_bind(int32_t handle, uint32_t address, uint16_t port)
 {
     MUTEX_SCOPE(&tcp_lock);
     struct tcp_socket *s = socket_from_handle(handle);
     if (!s || s->state != TCP_STATE_CLOSED || s->app_closed || s->local_port)
         return TCP_ERR_INVALID;
-    if (port)
-    {
-        if (port_in_use(port))
-            return TCP_ERR_IN_USE;
-        s->local_port = port;
-    }
+    if (!port)
+        port = allocate_ephemeral_port();
+    if (!port || port_in_use(port))
+        return TCP_ERR_IN_USE;
+    s->local_address = address;
+    s->local_port = port;
     return TCP_OK;
 }
 

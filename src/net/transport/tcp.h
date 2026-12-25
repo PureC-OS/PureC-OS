@@ -83,7 +83,7 @@ int32_t tcp_send(int32_t handle, const void *data, uint32_t length,
                  uint32_t timeout_ms);
 int32_t tcp_receive(int32_t handle, void *data, uint32_t length,
                     uint32_t timeout_ms);
-int32_t tcp_bind(int32_t handle, uint16_t port);
+int32_t tcp_bind(int32_t handle, uint32_t address, uint16_t port);
 int32_t tcp_shutdown_write(int32_t handle);
 uint32_t tcp_readiness(int32_t handle);
 struct wait_queue *tcp_wait_queue(int32_t handle);
