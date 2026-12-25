@@ -1,9 +1,6 @@
 #pragma once
 #include <stdint.h>
 
-/* Дохлый Заёбыш для экрана паники. Руками не править, рисует
- * assets/mascot/zaebysh.py --header из PureC-OS-Test-DIST
- */
 #define ZAEBYSH_W 40
 #define ZAEBYSH_H 36
 
