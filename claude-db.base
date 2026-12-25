@@ -1,0 +1,69 @@
+filters:
+  and:
+    - file.inFolder("claude-db")
+properties:
+  note.тема:
+    displayName: Тема
+  note.статус:
+    displayName: Статус
+  note.обновлено:
+    displayName: Обновлено
+  note.суть:
+    displayName: Суть
+views:
+  - type: table
+    name: представление
+    order:
+      - file.name
+      - тема
+      - статус
+      - обновлено
+      - суть
+    sort:
+      - property: обновлено
+        direction: DESC
+  - type: table
+    name: В работе и баги
+    filters:
+      or:
+        - note["статус"] == "в работе"
+        - note["статус"] == "баг открыт"
+    order:
+      - file.name
+      - тема
+      - обновлено
+      - суть
+    sort:
+      - property: обновлено
+        direction: DESC
+  - type: table
+    name: По темам
+    filters:
+      and:
+        - note["тип"] == "заметка"
+    groupBy:
+      property: тема
+      direction: ASC
+    order:
+      - file.name
+      - статус
+      - обновлено
+      - суть
+  - type: table
+    name: Идеи
+    filters:
+      and:
+        - note["статус"] == "идея"
+    order:
+      - file.name
+      - обновлено
+      - суть
+  - type: table
+    name: Правила
+    filters:
+      or:
+        - note["тип"] == "правила"
+        - note["тип"] == "сейчас"
+    order:
+      - file.name
+      - обновлено
