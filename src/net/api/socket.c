@@ -7,6 +7,7 @@
 #include "../../lib/string.h"
 #include "../config/dhcp.h"
 #include "../core/net_device.h"
+#include "../network/ipv4.h"
 #include "../transport/tcp.h"
 #include "../transport/udp_endpoint.h"
 #include "../../kernel/process/process.h"
