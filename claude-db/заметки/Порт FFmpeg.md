@@ -9,7 +9,7 @@
 
 `make -C mk/ffmpeg` в Test-DIST сам собирает zlib и SDL2, результат в `bin/ffmpeg-stage`. Пакеты: `python3 mk/pkg/ports.py ПАПКА --only zlib --only sdl2 --only ffmpeg --sign ключ`. Нужна libc с `j1`, то есть собранная после 2026-12-26.
 
-Дальше: HTTPS (нужен OpenSSL с PIC), x264, AVX (в ядре только `fxsave`), быстрый вывод видео, звук лучше 22050 Гц моно, выкладка в Trusted.
+Дальше: HTTPS (нужен OpenSSL с PIC), x264, AVX (в ядре только `fxsave`), быстрый вывод видео, выкладка в Trusted.
 
 Грабли проверки:
 - Сверять с хостом только с одинаковыми `-cpuflags` и числом потоков кодера (`-threads` после `-i`), иначе MPEG-4 и MJPEG законно расходятся.
