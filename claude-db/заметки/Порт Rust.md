@@ -3,7 +3,7 @@
 тема: порты
 статус: в работе
 обновлено: 2026-12-26
-суть: '2026-12-25: std 1.100.1 для target_os=purec РАБОТАЕТ в ВМ (16/16); динамика собрана 2026-12-26, но в ВМ не проверена; дальше rustc внутри ОС'
+суть: '2026-12-25: std 1.100.1 для target_os=purec РАБОТАЕТ в ВМ (16/16); динамика работает в ВМ с 2026-12-26 (16/16); дальше rustc внутри ОС'
 раньше: project_rust_port
 ---
 # Порт Rust
@@ -20,6 +20,6 @@
 
 Динамика: пользователь 2026-12-25 спросил, почему порты статические. Факт: 124 статических программы (334 МБ) против 4 динамических в bin/programs; libc++/libc++abi/libunwind только .a, а linker-userspace-pie-interp.ld выкидывает .eh_frame, поэтому C++-исключения и паники Rust в динамических программах работать не будут, пока это не исправить.
 
-Динамика, 2026-12-26 (собрано, в ВМ НЕ запускалось): `rustc-purec.sh -C target-feature=-crt-static`, `make -C mk/rust test` собирает `stdtest` и `stdtest-dyn`. std теперь с PIC, один на оба варианта. Скрипт линкера, crt0 и библиотеки подставляются через pre/post-link-objects спеки: поле link-script одно на статику и динамику. `libunwind.so.1` собирает `mk/cxx/build-unwind-so.sh`. Сама std пока внутри программы, libstd.so нет.
+Динамика, 2026-12-26 (в ВМ 16/16, переполнение стека ловится): `rustc-purec.sh -C target-feature=-crt-static`, `make -C mk/rust test` собирает `stdtest` и `stdtest-dyn`. std теперь с PIC, один на оба варианта. Скрипт линкера, crt0 и библиотеки подставляются через pre/post-link-objects спеки: поле link-script одно на статику и динамику. `libunwind.so.1` собирает `mk/cxx/build-unwind-so.sh`. Сама std пока внутри программы, libstd.so нет.
 
 Грабли динамики: `userspace-so.ld` маской `*(.eh_frame*)` съедает `.eh_frame_hdr`, поэтому `libunwind.so` линкуется без скрипта. В `linker-userspace-pie-interp.ld` метки `__init_array_*` намеренно дают пустой диапазон: конструкторы запускает ld.so, иначе crt0 запустит их второй раз.

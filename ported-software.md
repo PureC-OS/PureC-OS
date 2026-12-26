@@ -33,6 +33,7 @@ done and works in the VM; "Partial" lists what is still missing.
 | Git | 2.56.1 | GPL-2.0 | Ported; HTTPS clone works |
 | Qt 6 (qtbase) | 6.12.0 | LGPL-3.0 / commercial | Partial: static build only, not verified in the guest |
 | SDL2 | 2.33.0 | zlib | Partial: software rendering only |
+| FFmpeg | 9.1 | GPL-2.0-or-later (as built) | Ported: `ffmpeg`, `ffprobe`, `ffplay` and shared libav*; no HTTPS, no external encoders (x264, x265), no AVX |
 | Chocolate Doom | 3.1.1 | GPL-2.0 | Partial: no netplay |
 | Freedoom | 0.13.0 | BSD-3-Clause | Ported (data) |
 | doomgeneric | unspecified | GPL-2.0 | Partial: fallback driver, not shipped |
