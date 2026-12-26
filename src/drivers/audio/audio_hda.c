@@ -69,6 +69,7 @@
 #define HDA_PCM_RATE 44100U
 #define HDA_PCM_SAMPLES 4096U
 #define HDA_PCM_BYTES (HDA_PCM_SAMPLES * 4U)
+_Static_assert(HDA_PCM_SAMPLES * 2U == HDA_RING_FRAMES, "HDA ring size");
 #define HDA_MAX_OUTPUT_DEVICES 16U
 #define HDA_NO_OUTPUT_DEVICE UINT32_MAX
 #define HDA_MAX_CODEC_NODES 128U
@@ -1308,23 +1309,8 @@ static volatile uint8_t *pcm_stream(void) {
         + (uint32_t)controller.input_streams * HDA_STREAM_DESCRIPTOR_SIZE;
 }
 
-void hda_pcm_fill_half(uint32_t half, const int16_t *stereo_frames,
-                       uint32_t frame_count) {
-    if (!regs || half > 1U || !stereo_frames) {
-        return;
-    }
-    if (frame_count > HDA_PCM_SAMPLES) {
-        frame_count = HDA_PCM_SAMPLES;
-    }
-    uint8_t *dst = pcm_buffer + half * HDA_PCM_BYTES;
-    const uint8_t *src = (const uint8_t *)stereo_frames;
-    uint32_t bytes = frame_count * 4U;
-    for (uint32_t i = 0; i < bytes; i++) {
-        dst[i] = src[i];
-    }
-    for (uint32_t i = bytes; i < HDA_PCM_BYTES; i++) {
-        dst[i] = 0;
-    }
+int16_t *hda_pcm_ring(void) {
+    return (int16_t *)pcm_buffer;
 }
 
 bool hda_pcm_start(void) {

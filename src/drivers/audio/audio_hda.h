@@ -48,8 +48,8 @@ void hda_stop_tone(void);
 // interleaved LRLR...) into the DMA buffer and pads the rest with
 // silence. start/stop control the stream RUN bit. position returns
 // the LPIB byte offset within the cyclic buffer (0 on error).
-void hda_pcm_fill_half(uint32_t half, const int16_t *stereo_frames,
-                       uint32_t frame_count);
+#define HDA_RING_FRAMES 8192U
+int16_t *hda_pcm_ring(void);
 bool hda_pcm_start(void);
 void hda_pcm_stop(void);
 uint32_t hda_pcm_position(void);
