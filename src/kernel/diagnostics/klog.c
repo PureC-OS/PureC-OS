@@ -6,6 +6,7 @@
 #include "../../drivers/display/vga.h"
 #include "../../drivers/serial/serial.h"
 #include "../../lib/string.h"
+#include "../core/system_info.h"
 #include "../sync/spinlock.h"
 #include "../tty/vtcon.h"
 #include <stdarg.h>
@@ -212,7 +213,7 @@ static void klog_print_timestamp(void)
 {
   uint64_t now = rdtsc();
   uint64_t delta = klog_inited ? (now - klog_boot_tsc) : 0;
-  uint64_t us = delta / 3000;
+  uint64_t us = delta / (system_info_tsc_frequency_hz() / 1000000);
   uint64_t sec = us / 1000000;
   uint64_t usec = us % 1000000;
 
