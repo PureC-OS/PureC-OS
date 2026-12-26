@@ -50,6 +50,7 @@ void hda_stop_tone(void);
 // the LPIB byte offset within the cyclic buffer (0 on error).
 #define HDA_RING_FRAMES 8192U
 int16_t *hda_pcm_ring(void);
+bool hda_pcm_prepare(void);
 bool hda_pcm_start(void);
 void hda_pcm_stop(void);
 uint32_t hda_pcm_position(void);

@@ -69,6 +69,9 @@
 #define HDA_PCM_RATE 44100U
 #define HDA_PCM_SAMPLES 4096U
 #define HDA_PCM_BYTES (HDA_PCM_SAMPLES * 4U)
+#define HDA_BDL_ENTRIES 16U
+#define HDA_BDL_IOC 1U
+#define HDA_PERIOD_BYTES (HDA_PCM_BYTES * 2U / HDA_BDL_ENTRIES)
 _Static_assert(HDA_PCM_SAMPLES * 2U == HDA_RING_FRAMES, "HDA ring size");
 #define HDA_MAX_OUTPUT_DEVICES 16U
 #define HDA_NO_OUTPUT_DEVICE UINT32_MAX
@@ -104,7 +107,7 @@ static uint32_t widget_connections[HDA_MAX_CODEC_NODES];
 static bool widget_present[HDA_MAX_CODEC_NODES];
 static uint32_t corb[256] __attribute__((aligned(4096)));
 static uint64_t rirb[256] __attribute__((aligned(4096)));
-static struct hda_bdl_entry bdl[2] __attribute__((aligned(128)));
+static struct hda_bdl_entry bdl[HDA_BDL_ENTRIES] __attribute__((aligned(128)));
 static uint8_t pcm_buffer[HDA_PCM_BYTES * 2U] __attribute__((aligned(4096)));
 
 static uint16_t read16(uint32_t offset) {
@@ -856,13 +859,13 @@ static bool configure_codec(const struct hda_output_device_info *device) {
 }
 
 static bool configure_stream(void) {
-    klog(KLOG_INFO, "audio: HDA PCM stream configuration begin");
+    audio_dbg("audio: HDA PCM stream configuration begin");
     uint64_t bdl_address = physical_address(bdl);
     uint64_t pcm_address = physical_address(pcm_buffer);
     uint32_t stream_offset = HDA_STREAM_BASE
         + (uint32_t)controller.input_streams * HDA_STREAM_DESCRIPTOR_SIZE;
     volatile uint8_t *stream = regs + stream_offset;
-    klogf(KLOG_INFO,
+    audio_dbgf(
           "audio: HDA output stream selected descriptor=%u offset=0x%x inputs=%u outputs=%u",
           controller.input_streams, stream_offset, controller.input_streams,
           controller.output_streams);
@@ -876,21 +879,19 @@ static bool configure_stream(void) {
     if (!reset_stream(stream)) {
         return false;
     }
-    bdl[0].address = pcm_address;
-    bdl[0].length = HDA_PCM_BYTES;
-    bdl[0].flags = 0;
-    bdl[1].address = pcm_address + HDA_PCM_BYTES;
-    bdl[1].length = HDA_PCM_BYTES;
-    bdl[1].flags = 0;
-    audio_dbgf("audio: HDA BDL[0] addr=0x%llx length=%u flags=0x%x BDL[1] addr=0x%llx length=%u flags=0x%x",
-          bdl[0].address, bdl[0].length, bdl[0].flags, bdl[1].address,
-          bdl[1].length, bdl[1].flags);
+    // IOC нужен ради VirtualBox: по числу таких записей он выбирает, какими кусками
+    // забирать звук. Сами прерывания потока выключены.
+    for (uint32_t i = 0; i < HDA_BDL_ENTRIES; i++) {
+        bdl[i].address = pcm_address + (uint64_t)i * HDA_PERIOD_BYTES;
+        bdl[i].length = HDA_PERIOD_BYTES;
+        bdl[i].flags = HDA_BDL_IOC;
+    }
     *(volatile uint32_t *)(stream + HDA_STREAM_CBL) = HDA_PCM_BYTES * 2U;
     audio_dbgf("audio: HDA stream CBL write=%u readback=%u",
           HDA_PCM_BYTES * 2U,
           *(volatile uint32_t *)(stream + HDA_STREAM_CBL));
-    *(volatile uint16_t *)(stream + HDA_STREAM_LVI) = 1;
-    audio_dbgf("audio: HDA stream LVI write=1 readback=%u",
+    *(volatile uint16_t *)(stream + HDA_STREAM_LVI) = HDA_BDL_ENTRIES - 1U;
+    audio_dbgf("audio: HDA stream LVI readback=%u",
           *(volatile uint16_t *)(stream + HDA_STREAM_LVI));
     *(volatile uint16_t *)(stream + HDA_STREAM_FMT) = HDA_PCM_FORMAT;
     audio_dbgf("audio: HDA stream FMT write=0x%04x readback=0x%04x",
@@ -909,7 +910,7 @@ static bool configure_stream(void) {
     write_stream_control(stream, (uint32_t)HDA_STREAM_TAG << 20);
     audio_dbgf("audio: HDA stream programmed base=0x%x ctl=0x%08x cbl=%u lvi=%u fmt=0x%04x bdl=0x%llx",
           stream_offset, read_stream_control(stream),
-          HDA_PCM_BYTES * 2U, 1, HDA_PCM_FORMAT, bdl_address);
+          HDA_PCM_BYTES * 2U, HDA_BDL_ENTRIES - 1U, HDA_PCM_FORMAT, bdl_address);
     return true;
 }
 
@@ -1311,6 +1312,10 @@ static volatile uint8_t *pcm_stream(void) {
 
 int16_t *hda_pcm_ring(void) {
     return (int16_t *)pcm_buffer;
+}
+
+bool hda_pcm_prepare(void) {
+    return pcm_ready && regs && configure_stream();
 }
 
 bool hda_pcm_start(void) {

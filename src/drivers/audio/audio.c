@@ -56,6 +56,7 @@ static bool pcm_thread_alive;
 static uint32_t pcm_ring_pos;
 static uint32_t pcm_ring_queued;
 static uint64_t pcm_last_data_ms;
+static uint32_t pcm_underruns;
 static spinlock_t pcm_lock = SPINLOCK_INIT;
 
 static struct audio_master_bus master_bus;
@@ -183,6 +184,9 @@ static void pcm_advance_locked(void) {
         ring[at * 2 + 1] = 0;
     }
     pcm_ring_pos = pos;
+    if (pcm_ring_queued && played > pcm_ring_queued && !pcm_eos) {
+        pcm_underruns++;
+    }
     pcm_ring_queued = played < pcm_ring_queued ? pcm_ring_queued - played : 0;
 }
 
@@ -310,10 +314,17 @@ bool audio_pcm_start(void) {
         return false;
     }
     memset(hda_pcm_ring(), 0, HDA_RING_FRAMES * 4U);
+    if (!hda_pcm_prepare()) {
+        pcm_reset_locked();
+        spin_unlock_irqrestore(&pcm_lock, flags);
+        klog(KLOG_ERROR, "audio: PCM stream reset failed");
+        return false;
+    }
     pcm_ring_pos = hda_pcm_position() / 4U % HDA_RING_FRAMES;
     pcm_ring_queued = 0;
     pcm_last_data_ms = system_info_uptime_ms();
     pcm_feed_locked();
+    pcm_underruns = 0;
     pcm_playing = hda_pcm_start();
     if (!pcm_playing) {
         pcm_reset_locked();
@@ -333,9 +344,13 @@ bool audio_pcm_start(void) {
 
 void audio_pcm_stop_stream(void) {
     uint64_t flags = spin_lock_irqsave(&pcm_lock);
+    uint32_t underruns = pcm_playing ? pcm_underruns : 0;
     hda_pcm_stop();
     pcm_reset_locked();
     spin_unlock_irqrestore(&pcm_lock, flags);
+    if (underruns) {
+        klogf(KLOG_INFO, "audio: PCM stream had %u underruns", underruns);
+    }
 }
 
 void audio_init(void) {
