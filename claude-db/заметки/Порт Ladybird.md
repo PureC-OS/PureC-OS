@@ -21,6 +21,10 @@
 7. Qt 6 GUI динамический: сейчас статический и в госте не проверен. Нужны Widgets и Positioning.
 8. Сам Ladybird: слово `purec` в AK, LibCore, IPC. Он просит Rust 1.98, у нас `std` 1.100.1.
 
+Как искать исходники: baseline vcpkg `50148a28eff131ab790ec49383ac5d27ebb2ea59`. `versions/x-/имя.json` даёт `git-tree` версии, в нём `portfile.cmake` с REPO, REF и SHA512. Свои рецепты Ladybird (angle, skia, ffmpeg, curl, llvm-libc) лежат у него в `Meta/CMake/vcpkg/overlay-ports`, смотреть сначала туда. Skia: `google/skia` `e7c90ecca9444fe09598f1630ab7cee2c0ee027a` плюс 14 патчей vcpkg.
+
+Тесты: `mk/ladybird/tests/texttest.cpp` и `deptest.cpp`, `mk/cxx/tests/shtest.cpp`. В госте запускать с `LD_LIBRARY_PATH` на папку с `.so`, путь только абсолютный.
+
 Грабли:
 - Библиотеки, которые включают AVX без проверки OSXSAVE, падают с SIGILL: Opus, выключено `OPUS_X86_MAY_HAVE_AVX2=OFF`. Лечится AVX в ядре.
 - meson передаёт пустой `-Wl,-rpath,`, он съедает следующий аргумент. Обёртка его выкидывает.

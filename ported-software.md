@@ -33,6 +33,19 @@ done and works in the VM; "Partial" lists what is still missing.
 | Git | 2.56.1 | GPL-2.0 | Ported; HTTPS clone works |
 | Qt 6 (qtbase) | 6.12.0 | LGPL-3.0 / commercial | Partial: static build only, not verified in the guest |
 | SDL2 | 2.33.0 | zlib | Partial: software rendering only |
+| ICU | 78.3 | Unicode-3.0 | Ported (shared library, not packaged) |
+| HarfBuzz | 10.2.0 | MIT | Ported (shared library, not packaged) |
+| FreeType | 2.13.3 | FTL / GPL-2.0 | Ported (shared library, not packaged) |
+| Fontconfig | 2.17.1 | MIT-style | Ported (shared library, not packaged) |
+| libwebp | 1.6.0 | BSD-3-Clause | Ported (shared library, not packaged) |
+| libavif | 1.4.2 | BSD-2-Clause | Ported (shared library, not packaged) |
+| dav1d | 1.5.4 | BSD-2-Clause | Ported (shared library, not packaged) |
+| Opus | 1.6.1 | BSD-3-Clause | Ported (shared library, not packaged) |
+| zstd | 1.6.0 | BSD-3-Clause / GPL-2.0 | Ported (shared library, not packaged) |
+| brotli | 1.2.1 | MIT | Ported (shared library, not packaged) |
+| nghttp2 | 1.71.0 | MIT | Ported (shared library, not packaged) |
+| libpsl | 0.23.3 | MIT | Ported (shared library, not packaged) |
+| simdutf | 9.5.0 | Apache-2.0 / MIT | Ported (shared library, not packaged) |
 | FFmpeg | 9.1 | GPL-2.0-or-later (as built) | Ported: `ffmpeg`, `ffprobe`, `ffplay` and shared libav*; no HTTPS, no external encoders (x264, x265), no AVX |
 | Chocolate Doom | 3.1.1 | GPL-2.0 | Partial: no netplay |
 | Freedoom | 0.13.0 | BSD-3-Clause | Ported (data) |
