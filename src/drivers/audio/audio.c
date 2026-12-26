@@ -1,8 +1,10 @@
 #include <arch/x86_64/include/portio.h>
 #include "audio.h"
 #include "audio_hda.h"
+#include <kernel/sync/spinlock.h>
 #include "../../kernel/core/system_info.h"
 #include "../../kernel/diagnostics/klog.h"
+#include "../../lib/string.h"
 
 #ifndef AUDIO_VERBOSE
 #define AUDIO_VERBOSE 0
@@ -42,6 +44,7 @@ struct audio_master_bus {
 #define PCM_HALF_MONO_FRAMES 2048U
 #define PCM_STAGE_FRAMES 24576U
 #define PCM_PUSH_MAX_FRAMES 4096U
+#define PCM_COPY_FRAMES 256U
 #define PCM_DRAIN_TAIL_MS 200U
 #define PCM_DMA_HALF_BYTES 16384U
 
@@ -53,6 +56,7 @@ static bool pcm_eos;
 static bool pcm_playing;
 static uint8_t pcm_last_half;
 static uint64_t pcm_stop_at;
+static spinlock_t pcm_lock = SPINLOCK_INIT;
 
 static struct audio_master_bus master_bus;
 
@@ -199,19 +203,24 @@ int32_t audio_pcm_push(const int16_t *samples, uint32_t frames) {
     if (!master_bus.pcm_ready) {
         return -3;
     }
-    uint32_t free = PCM_STAGE_FRAMES - pcm_count;
-    if (frames > free) {
-        klogf(KLOG_WARN, "audio: PCM push rejected reason=STAGING_FULL frames=%u free=%u",
-              frames, free);
-        return -2;
+    int16_t chunk[PCM_COPY_FRAMES];
+    uint32_t done = 0;
+    while (done < frames) {
+        uint32_t count = frames - done < PCM_COPY_FRAMES ? frames - done : PCM_COPY_FRAMES;
+        memcpy(chunk, samples + done, count * sizeof(chunk[0]));
+        uint64_t flags = spin_lock_irqsave(&pcm_lock);
+        uint32_t free = PCM_STAGE_FRAMES - pcm_count;
+        if ((done == 0 && frames > free) || count > free) {
+            spin_unlock_irqrestore(&pcm_lock, flags);
+            return done ? (int32_t)done : -2;
+        }
+        for (uint32_t i = 0; i < count; i++) {
+            pcm_stage[(pcm_read_idx + pcm_count + i) % PCM_STAGE_FRAMES] = chunk[i];
+        }
+        pcm_count += count;
+        spin_unlock_irqrestore(&pcm_lock, flags);
+        done += count;
     }
-    uint32_t write_idx = (pcm_read_idx + pcm_count) % PCM_STAGE_FRAMES;
-    for (uint32_t i = 0; i < frames; i++) {
-        pcm_stage[write_idx] = samples[i];
-        write_idx++;
-        if (write_idx >= PCM_STAGE_FRAMES) write_idx = 0;
-    }
-    pcm_count += frames;
     return (int32_t)frames;
 }
 
@@ -220,43 +229,44 @@ void audio_pcm_eos(void) {
 }
 
 bool audio_pcm_start(void) {
-    bool eos = pcm_eos;
     stop_test_sound();
     audio_stop_tone();
-    audio_pcm_stop_stream();
-    pcm_eos = eos;
     if (!master_bus.pcm_ready) {
         klog(KLOG_WARN, "audio: PCM start rejected reason=PCM_NOT_READY");
         return false;
     }
+    uint64_t flags = spin_lock_irqsave(&pcm_lock);
+    hda_pcm_stop();
+    pcm_playing = false;
     if (pcm_count == 0) {
+        spin_unlock_irqrestore(&pcm_lock, flags);
         klog(KLOG_WARN, "audio: PCM start rejected reason=EMPTY_STAGE");
         return false;
     }
-    pcm_fill_half(0);
-    pcm_fill_half(1);
-    pcm_last_half = 0;
+    pcm_last_half = hda_pcm_position() < PCM_DMA_HALF_BYTES ? 0 : 1;
+    pcm_fill_half(pcm_last_half);
+    pcm_fill_half(pcm_last_half ^ 1U);
     pcm_stop_at = 0;
-    if (!hda_pcm_start()) {
+    pcm_playing = hda_pcm_start();
+    if (!pcm_playing) {
         pcm_reset_locked();
-        return false;
     }
-    pcm_playing = true;
-    audio_dbgf("audio: PCM stream start staged=%u eos=%u",
-          pcm_count, pcm_eos ? 1 : 0);
-    return true;
+    bool started = pcm_playing;
+    spin_unlock_irqrestore(&pcm_lock, flags);
+    return started;
 }
 
 void audio_pcm_stop_stream(void) {
-    if (pcm_playing) {
-        audio_dbg("audio: PCM stream stop");
-    }
+    uint64_t flags = spin_lock_irqsave(&pcm_lock);
     hda_pcm_stop();
     pcm_reset_locked();
+    spin_unlock_irqrestore(&pcm_lock, flags);
 }
 
 static void audio_pcm_update(void) {
+    uint64_t flags = spin_lock_irqsave(&pcm_lock);
     if (!pcm_playing) {
+        spin_unlock_irqrestore(&pcm_lock, flags);
         return;
     }
     if (master_bus.muted || master_bus.volume == 0) {
@@ -278,6 +288,7 @@ static void audio_pcm_update(void) {
             pcm_reset_locked();
         }
     }
+    spin_unlock_irqrestore(&pcm_lock, flags);
 }
 
 void audio_init(void) {
