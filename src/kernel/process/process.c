@@ -1864,6 +1864,8 @@ bool process_fault_finish(void)
   if (sink && same_space)
     vmm_release_absorbed(process->address_space, start, end, sink);
   if (self->absorb_protected && same_space)
+  {
+    mutex_lock(&process_mutex);
     for (uint64_t page = start; page < end;)
     {
       uint32_t prot = 0;
@@ -1880,6 +1882,8 @@ bool process_fault_finish(void)
                         mmap_prot_flags(prot), false);
       page = area_end;
     }
+    mutex_unlock(&process_mutex);
+  }
   if (sink)
     pmm_free_page(sink);
   self->absorb_start = self->absorb_end = 0;
