@@ -37,6 +37,15 @@ static inline void spin_lock_as(spinlock_t *lock, unsigned owner) {
 static inline void spin_lock(spinlock_t *lock) {
   spin_lock_as(lock, arch_irq_enabled() ? SPIN_OWNER_UNKNOWN : spin_owner());
 }
+static inline void spin_lock_untracked(spinlock_t *lock) {
+  spin_lock_as(lock, SPIN_OWNER_UNKNOWN);
+}
+static inline bool spin_trylock_untracked(spinlock_t *lock) {
+  unsigned expected = 0;
+  return __atomic_compare_exchange_n(&lock->value, &expected,
+                                     SPIN_OWNER_UNKNOWN, false,
+                                     __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
+}
 static inline bool spin_trylock(spinlock_t *lock) {
   unsigned expected = 0;
   return __atomic_compare_exchange_n(

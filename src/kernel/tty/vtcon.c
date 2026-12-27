@@ -82,7 +82,7 @@ static volatile uint32_t klog_head, klog_tail;
 static bool try_lock(spinlock_t *lock, uint64_t *flags)
 {
     *flags = irq_save();
-    if (!__atomic_exchange_n(&lock->value, 1, __ATOMIC_ACQUIRE))
+    if (spin_trylock(lock))
         return true;
     irq_restore(*flags);
     return false;
