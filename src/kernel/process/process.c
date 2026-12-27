@@ -1676,28 +1676,31 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
 #define LAZY_FAULT_WAIT_ATTEMPTS 300
 #define LAZY_FAULT_WAIT_MS 10
 
-static void lazy_fault_exit_if_killed(struct process *process)
+static bool fault_killed(const struct process *process)
 {
-  if (__atomic_load_n(&process->sig_pending, __ATOMIC_ACQUIRE) &
-      (1ULL << (SIGKILL - 1)))
-    process_exit_signal(SIGKILL);
+  return (__atomic_load_n(&process->sig_pending, __ATOMIC_ACQUIRE) &
+          (1ULL << (SIGKILL - 1))) != 0;
 }
 
-static bool fault_wait_for_memory(struct process *process)
+static bool fault_wait_for_memory(struct process *process, bool user)
 {
   bool charged = false;
   scheduler_enter_kernel();
   for (int attempt = 0; attempt < LAZY_FAULT_WAIT_ATTEMPTS; attempt++)
   {
-    lazy_fault_exit_if_killed(process);
+    if (fault_killed(process))
+      break;
     if (oom_charge(process, 1))
     {
       charged = true;
       break;
     }
-    lazy_fault_exit_if_killed(process);
+    if (fault_killed(process))
+      break;
     scheduler_sleep(LAZY_FAULT_WAIT_MS);
   }
+  if (!charged && user && fault_killed(process))
+    process_exit_signal(SIGKILL);
   scheduler_leave_kernel();
   return charged;
 }
@@ -1713,7 +1716,7 @@ static int lazy_map_page(struct process *process, uint64_t page,
     return 0;
   if ((error & 16) && !(prot & KMAP_PROT_EXEC))
     return 0;
-  if (!oom_charge_quiet(process, 1) && !fault_wait_for_memory(process))
+  if (!oom_charge_quiet(process, 1) && !fault_wait_for_memory(process, (error & 4) != 0))
     return -1;
   int mapped;
   int32_t shm_id;
@@ -1784,7 +1787,7 @@ void process_prepare_cow(uint64_t address, uint64_t error)
   if (!process || !process_current_is_user() ||
       !vmm_page_is_cow(process->address_space, address))
     return;
-  if (fault_wait_for_memory(process))
+  if (fault_wait_for_memory(process, true))
     oom_uncharge(process, 1);
   else
     fault_kill_starved(process, address);
