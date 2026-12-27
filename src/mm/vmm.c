@@ -40,6 +40,14 @@ static void space_unregister(uint64_t address_space);
 #define VMM_SPACE_MAX 1024
 #define USER_TOP ARCH_MMU_USER_TOP
 
+#define VMM_PAGE_ABSORB (VMM_PAGE_ANON | VMM_PAGE_SHARED)
+
+static bool entry_absorbed(uint64_t entry)
+{
+  return (entry & (VMM_PAGE_PRESENT | VMM_PAGE_ABSORB)) ==
+         (VMM_PAGE_PRESENT | VMM_PAGE_ABSORB);
+}
+
 static bool entry_swapped(uint64_t entry)
 {
   return (entry & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT)) == VMM_PAGE_SWAPENT;
@@ -63,6 +71,7 @@ void vmm_init(void)
   kernel_address_space = arch_mmu_read_root();
   nx_enabled = arch_mmu_enable_nx();
   arch_mmu_enable_write_protect();
+  arch_mmu_enable_smep();
   klogf(KLOG_OK, "vmm: kernel cr3=0x%llx nx=%s", kernel_address_space,
         nx_enabled ? "on" : "unsupported");
   kvmap_init();
@@ -75,6 +84,7 @@ bool vmm_init_cpu(void)
   if (nx_enabled && !arch_mmu_enable_nx())
     return false;
   arch_mmu_enable_write_protect();
+  arch_mmu_enable_smep();
   vmm_switch_address_space(kernel_address_space);
   return true;
 }
@@ -431,6 +441,103 @@ bool vmm_handle_cow_fault(uint64_t address_space, uint64_t virtual_address,
   return result;
 }
 
+bool vmm_page_is_cow(uint64_t address_space, uint64_t virtual_address)
+{
+  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  uint64_t *slot = user_slot_locked(address_space,
+                                    virtual_address & ~(PMM_PAGE_SIZE - 1));
+  bool result = slot && (*slot & VMM_PAGE_PRESENT) && (*slot & VMM_PAGE_COW) &&
+                pmm_frame_shared(*slot & PAGE_ADDRESS_MASK);
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
+  return result;
+}
+
+bool vmm_absorb_fault(uint64_t address_space, uint64_t page, bool write,
+                      uint64_t *sink)
+{
+  if (!address_space || address_space == kernel_address_space ||
+      page >= USER_TOP || (page & (PMM_PAGE_SIZE - 1)))
+    return false;
+  if (!*sink)
+  {
+    uint64_t frame = pmm_allocate_page();
+    if (!frame)
+      return false;
+    memset(pmm_physical_to_virtual(frame), 0, PMM_PAGE_SIZE);
+    *sink = frame;
+  }
+  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  uint64_t *slot = user_slot_locked(address_space, page);
+  uint64_t entry = slot ? *slot : 0;
+  uint64_t replaced = 0;
+  bool ok = true;
+  if (!(entry & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT)))
+  {
+    ok = pmm_frame_ref(*sink);
+    if (ok && !vmm_map_page_locked(address_space, page, *sink,
+                                   VMM_PAGE_USER | VMM_PAGE_WRITABLE |
+                                       VMM_PAGE_NX | VMM_PAGE_ABSORB))
+    {
+      pmm_free_page(*sink);
+      ok = false;
+    }
+  }
+  else if ((entry & VMM_PAGE_PRESENT) && write && !(entry & VMM_PAGE_WRITABLE))
+  {
+    uint64_t frame = entry & PAGE_ADDRESS_MASK;
+    if (entry & VMM_PAGE_DEVICE)
+      ok = false;
+    else if ((entry & VMM_PAGE_ANON) && !pmm_frame_shared(frame))
+      *slot = (entry & ~VMM_PAGE_COW) | VMM_PAGE_WRITABLE;
+    else
+    {
+      uint64_t copy = pmm_allocate_page();
+      ok = copy != 0;
+      if (ok)
+      {
+        memcpy(pmm_physical_to_virtual(copy), pmm_physical_to_virtual(frame),
+               PMM_PAGE_SIZE);
+        *slot = (entry & ~(PAGE_ADDRESS_MASK | VMM_PAGE_COW | VMM_PAGE_SHARED)) |
+                copy | VMM_PAGE_WRITABLE | VMM_PAGE_ANON;
+        replaced = frame;
+      }
+    }
+  }
+  arch_tlb_flush_page(page);
+  if (replaced)
+  {
+    tlb_flush_space(address_space, page);
+    pmm_free_page(replaced);
+  }
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
+  return ok;
+}
+
+void vmm_release_absorbed(uint64_t address_space, uint64_t start, uint64_t end,
+                          uint64_t sink)
+{
+  uint64_t held = 0;
+  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  for (uint64_t address = start; address < end;)
+  {
+    uint64_t next;
+    uint64_t *slot = user_slot_skip_locked(address_space, address, &next);
+    if (slot && (*slot & VMM_PAGE_PRESENT) &&
+        (*slot & PAGE_ADDRESS_MASK) == sink)
+    {
+      *slot = 0;
+      arch_tlb_flush_page(address);
+      held++;
+    }
+    address = next;
+  }
+  if (held)
+    tlb_flush_space(address_space, start);
+  while (held--)
+    pmm_free_page(sink);
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
+}
+
 bool vmm_map_new_pages_lazy(uint64_t address_space, uint64_t virtual_address,
                             uint64_t page_count, uint64_t flags)
 {
@@ -558,11 +665,12 @@ uint64_t vmm_unmap_range(uint64_t address_space, uint64_t virtual_address,
     if (slot && (*slot & VMM_PAGE_PRESENT))
     {
       bool device = (*slot & VMM_PAGE_DEVICE) != 0;
+      bool charged = !device && !entry_absorbed(*slot);
       if (!device)
         frames[held++] = *slot & PAGE_ADDRESS_MASK;
       *slot = 0;
       arch_tlb_flush_page(address);
-      if (!device)
+      if (charged)
         freed++;
     }
     else if (slot && (*slot & VMM_PAGE_SWAPENT))

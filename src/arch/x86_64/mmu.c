@@ -59,6 +59,17 @@ void arch_mmu_enable_write_protect(void)
         arch_write_cr0(value | (1ULL << 16));
 }
 
+void arch_mmu_enable_smep(void)
+{
+    uint32_t eax, ebx, ecx, edx;
+    arch_cpuid(0, 0, &eax, &ebx, &ecx, &edx);
+    if (eax < 7)
+        return;
+    arch_cpuid(7, 0, &eax, &ebx, &ecx, &edx);
+    if (ebx & (1U << 7))
+        arch_write_cr4(arch_read_cr4() | (1ULL << 20));
+}
+
 uint64_t arch_mmu_nx_bits(uint64_t flags)
 {
     return nx_enabled ? flags & ARCH_PTE_NX : 0;

@@ -953,7 +953,7 @@ int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags)
   assign_pid(child);
   phash_insert(child);
   uint64_t pages = vmm_user_page_count(child->address_space);
-  if (!oom_charge(child, pages))
+  if (!oom_charge_shared(child, pages))
   {
     klogf(KLOG_WARN, "oom: fork pid charge denied pages=%llu",
           (unsigned long long)pages);
@@ -1438,6 +1438,8 @@ int64_t process_mmap_shared(uint64_t address, uint64_t length, uint64_t prot,
     int status = mmap_vma_insert(process, base, bytes, prot, shm, offset_pages);
     if (status < 0)
       return status;
+    if (__atomic_load_n(&process->absorbing, __ATOMIC_SEQ_CST))
+      (void)vmm_unmap_range(process->address_space, base, pages);
   }
   if (base >= MMAP_BASE && base + bytes <= MMAP_END)
     process->mmap_cursor = base + bytes;
@@ -1681,6 +1683,25 @@ static void lazy_fault_exit_if_killed(struct process *process)
     process_exit_signal(SIGKILL);
 }
 
+static bool fault_wait_for_memory(struct process *process)
+{
+  bool charged = false;
+  scheduler_enter_kernel();
+  for (int attempt = 0; attempt < LAZY_FAULT_WAIT_ATTEMPTS; attempt++)
+  {
+    lazy_fault_exit_if_killed(process);
+    if (oom_charge(process, 1))
+    {
+      charged = true;
+      break;
+    }
+    lazy_fault_exit_if_killed(process);
+    scheduler_sleep(LAZY_FAULT_WAIT_MS);
+  }
+  scheduler_leave_kernel();
+  return charged;
+}
+
 static int lazy_map_page(struct process *process, uint64_t page,
                          uint64_t error)
 {
@@ -1692,25 +1713,8 @@ static int lazy_map_page(struct process *process, uint64_t page,
     return 0;
   if ((error & 16) && !(prot & KMAP_PROT_EXEC))
     return 0;
-  if (!oom_charge_quiet(process, 1))
-  {
-    bool charged = false;
-    scheduler_enter_kernel();
-    for (int attempt = 0; attempt < LAZY_FAULT_WAIT_ATTEMPTS; attempt++)
-    {
-      lazy_fault_exit_if_killed(process);
-      if (oom_charge(process, 1))
-      {
-        charged = true;
-        break;
-      }
-      lazy_fault_exit_if_killed(process);
-      scheduler_sleep(LAZY_FAULT_WAIT_MS);
-    }
-    scheduler_leave_kernel();
-    if (!charged)
-      return -1;
-  }
+  if (!oom_charge_quiet(process, 1) && !fault_wait_for_memory(process))
+    return -1;
   int mapped;
   int32_t shm_id;
   uint64_t shm_index;
@@ -1762,6 +1766,127 @@ bool process_fault_past_object(uint64_t address)
   return index >= (shm_size(shm) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
 }
 
+static void fault_kill_starved(struct process *process, uint64_t address)
+{
+  klogf(KLOG_WARN, "oom: pid=%u got no page for 0x%llx, killed",
+        process->pid, (unsigned long long)address);
+  mutex_lock(&process_mutex);
+  oom_event_record_locked(process);
+  mutex_unlock(&process_mutex);
+  process_exit_signal(SIGKILL);
+}
+
+void process_prepare_cow(uint64_t address, uint64_t error)
+{
+  if ((error & 7) != 7 || oom_user_can_alloc(1))
+    return;
+  struct process *process = process_current();
+  if (!process || !process_current_is_user() ||
+      !vmm_page_is_cow(process->address_space, address))
+    return;
+  if (fault_wait_for_memory(process))
+    oom_uncharge(process, 1);
+  else
+    fault_kill_starved(process, address);
+}
+
+void process_fault_begin(void)
+{
+  struct thread *self = scheduler_current_thread();
+  if (self)
+    self->checked_start = self->checked_end = 0;
+}
+
+static void fault_note_checked(uint64_t address, uint64_t size)
+{
+  struct thread *self = scheduler_current_thread();
+  if (!self)
+    return;
+  if (!self->checked_end || address < self->checked_start)
+    self->checked_start = address;
+  if (address + size > self->checked_end)
+    self->checked_end = address + size;
+}
+
+bool process_absorb_fault(uint64_t address, uint64_t error)
+{
+  struct thread *self = scheduler_current_thread();
+  struct process *process = process_current();
+  bool write = (error & 2) != 0;
+  if (!self || !process || !process_current_is_user() || (error & 0x1C) ||
+      ((error & 1) && !write) || address < self->checked_start ||
+      address >= self->checked_end)
+    return false;
+  uint64_t page = address & ~(PMM_PAGE_SIZE - 1);
+  if (!self->absorb_end)
+  {
+    __atomic_fetch_add(&process->absorbing, 1, __ATOMIC_SEQ_CST);
+    self->absorb_space = process->address_space;
+    self->absorb_start = page;
+    self->absorb_end = page + PMM_PAGE_SIZE;
+  }
+  if (page < self->absorb_start)
+    self->absorb_start = page;
+  if (page + PMM_PAGE_SIZE > self->absorb_end)
+    self->absorb_end = page + PMM_PAGE_SIZE;
+  if (error & 1)
+    self->absorb_protected = true;
+  if (!vmm_absorb_fault(process->address_space, page, write, &self->absorb_sink))
+    return false;
+  uint32_t prot = 0;
+  if (!(error & 1) && self->absorb_retry != page + 1 &&
+      vma_lookup(process->vmas, page, &prot, NULL, NULL) &&
+      (prot & (write ? KMAP_PROT_WRITE : MMAP_PROT_MASK)))
+  {
+    self->absorb_retry = page + 1;
+    vmm_release_absorbed(process->address_space, page, page + PMM_PAGE_SIZE,
+                         self->absorb_sink);
+  }
+  return true;
+}
+
+bool process_fault_finish(void)
+{
+  struct thread *self = scheduler_current_thread();
+  if (!self)
+    return false;
+  self->checked_start = self->checked_end = 0;
+  if (!self->absorb_end)
+    return false;
+  struct process *process = process_current();
+  uint64_t start = self->absorb_start;
+  uint64_t end = self->absorb_end;
+  uint64_t sink = self->absorb_sink;
+  bool same_space = process && process->address_space == self->absorb_space;
+  if (sink && same_space)
+    vmm_release_absorbed(process->address_space, start, end, sink);
+  if (self->absorb_protected && same_space)
+    for (uint64_t page = start; page < end;)
+    {
+      uint32_t prot = 0;
+      uint64_t area_end = 0;
+      if (!vma_lookup(process->vmas, page, &prot, NULL, &area_end))
+      {
+        page += PMM_PAGE_SIZE;
+        continue;
+      }
+      if (area_end > end)
+        area_end = end;
+      vmm_protect_range(process->address_space, page,
+                        (area_end - page) / PMM_PAGE_SIZE,
+                        mmap_prot_flags(prot), false);
+      page = area_end;
+    }
+  if (sink)
+    pmm_free_page(sink);
+  self->absorb_start = self->absorb_end = 0;
+  self->absorb_sink = self->absorb_space = self->absorb_retry = 0;
+  self->absorb_protected = false;
+  if (process)
+    __atomic_fetch_sub(&process->absorbing, 1, __ATOMIC_SEQ_CST);
+  return true;
+}
+
 bool process_handle_lazy_fault(uint64_t address, uint64_t error)
 {
   struct process *process = process_current();
@@ -1771,14 +1896,7 @@ bool process_handle_lazy_fault(uint64_t address, uint64_t error)
     return false;
   int status = lazy_map_page(process, address & ~(PMM_PAGE_SIZE - 1), error);
   if (status == -1 && (error & 4))
-  {
-    klogf(KLOG_WARN, "oom: pid=%u got no page for 0x%llx, killed",
-          process->pid, (unsigned long long)address);
-    mutex_lock(&process_mutex);
-    oom_event_record_locked(process);
-    mutex_unlock(&process_mutex);
-    process_exit_signal(SIGKILL);
-  }
+    fault_kill_starved(process, address);
   return status == 1;
 }
 
@@ -1795,6 +1913,7 @@ static void thread_die(struct process *process, struct thread *self)
 
 static void thread_die(struct process *process, struct thread *self)
 {
+  (void)process_fault_finish();
   if (self && (int32_t)self->id != process->thread_id)
     __atomic_fetch_sub(&process->extra_threads, 1, __ATOMIC_ACQ_REL);
   scheduler_exit();
@@ -2663,7 +2782,10 @@ bool process_user_buffer(const void *buffer, uint64_t size, bool writable)
   uint64_t address = (uint64_t)(uintptr_t)buffer;
   uint64_t space = process_current_address_space();
   if (vmm_user_range_accessible(space, address, size, writable))
+  {
+    fault_note_checked(address, size);
     return true;
+  }
   struct process *process = process_current();
   if (!process || !process->vmas || size > 0x0000800000000000ULL - address)
     return false;
@@ -2676,7 +2798,10 @@ bool process_user_buffer(const void *buffer, uint64_t size, bool writable)
     if (lazy_map_page(process, page, writable ? 2 : 0) != 1)
       return false;
   }
-  return vmm_user_range_accessible(space, address, size, writable);
+  if (!vmm_user_range_accessible(space, address, size, writable))
+    return false;
+  fault_note_checked(address, size);
+  return true;
 }
 
 bool process_user_string(const char *text, uint64_t capacity)

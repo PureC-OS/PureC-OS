@@ -94,6 +94,7 @@ struct process
   struct syscall_regs *syscall_regs;
   struct nsproxy *nsproxy;
   struct process_itimer *itimer;
+  uint32_t absorbing;
   uint64_t oom_pages; // сколько страниц на нём записано, крутит oom.c
 };
 
@@ -109,6 +110,10 @@ int32_t process_spawn_service(void (*entry)(void *arg), void *arg,
 const char *process_last_spawn_error(void);
 struct syscall_regs;
 int32_t process_fork(const struct syscall_regs *regs);
+void process_fault_begin(void);
+bool process_fault_finish(void);
+bool process_absorb_fault(uint64_t address, uint64_t error);
+void process_prepare_cow(uint64_t address, uint64_t error);
 int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags);
 struct nsproxy *process_nsproxy_get_current(void);
 int32_t process_ns_unshare(uint32_t flags);

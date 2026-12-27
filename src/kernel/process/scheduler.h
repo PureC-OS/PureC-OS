@@ -75,6 +75,14 @@ struct thread {
   uint64_t altstack_sp;
   uint64_t altstack_size;
   uint32_t epoll_depth;
+  uint64_t checked_start;
+  uint64_t checked_end;
+  uint64_t absorb_start;
+  uint64_t absorb_end;
+  uint64_t absorb_sink;
+  uint64_t absorb_space;
+  uint64_t absorb_retry;
+  bool absorb_protected;
   uint64_t user_frame[22];
   uint8_t fpu_state[512] __attribute__((aligned(16)));
 };

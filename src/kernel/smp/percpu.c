@@ -1,5 +1,6 @@
 #include <arch/arch.h>
 #include "percpu.h"
+#include "../sync/spinlock.h"
 
 static struct percpu percpu_data[CPU_MAX_COUNT];
 
@@ -23,5 +24,8 @@ bool percpu_install(uint32_t cpu_id)
     area->self = area;
     area->cpu_id = cpu_id;
     arch_percpu_set_base((uint64_t)(uintptr_t)area);
-    return percpu_cpu_id() == cpu_id;
+    if (percpu_cpu_id() != cpu_id)
+        return false;
+    spin_owner_tracking = true;
+    return true;
 }

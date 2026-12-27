@@ -42,6 +42,8 @@ enum pm_subsystem
   X(SCHED, DEAD_THREAD_RESUMED, 0x0006)                \
   X(SCHED, NO_PERCPU_AREA, 0x0007)                     \
   X(SYNC, MUTEX_BAD_OWNER, 0x0001)                     \
+  X(SYNC, SPINLOCK_RECURSION, 0x0002)                  \
+  X(SYNC, SPINLOCK_TIMEOUT, 0x0003)                    \
   X(SMP, TLB_IPI_SEND_FAILED, 0x0001)                  \
   X(SMP, TLB_ACK_TIMEOUT, 0x0002)                      \
   X(PROC, INIT_EXITED, 0x0001)                         \

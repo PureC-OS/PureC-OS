@@ -32,6 +32,8 @@ bool oom_can_spawn(void);
  */
 bool oom_charge(struct process *process, uint64_t pages);
 
+bool oom_charge_shared(struct process *process, uint64_t pages);
+
 // то же самое но тихо, без убийств, для page fault
 bool oom_charge_quiet(struct process *process, uint64_t pages);
 

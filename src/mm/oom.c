@@ -247,10 +247,8 @@ static void oom_kill_for(uint32_t requester)
  * CAS потому что потоки одного процесса ловят page fault на разных ядрах
  * Я рил хз как оно без этого раньше жило
  */
-static bool oom_account(struct process *process, uint64_t pages)
+static bool oom_account_pages(struct process *process, uint64_t pages)
 {
-  if (!oom_fits(pages))
-    return false;
   uint64_t cur = __atomic_load_n(&process->oom_pages, __ATOMIC_RELAXED);
   do
   {
@@ -259,6 +257,16 @@ static bool oom_account(struct process *process, uint64_t pages)
   } while (!__atomic_compare_exchange_n(&process->oom_pages, &cur, cur + pages, true,
                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED));
   return true;
+}
+
+static bool oom_account(struct process *process, uint64_t pages)
+{
+  return oom_fits(pages) && oom_account_pages(process, pages);
+}
+
+bool oom_charge_shared(struct process *process, uint64_t pages)
+{
+  return process && oom_account_pages(process, pages);
 }
 
 bool oom_charge(struct process *process, uint64_t pages)

@@ -32,6 +32,11 @@ bool vmm_user_range_accessible(uint64_t address_space, uint64_t address,
 uint64_t vmm_user_page_count(uint64_t address_space);
 void vmm_switch_address_space(uint64_t address_space);
 uint64_t vmm_clone_address_space(uint64_t source);
+bool vmm_page_is_cow(uint64_t address_space, uint64_t virtual_address);
+bool vmm_absorb_fault(uint64_t address_space, uint64_t page, bool write,
+                      uint64_t *sink);
+void vmm_release_absorbed(uint64_t address_space, uint64_t start, uint64_t end,
+                          uint64_t sink);
 bool vmm_handle_cow_fault(uint64_t address_space, uint64_t virtual_address,
                           uint64_t error_code);
 bool vmm_user_address(uint64_t virtual_address);
