@@ -1,4 +1,4 @@
-# Ported Software From PureC OS
+# Ported Software For PureC OS
 
 Third-party software ported to PureC OS: upstream version, license of the
 upstream project, and how complete the port is. "Ported" means the port is
