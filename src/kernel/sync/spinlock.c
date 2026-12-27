@@ -29,10 +29,10 @@ void spin_lock_contended(spinlock_t *lock, unsigned owner)
   uint64_t caller = (uint64_t)(uintptr_t)__builtin_return_address(0);
   for (;;)
   {
-    unsigned holder = __atomic_load_n(&lock->value, __ATOMIC_RELAXED);
+    unsigned holder = __atomic_load_n(&lock->owner_, __ATOMIC_RELAXED);
     if (!holder)
     {
-      if (__atomic_compare_exchange_n(&lock->value, &holder, owner, false,
+      if (__atomic_compare_exchange_n(&lock->owner_, &holder, owner, false,
                                       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
         return;
       continue;

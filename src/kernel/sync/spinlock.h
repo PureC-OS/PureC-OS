@@ -5,7 +5,7 @@
 #include "../smp/percpu.h"
 
 typedef struct {
-  unsigned value;
+  unsigned owner_;
 } spinlock_t;
 #define SPINLOCK_INIT {0}
 #define SPIN_OWNER_UNKNOWN 0x80000000u
@@ -30,7 +30,7 @@ static inline unsigned spin_owner(void) {
 }
 static inline void spin_lock_as(spinlock_t *lock, unsigned owner) {
   unsigned expected = 0;
-  if (!__atomic_compare_exchange_n(&lock->value, &expected, owner, false,
+  if (!__atomic_compare_exchange_n(&lock->owner_, &expected, owner, false,
                                    __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
     spin_lock_contended(lock, owner);
 }
@@ -42,19 +42,19 @@ static inline void spin_lock_untracked(spinlock_t *lock) {
 }
 static inline bool spin_trylock_untracked(spinlock_t *lock) {
   unsigned expected = 0;
-  return __atomic_compare_exchange_n(&lock->value, &expected,
+  return __atomic_compare_exchange_n(&lock->owner_, &expected,
                                      SPIN_OWNER_UNKNOWN, false,
                                      __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
 }
 static inline bool spin_trylock(spinlock_t *lock) {
   unsigned expected = 0;
   return __atomic_compare_exchange_n(
-      &lock->value, &expected,
+      &lock->owner_, &expected,
       arch_irq_enabled() ? SPIN_OWNER_UNKNOWN : spin_owner(), false,
       __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
 }
 static inline void spin_unlock(spinlock_t *lock) {
-  __atomic_store_n(&lock->value, 0, __ATOMIC_RELEASE);
+  __atomic_store_n(&lock->owner_, 0, __ATOMIC_RELEASE);
 }
 static inline uint64_t spin_lock_irqsave(spinlock_t *lock) {
   uint64_t flags = irq_save();
