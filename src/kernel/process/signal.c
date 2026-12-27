@@ -15,7 +15,7 @@
 #define SIG_UNBLOCKABLE (SIG_BIT(SIGKILL) | SIG_BIT(SIGSTOP))
 #define SIG_DEFAULT_IGNORED                                                    \
   (SIG_BIT(SIGCHLD) | SIG_BIT(SIGCONT) | SIG_BIT(SIGSTOP) | SIG_BIT(SIGTSTP) | \
-   SIG_BIT(SIGTTIN) | SIG_BIT(SIGTTOU))
+   SIG_BIT(SIGTTIN) | SIG_BIT(SIGTTOU) | SIG_BIT(SIGWINCH))
 #define USER_CODE_SELECTOR ARCH_USER_CS
 #define USER_DATA_SELECTOR ARCH_USER_DS
 #define USER_FLAGS_MASK 0x00000CD5ULL
@@ -164,6 +164,10 @@ int32_t signal_send_kernel(uint32_t pid, int32_t sig) {
       target->state == PROCESS_FREE) {
     process_table_unlock();
     return -KERR_SRCH;
+  }
+  if ((SIG_BIT(sig) & SIG_DEFAULT_IGNORED) && signal_discarded(target, sig)) {
+    process_table_unlock();
+    return 0;
   }
   int32_t tid = target->thread_id;
   signal_post(target, sig);
