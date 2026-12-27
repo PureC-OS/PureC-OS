@@ -200,6 +200,12 @@ int32_t sock_sendto(int32_t id, const void *buffer, uint32_t count,
                        target ? __builtin_bswap16(target->port_be) : 0);
 }
 
+bool sock_is_dgram(int32_t id)
+{
+    struct sock s;
+    return lookup(id, &s) && s.dgram;
+}
+
 int32_t sock_recvfrom(int32_t id, void *buffer, uint32_t count, bool nonblock,
                       uint32_t flags, struct sock_addr_in *source)
 {

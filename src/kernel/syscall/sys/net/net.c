@@ -5,6 +5,7 @@
 #include <net/config/dhcp.h>
 #include <net/name/dns.h>
 #include <net/transport/tcp.h>
+#include <net/transport/udp.h>
 #include <kernel/ipc/unix.h>
 #include <kernel/process/process.h>
 #include <kernel/process/fdtable.h>
@@ -276,6 +277,57 @@ static int64_t message_iov_load(const struct kernel_msghdr *msg,
   return 0;
 }
 
+static int64_t sendmsg_dgram(int32_t id, const struct kernel_msghdr *msg,
+                             const struct unix_iov *iov, bool nonblock,
+                             uint32_t flags)
+{
+  struct sock_addr_in address;
+  bool named = msg->name && msg->name_length;
+  if (named)
+  {
+    if (msg->name_length < sizeof(address))
+      return -KERR_INVAL;
+    if (!readable((const void *)(uintptr_t)msg->name, sizeof(address)))
+      return -KERR_FAULT;
+    memcpy(&address, (const void *)(uintptr_t)msg->name, sizeof(address));
+  }
+  uint8_t packet[UDP_PAYLOAD_MAX_LENGTH];
+  uint32_t length = 0;
+  for (uint64_t i = 0; i < msg->iov_count; i++)
+  {
+    if (!iov[i].length)
+      continue;
+    if (iov[i].length > sizeof(packet) - length)
+      return -KERR_MSGSIZE;
+    memcpy(packet + length, (const void *)(uintptr_t)iov[i].base, iov[i].length);
+    length += (uint32_t)iov[i].length;
+  }
+  return sock_sendto(id, packet, length, nonblock, flags, named ? &address : 0);
+}
+
+static int64_t recvmsg_dgram(int32_t id, const struct kernel_msghdr *msg,
+                             const struct unix_iov *iov, bool nonblock,
+                             uint32_t flags, struct sock_addr_in *source)
+{
+  uint8_t packet[UDP_PAYLOAD_MAX_LENGTH];
+  uint64_t capacity = 0;
+  for (uint64_t i = 0; i < msg->iov_count; i++)
+    capacity += iov[i].length;
+  if (capacity > sizeof(packet))
+    capacity = sizeof(packet);
+  int32_t received = sock_recvfrom(id, packet, (uint32_t)capacity, nonblock, flags, source);
+  uint32_t copied = 0;
+  for (uint64_t i = 0; received > 0 && copied < (uint32_t)received; i++)
+  {
+    uint64_t part = (uint32_t)received - copied;
+    if (part > iov[i].length)
+      part = iov[i].length;
+    memcpy((void *)(uintptr_t)iov[i].base, packet + copied, part);
+    copied += (uint32_t)part;
+  }
+  return received;
+}
+
 static int64_t sendmsg_syscall(int32_t fd, uint64_t message_pointer,
                                uint32_t flags)
 {
@@ -355,6 +407,8 @@ static int64_t sendmsg_syscall(int32_t fd, uint64_t message_pointer,
   int32_t socket_id = ofd_socket_id(object);
   if (socket_id < 0)
     return -KERR_NOTSOCK;
+  if (sock_is_dgram(socket_id))
+    return sendmsg_dgram(socket_id, &msg, iov, nonblock, flags);
   int64_t total = 0;
   for (uint64_t i = 0; i < msg.iov_count; i++)
   {
@@ -393,6 +447,7 @@ static int64_t recvmsg_syscall(int32_t fd, uint64_t message_pointer,
   int64_t received;
   int32_t out_flags = 0;
   uint64_t control_used = 0;
+  uint32_t name_used = 0;
   if (unix_id >= 0)
   {
     int32_t ofds[UNIX_FDS_PER_MESSAGE];
@@ -444,7 +499,23 @@ static int64_t recvmsg_syscall(int32_t fd, uint64_t message_pointer,
     if (socket_id < 0)
       return -KERR_NOTSOCK;
     received = 0;
-    for (uint64_t i = 0; i < msg.iov_count; i++)
+    bool dgram = sock_is_dgram(socket_id);
+    if (dgram)
+    {
+      struct sock_addr_in source = {0};
+      uint32_t room = msg.name ? msg.name_length : 0;
+      if (room > sizeof(source))
+        room = sizeof(source);
+      if (room && !writable((void *)(uintptr_t)msg.name, room))
+        return -KERR_FAULT;
+      received = recvmsg_dgram(socket_id, &msg, iov, nonblock, flags, &source);
+      if (received >= 0 && room)
+      {
+        memcpy((void *)(uintptr_t)msg.name, &source, room);
+        name_used = sizeof(source);
+      }
+    }
+    for (uint64_t i = 0; !dgram && i < msg.iov_count; i++)
     {
       if (!iov[i].length)
         continue;
@@ -455,7 +526,7 @@ static int64_t recvmsg_syscall(int32_t fd, uint64_t message_pointer,
     if (received < 0)
       return received;
   }
-  msg.name_length = 0;
+  msg.name_length = name_used;
   msg.control_length = control_used;
   msg.flags = out_flags;
   memcpy((void *)(uintptr_t)message_pointer, &msg, sizeof(msg));
