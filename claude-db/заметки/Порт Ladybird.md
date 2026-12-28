@@ -3,7 +3,7 @@
 тема: порты
 статус: в работе
 обновлено: 2026-12-28
-суть: 'все зависимости собраны, сам браузер компилируется (mk/ladybird/build.sh); в ВМ ещё ничего нового не запускали'
+суть: 'ladybird и все его процессы собраны и слинкованы 2026-12-28, неразрешённых символов нет; в ВМ ещё не запускали'
 ---
 # Порт Ladybird
 
@@ -24,13 +24,16 @@ Ladybird закреплён на `b118b540` (master 27 декабря): с ни�
 - ANGLE не нужен: WebGL у Ladybird включён только на Linux, macOS и Windows, на остальных вырезан.
 
 Сам браузер: `mk/ladybird/build.sh [цель]`, сборка в `bin/ladybird-build`. JIT выключен, звукового бэкенда для нас нет.
-- Правки лежат прямо в `ladybird-src/` (он в `.gitignore`!). Патч для `mk/ladybird/patches` ещё НЕ снят, снять через `git diff`.
-- Rust: `mk/ladybird/rust/rustc` подставляет спеку и sysroot. Крейты `libc`, `errno`, `getrandom` x3, `mio`, `socket2` x2, `tokio`, `signal-hook-registry`, `webrtc-util` правлены в `ports-src/crates` (там git с исходным состоянием, патч тоже НЕ снят).
+- Правки лежат в `ladybird-src/` (в `.gitignore`), снимок в `mk/ladybird/patches/ladybird.patch`. После новых правок снять заново через `git diff`. `fetch.sh` патчи пока сам НЕ накладывает.
+- Rust: `mk/ladybird/rust/rustc` подставляет спеку и sysroot. Крейты `libc`, `errno`, `getrandom` x3, `mio`, `socket2` x2, `tokio`, `signal-hook-registry`, `webrtc-util`, `ring` правлены в `ports-src/crates` (там git с исходным состоянием), снимок в `patches/crates.patch`.
 - `Cargo.lock` не обновлять через `cargo update`: он притащит чужой `libc`. Вернуть из git и запустить `cargo metadata --offline`.
 - `cargo` и `rustc` в `ladybird-src` без `RUSTUP_TOOLCHAIN=stable` качают Rust 1.98. В `rust-toolchain.toml` теперь `stable`.
 - Нужны новые ядро (`/proc/self/exe`) и libc.
 
-Осталось: дособрать, снять патчи, звук, запуск в ВМ.
+- WebGL заменён заглушкой `OpenGLContextUnavailable.cpp`.
+- В Ladybird PR от посторонних не принимают, порт держим у себя.
+
+Осталось: запуск в ВМ (сначала `js`, потом окно), наложение патчей в `fetch.sh`, звук, пакет. Файлов на 343 МБ вместе с отладочной информацией, перед отправкой в ВМ обрезать `llvm-strip`.
 
 Как искать исходники: baseline vcpkg `50148a28eff131ab790ec49383ac5d27ebb2ea59`. `versions/x-/имя.json` даёт `git-tree` версии, в нём `portfile.cmake` с REPO, REF и SHA512. Свои рецепты Ladybird (angle, skia, ffmpeg, curl, llvm-libc) лежат у него в `Meta/CMake/vcpkg/overlay-ports`, смотреть сначала туда. Skia: `google/skia` `e7c90ecca9444fe09598f1630ab7cee2c0ee027a`.
 
