@@ -43,6 +43,8 @@ Ladybird закреплён на `b118b540` (master 27 декабря): с ни�
 - HTTP по IP работает. HTTPS (github.com) зависал: `mio` был на `poll`, а `AsyncFd` в tokio требует фронтового режима. Переведён на `epoll`, в ядре добавлен счётчик событий сокета (`sock_poll_generation`). **GitHub открывается** (2026-12-28 23:09, `~/.cache/purec-vm/ladybird-github.png`).
 - `Unable to create disk cache`: имя папки в 64 символа не влезало в `base[64]` ext2, исправлено.
 - Белая страница «через раз» (2026-12-28): `net`, `render`, `gpu` спят без единого вызова. Потерянный `EPOLLOUT` у канала и unix-сокета, счётчик теперь `wait_queue_wakes`. Не проверено. Ловушка: `hang.sh` и `att.sh` (`trace -p`).
+- Белая страница при полностью загруженной вкладке: `TransportSocket: send failed: Invalid argument`. Предел 32 части в `sendmsg` ядра, Ladybird шлёт до 64 (`MAX_FRAMES_PER_SEND`). Поднят до 1024, не проверено.
+- Кандидат на скорость: буфер unix-сокета в ядре всего 16 КиБ (`UNIX_PAGES 4`).
 - Холодный старт около 10 с: с диска читается больше 300 МБ библиотек. Скорость не разбирали.
 - Аватарки не показывались: `Could not map a decoded image: fcntl: EPERM`. C++ ставит печать на общую память, а Rust создавал её через `shm_open` без печатей. Переведено на `memfd_create` (`LibCore/Rust/src/system.rs`), не проверено. `F_SEAL_WRITE` в ядре нет.
 - `ladybird-hub` падает при закрытии (`exception=13`, SIGSEGV), не разбирался.

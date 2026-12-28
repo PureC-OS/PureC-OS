@@ -10,6 +10,7 @@
 #include <kernel/process/process.h>
 #include <kernel/process/fdtable.h>
 #include <kernel/process/ofd.h>
+#include <mm/kmalloc.h>
 #include "../common.h"
 
 static int32_t socket_of_fd(int32_t fd)
@@ -49,7 +50,8 @@ static int64_t socket_read_address(uint64_t pointer, uint64_t length,
 }
 
 
-#define MSG_IOV_MAX 32
+#define MSG_IOV_MAX 1024
+#define MSG_IOV_INLINE 16
 #define UNIX_ADDRESS_FAMILY 1
 
 static int32_t unix_of_fd(int32_t fd)
@@ -249,11 +251,26 @@ static int64_t unix_recv_socket(int32_t fd, int32_t id, uint64_t a2, uint64_t a3
   return unix_recv(id, &iov, 1, 0, 0, 0, 0, nonblock, (uint32_t)a4);
 }
 
+static int64_t message_header_load(uint64_t pointer, struct kernel_msghdr *msg,
+                                   struct unix_iov *inline_iov,
+                                   struct unix_iov **iov, bool for_write)
+{
+  bool ok = for_write ? writable((void *)(uintptr_t)pointer, sizeof(*msg))
+                      : readable((const void *)(uintptr_t)pointer, sizeof(*msg));
+  if (!ok)
+    return -KERR_FAULT;
+  memcpy(msg, (const void *)(uintptr_t)pointer, sizeof(*msg));
+  if (msg->iov_count > MSG_IOV_MAX)
+    return -KERR_MSGSIZE;
+  *iov = inline_iov;
+  if (msg->iov_count > MSG_IOV_INLINE)
+    *iov = kmalloc(msg->iov_count * sizeof(**iov));
+  return *iov ? 0 : -KERR_NOMEM;
+}
+
 static int64_t message_iov_load(const struct kernel_msghdr *msg,
                                 struct unix_iov *iov, bool for_write)
 {
-  if (msg->iov_count > MSG_IOV_MAX)
-    return -KERR_INVAL;
   if (msg->iov_count &&
       !readable((const void *)(uintptr_t)msg->iov, msg->iov_count * sizeof(*iov)))
     return -KERR_FAULT;
@@ -328,14 +345,11 @@ static int64_t recvmsg_dgram(int32_t id, const struct kernel_msghdr *msg,
   return received;
 }
 
-static int64_t sendmsg_syscall(int32_t fd, uint64_t message_pointer,
-                               uint32_t flags)
+static int64_t sendmsg_loaded(int32_t fd, uint64_t message_pointer,
+                              struct kernel_msghdr msg, struct unix_iov *iov,
+                              uint32_t flags)
 {
-  struct kernel_msghdr msg;
-  struct unix_iov iov[MSG_IOV_MAX];
-  if (!readable((const void *)(uintptr_t)message_pointer, sizeof(msg)))
-    return -KERR_FAULT;
-  memcpy(&msg, (const void *)(uintptr_t)message_pointer, sizeof(msg));
+  (void)message_pointer;
   int64_t loaded = message_iov_load(&msg, iov, false);
   if (loaded < 0)
     return loaded;
@@ -425,14 +439,24 @@ static int64_t sendmsg_syscall(int32_t fd, uint64_t message_pointer,
   return total;
 }
 
-static int64_t recvmsg_syscall(int32_t fd, uint64_t message_pointer,
+static int64_t sendmsg_syscall(int32_t fd, uint64_t message_pointer,
                                uint32_t flags)
 {
   struct kernel_msghdr msg;
-  struct unix_iov iov[MSG_IOV_MAX];
-  if (!writable((void *)(uintptr_t)message_pointer, sizeof(msg)))
-    return -KERR_FAULT;
-  memcpy(&msg, (const void *)(uintptr_t)message_pointer, sizeof(msg));
+  struct unix_iov inline_iov[MSG_IOV_INLINE];
+  struct unix_iov *iov = 0;
+  int64_t result = message_header_load(message_pointer, &msg, inline_iov, &iov, false);
+  if (!result)
+    result = sendmsg_loaded(fd, message_pointer, msg, iov, flags);
+  if (iov != inline_iov)
+    kfree(iov);
+  return result;
+}
+
+static int64_t recvmsg_loaded(int32_t fd, uint64_t message_pointer,
+                              struct kernel_msghdr msg, struct unix_iov *iov,
+                              uint32_t flags)
+{
   int64_t loaded = message_iov_load(&msg, iov, true);
   if (loaded < 0)
     return loaded;
@@ -531,6 +555,20 @@ static int64_t recvmsg_syscall(int32_t fd, uint64_t message_pointer,
   msg.flags = out_flags;
   memcpy((void *)(uintptr_t)message_pointer, &msg, sizeof(msg));
   return received;
+}
+
+static int64_t recvmsg_syscall(int32_t fd, uint64_t message_pointer,
+                               uint32_t flags)
+{
+  struct kernel_msghdr msg;
+  struct unix_iov inline_iov[MSG_IOV_INLINE];
+  struct unix_iov *iov = 0;
+  int64_t result = message_header_load(message_pointer, &msg, inline_iov, &iov, true);
+  if (!result)
+    result = recvmsg_loaded(fd, message_pointer, msg, iov, flags);
+  if (iov != inline_iov)
+    kfree(iov);
+  return result;
 }
 
 static int64_t socketpair_syscall(uint64_t domain, uint64_t type_flags,
