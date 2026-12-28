@@ -806,7 +806,7 @@ uint64_t unix_generation(int32_t id)
 {
   mutex_lock(&unix_mutex);
   struct usock *s = sock_get(id);
-  uint64_t value = s ? s->in_total : 0;
+  uint64_t value = s ? wait_queue_wakes(&unix_waits[id]) : 0;
   mutex_unlock(&unix_mutex);
   return value;
 }

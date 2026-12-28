@@ -516,7 +516,7 @@ uint64_t ofd_poll_generation(int32_t index)
   switch (o.kind)
   {
   case OFD_PIPE:
-    return o.write_end ? 0 : pipe_generation(o.object);
+    return pipe_generation(o.object);
   case OFD_PTY:
     return pty_generation(o.object);
   case OFD_INPUT:
