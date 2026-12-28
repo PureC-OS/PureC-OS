@@ -24,12 +24,13 @@ done and works in the VM; "Partial" lists what is still missing.
 | LLD | 23.1.8 | Apache-2.0 WITH LLVM-exception | Ported |
 | libc++, libc++abi, libunwind | 23.1.4 | Apache-2.0 WITH LLVM-exception | Ported |
 | CPython | 3.14.10 | PSF-2.0 | Ported (static, 83 built-in modules); no shared modules, no pip |
-| SQLite | 3.55.0 | Public domain | Ported |
+| Rust (`std`) | 1.100.1 | MIT / Apache-2.0 | Partial: static and dynamic programs, cross-compiled from the host; no `rustc` inside the OS |
+| SQLite | 3.55.0; 3.54.1 (shared) | Public domain | Ported; shared 3.54.1 built without WAL, not packaged |
 | libffi | 3.8.3 | MIT | Ported |
 | Wayland (libwayland) | 1.26.0 | MIT | Ported |
-| OpenSSL | 4.1.1 | Apache-2.0 | Ported; AVX code paths off |
+| OpenSSL | 4.1.1; 3.6.5 (shared) | Apache-2.0 | Ported; AVX code paths off in 4.1.1; shared 3.6.5 not packaged |
 | wolfSSL | 5.9.4 | GPL-2.0 / GPL-3.0 or commercial | Ported (library) |
-| curl | 8.24.0-DEV | curl (MIT-style) | Partial: IPv4 only |
+| curl | 8.24.0-DEV; 8.24.0 (shared) | curl (MIT-style) | Partial: IPv4 only; shared libcurl has HTTP/2 and HTTP/3, not packaged |
 | Git | 2.56.1 | GPL-2.0 | Ported; HTTPS clone works |
 | Qt 6 (qtbase) | 6.12.0 | LGPL-3.0 / commercial | Partial: static build only, not verified in the guest |
 | SDL2 | 2.33.0 | zlib | Partial: software rendering only |
@@ -44,18 +45,30 @@ done and works in the VM; "Partial" lists what is still missing.
 | zstd | 1.6.0 | BSD-3-Clause / GPL-2.0 | Ported (shared library, not packaged) |
 | brotli | 1.2.1 | MIT | Ported (shared library, not packaged) |
 | nghttp2 | 1.71.0 | MIT | Ported (shared library, not packaged) |
+| nghttp3 | 1.19.0 | MIT | Ported (shared library, not packaged) |
+| ngtcp2 | 1.26.0 | MIT | Ported (shared library, not packaged) |
 | libpsl | 0.23.3 | MIT | Ported (shared library, not packaged) |
 | simdutf | 9.5.0 | Apache-2.0 / MIT | Ported (shared library, not packaged) |
+| fast_float | 8.3.3 | Apache-2.0 / MIT / BSL-1.0 | Ported (headers, not packaged) |
+| zmij | 1.2 | MIT | Ported (shared library, not packaged) |
+| Wuffs | 0.3.5 | Apache-2.0 / MIT | Partial: source installed for Ladybird, not tested in the guest |
+| ncurses | 6.5 | MIT-style | Ported (shared library, not packaged) |
+| libedit | 20240808 (3.1) | BSD-3-Clause | Ported (shared library, not packaged) |
+| libyuv | 1916 | BSD-3-Clause | Ported (shared library, not packaged) |
+| libvpx | 1.16.0 | BSD-3-Clause | Ported (shared library, not packaged) |
+| Skia | 148 | BSD-3-Clause | Partial: CPU rendering only, no GL or Vulkan (shared library, not packaged) |
+| LLVM libc | e5416942 | Apache-2.0 WITH LLVM-exception | Partial: math headers only, not packaged |
+| pdf.js | 6.5.438 | Apache-2.0 | Partial: files prepared for Ladybird, not run yet |
 | FFmpeg | 9.1 | GPL-2.0-or-later (as built) | Ported: `ffmpeg`, `ffprobe`, `ffplay` and shared libav*; no HTTPS, no external encoders (x264, x265), no AVX |
 | Chocolate Doom | 3.1.1 | GPL-2.0 | Partial: no netplay |
 | Freedoom | 0.13.0 | BSD-3-Clause | Ported (data) |
 | doomgeneric | unspecified | GPL-2.0 | Partial: fallback driver, not shipped |
 | NetSurf | no release tag | GPL-2.0 | Ported |
 | NetSurf libraries (libcss, libdom, libhubbub, libparserutils, libwapcaplet, libnsgif, libnsbmp, libnsutils, libnslog, libnsfb, libutf8proc) | pinned | MIT | Ported |
-| zlib | 1.3.1 | zlib | Ported |
-| libpng | 1.6.47 | libpng | Ported |
-| libjpeg-turbo | 2.1.5.1 | BSD / IJG / zlib | Partial: no SIMD |
-| expat | 2.6.4 | MIT | Ported |
+| zlib | 1.3.1; 1.4 (shared) | zlib | Ported; shared 1.4 not packaged |
+| libpng | 1.6.47; 1.6.59 (shared) | libpng | Ported; shared 1.6.59 not packaged |
+| libjpeg-turbo | 2.1.5.1; 3.2.1 (shared) | BSD / IJG / zlib | Ported; static 2.1.5.1 has no SIMD, shared 3.2.1 has it, not packaged |
+| expat | 2.6.4; 2.11.0 (shared) | MIT | Ported; shared 2.11.0 not packaged |
 | GNU Unifont (glyph data) | 16.0.01 | GPL-2.0-or-later with font exception / OFL-1.1 | Ported (data) |
 | uACPI | 6.1.0 | Apache-2.0 / MIT-class | Partial: AML executor path in progress |
 
