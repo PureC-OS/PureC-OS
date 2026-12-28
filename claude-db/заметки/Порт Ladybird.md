@@ -40,6 +40,10 @@ Ladybird закреплён на `b118b540` (master 27 декабря): с ни�
 Осталось:
 - Квадраты вместо букв в интерфейсе: Qt не заходит в подпапки `/usr/share/fonts`, в `env.sh` прописан `QT_QPA_FONTDIR=/usr/share/fonts/purec`. Не проверено.
 - `irq: storm? vector=0x0e 5170/s` в serial при работе браузера, не разбирался.
+- HTTP по IP работает. HTTPS (github.com) зависал: `mio` был на `poll`, а `AsyncFd` в tokio требует фронтового режима. Переведён на `epoll`, в ядре добавлен счётчик событий сокета (`sock_poll_generation`). Не проверено, нужно новое ядро.
+- `Unable to create disk cache`: имя папки в 64 символа не влезало в `base[64]` ext2, исправлено.
+- `ladybird-hub` падает при закрытии (`exception=13`, SIGSEGV), не разбирался.
+- Трассировка: `net.sh` в госте (`trace -f`), `awk` в госте нет.
 - Интернет, звук, пакет, наложение патчей в `fetch.sh`, часовой пояс (`errno 95`).
 
 Как искать исходники: baseline vcpkg `50148a28eff131ab790ec49383ac5d27ebb2ea59`. `versions/x-/имя.json` даёт `git-tree` версии, в нём `portfile.cmake` с REPO, REF и SHA512. Свои рецепты Ladybird (angle, skia, ffmpeg, curl, llvm-libc) лежат у него в `Meta/CMake/vcpkg/overlay-ports`, смотреть сначала туда. Skia: `google/skia` `e7c90ecca9444fe09598f1630ab7cee2c0ee027a`.
