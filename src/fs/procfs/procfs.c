@@ -478,6 +478,12 @@ static void generate_pid_cwd(struct pbuf *out, uint32_t pid) {
     emit(out, "%s\n", extra.cwd[0] ? extra.cwd : "/");
 }
 
+static void generate_pid_exe(struct pbuf *out, uint32_t pid) {
+  char path[PROCESS_EXE_CAPACITY];
+  if (process_exe_get(pid, path, sizeof(path)))
+    emit(out, "%s", path);
+}
+
 /* seq pid родители,через,запятую имя */
 static void generate_oom_kills(struct pbuf *out, uint32_t pid) {
   (void)pid;
@@ -508,7 +514,8 @@ static const struct proc_entry root_entries[] = {
 
 static const struct proc_entry pid_entries[] = {
     {"mounts", generate_mounts}, {"status", generate_pid_status}, {"name", generate_pid_name},
-    {"cmdline", generate_pid_cmdline}, {"cwd", generate_pid_cwd}};
+    {"cmdline", generate_pid_cmdline}, {"cwd", generate_pid_cwd},
+    {"exe", generate_pid_exe}};
 
 #define ROOT_COUNT (sizeof(root_entries) / sizeof(root_entries[0]))
 #define PID_COUNT (sizeof(pid_entries) / sizeof(pid_entries[0]))
@@ -626,6 +633,29 @@ static struct node lookup(const char *path) {
       return node;
     }
   return node;
+}
+
+static bool exe_link(const char *path, uint32_t *pid) {
+  uint32_t digits;
+  if (!path || path[0] != '/')
+    return false;
+  path++;
+  if (strncmp(path, "self/", 5) == 0) {
+    *pid = (uint32_t)process_current_pid();
+    digits = 4;
+  } else if (!parse_pid(path, pid, &digits))
+    return false;
+  return strcmp(path + digits, "/exe") == 0;
+}
+
+static int32_t procfs_link_walk(void *context, const char *path, bool follow_last,
+                                char *target, uint32_t capacity, uint32_t *consumed) {
+  (void)context;
+  uint32_t pid;
+  if (!follow_last || !exe_link(path, &pid) || !process_exe_get(pid, target, capacity))
+    return 0;
+  *consumed = (uint32_t)strlen(path);
+  return 1;
 }
 
 static int32_t procfs_open(void *context, const char *path) {
@@ -754,6 +784,8 @@ static int32_t procfs_close(void *context, int32_t descriptor) {
 static int32_t procfs_stat(void *context, const char *path,
                            struct file_stat_info *out) {
   (void)context;
+  uint32_t pid;
+  out->flags = exe_link(path, &pid) ? FILE_STAT_FLAG_SYMLINK : 0;
   struct node node = lookup(path);
   if (node.kind == NODE_NONE)
     return FS_ERROR_NOT_FOUND;
@@ -849,6 +881,9 @@ static int32_t procfs_list_long(void *context, const char *path,
 static int32_t procfs_readlink(void *context, const char *path, char *out,
                                uint32_t capacity) {
   (void)context;
+  uint32_t pid;
+  if (exe_link(path, &pid))
+    return process_exe_get(pid, out, capacity) ? (int32_t)strlen(out) : FS_ERROR_NOT_FOUND;
   struct node node = lookup(path);
   if (node.kind != NODE_NS_FILE)
     return node.kind == NODE_NONE ? FS_ERROR_NOT_FOUND : FS_ERROR_INVALID;
@@ -882,5 +917,6 @@ const struct vfs_fs_ops vfs_procfs_ops = {
     .list = procfs_list,
     .list_long = procfs_list_long,
     .readlink = procfs_readlink,
+    .link_walk = procfs_link_walk,
     .ns_get = procfs_ns_get,
 };

@@ -5,6 +5,7 @@
 
 #define PROCESS_FD_COUNT 1024
 #define PROCESS_CWD_CAPACITY 256
+#define PROCESS_EXE_CAPACITY 512
 #define PROCESS_FD_CLOEXEC 1
 #define FD_PIPE_BASE 0x40000000
 #define PROCESS_COMMAND_LINE_CAPACITY 256
@@ -77,6 +78,7 @@ struct process
   uint64_t fork_frame[22];
   uint8_t fd_flags[PROCESS_FD_COUNT];
   char cwd[PROCESS_CWD_CAPACITY];
+  char exe[PROCESS_EXE_CAPACITY];
   uint64_t stack_limit;
   uint64_t stack_low;
   int32_t term_signal;
@@ -219,6 +221,7 @@ struct process_proc_info {
   char cwd[PROCESS_CWD_CAPACITY];
 };
 
+bool process_exe_get(uint32_t pid, char *out, uint32_t capacity);
 bool process_proc_info_get(uint32_t pid, struct process_proc_info *out);
 bool process_socket_owner(int32_t sock_id, uint32_t *pid, uint32_t *uid,
                           uint32_t *fd, char *name, uint32_t capacity);

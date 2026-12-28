@@ -217,6 +217,12 @@ static int32_t spawn_load_image(const char *requested, struct spawn_image *out)
   return 0;
 }
 
+static void exe_set(struct process *process, const char *path)
+{
+  memset(process->exe, 0, sizeof(process->exe));
+  strncpy(process->exe, path, sizeof(process->exe) - 1);
+}
+
 static struct process *process_find_by_pid(uint32_t pid)
 {
   if (!pid)
@@ -286,6 +292,28 @@ bool process_name_of(uint32_t pid, uint32_t *uid, char *name, uint32_t capacity)
 struct process *process_lookup_by_pid(uint32_t pid)
 {
   return process_find_by_pid(pid);
+}
+
+bool process_exe_get(uint32_t pid, char *out, uint32_t capacity)
+{
+  struct process *process = process_current();
+  if (process && process->pid == pid)
+  {
+    strncpy(out, process->exe, capacity - 1);
+    out[capacity - 1] = '\0';
+    return out[0] != '\0';
+  }
+  if (!process_lock_try())
+    return false;
+  process = process_find_by_pid(pid);
+  if (process)
+  {
+    strncpy(out, process->exe, capacity - 1);
+    out[capacity - 1] = '\0';
+  }
+  bool found = process && out[0];
+  process_unlock();
+  return found;
 }
 
 bool process_proc_info_get(uint32_t pid, struct process_proc_info *out)
@@ -793,6 +821,7 @@ uint32_t process_path_capabilities(const char *path)
 }
 
 static uint32_t spawn_capabilities;
+static char spawn_exe[PROCESS_EXE_CAPACITY];
 
 int32_t process_spawn_elf(const void *image, uint64_t image_size,
                           const char *name, const char *command_line)
@@ -859,6 +888,8 @@ int32_t process_spawn_elf(const void *image, uint64_t image_size,
   environment_initialize(process, parent);
   if (parent)
     memcpy(process->cwd, parent->cwd, sizeof(process->cwd));
+  exe_set(process, spawn_exe);
+  spawn_exe[0] = '\0';
   process->sig_blocked = 0;
   process->ruid = process->euid = process->suid = parent ? parent->euid : 0;
   process->rgid = process->egid = process->sgid = parent ? parent->egid : 0;
@@ -983,6 +1014,7 @@ int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags)
          sizeof(child->command_line));
   memcpy(child->name, parent->name, sizeof(child->name));
   memcpy(child->cwd, parent->cwd, sizeof(child->cwd));
+  memcpy(child->exe, parent->exe, sizeof(child->exe));
   child->stack_limit = parent->stack_limit;
   child->stack_low = parent->stack_low;
   if (!signal_clone(child, parent))
@@ -1050,6 +1082,8 @@ int32_t process_spawn_module(const char *path, const char *command_line)
   char canonical[512];
   const char *resolved = canonical_path(path, canonical, sizeof(canonical));
   spawn_capabilities = process_path_capabilities(resolved);
+  strncpy(spawn_exe, resolved, sizeof(spawn_exe) - 1);
+  spawn_exe[sizeof(spawn_exe) - 1] = '\0';
   if (program_alias_resolve(path, &module_path) && module_path)
     spawn_capabilities |= process_path_capabilities(module_path);
   module_path = path;
@@ -2670,6 +2704,7 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
       base = cursor + 1;
   memset(process->name, 0, sizeof(process->name));
   strncpy(process->name, base, sizeof(process->name) - 1);
+  exe_set(process, resolved);
   exec_command_line_apply(process, &args);
   exec_environment_apply(process, &args);
   process->entry = built.entry;
