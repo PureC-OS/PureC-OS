@@ -2,8 +2,8 @@
 тип: заметка
 тема: порты
 статус: в работе
-обновлено: 2026-12-27
-суть: 'все библиотеки, кроме крупных, собраны и работают в ВМ (Skia тоже); HTTP/3 тоже; дальше вторая сборка FFmpeg, SDL3, ANGLE, Qt GUI, сам Ladybird'
+обновлено: 2026-12-28
+суть: 'все зависимости собраны, сам браузер компилируется (mk/ladybird/build.sh); в ВМ ещё ничего нового не запускали'
 ---
 # Порт Ladybird
 
@@ -17,12 +17,20 @@ Ladybird закреплён на `b118b540` (master 27 декабря): с ни�
 
 Проверка в ВМ: `skiatest` и `smalltest` в `~/lb` (`export LD_LIBRARY_PATH=$PWD`), суммы картинки и математики совпали с хостом. `https_http3` сначала падал: ядро не отдавало адрес отправителя в `recvmsg`. С новым ядром весь `smalltest` проходит. `SIGWINCH` при смене размера окна ещё не проверен.
 
-Осталось:
-1. Вторая сборка уже портированного FFmpeg 9.1: Ladybird ищет `libavcodec-ladybird`, `libavutil-ladybird`, `libswresample-ladybird` (`--build-suffix=-ladybird`) с dav1d, opus и vpx, в нашей сборке их нет. Версия и порт те же, флаги брать из его `portfile.cmake`.
-2. SDL3 3.4.20: нужен свой драйвер, как в нашем SDL2.
-3. ANGLE: в CMake обязателен, хотя GPU нет. Смотреть, можно ли выключить.
-4. Qt 6 GUI динамический: сейчас статический и в госте не проверен. Нужны Widgets и Positioning, Ladybird требует не ниже 6.10.
-5. Сам Ladybird: слово `purec` в AK, LibCore, IPC. Он просит Rust 1.98, у нас `std` 1.100.1. `AK/MathFunctions.cpp` уже собирается нашим компилятором.
+Собрано 2026-12-28, в ВМ не проверено:
+- FFmpeg 9.1 с суффиксом `-ladybird` (`deps.sh ffmpeg`): vp8, vp9, dav1d, opus, vorbis, flac, mp3.
+- SDL3 3.4.20 (`deps.sh sdl3`): Ladybird берёт из неё только геймпады, поэтому видео, звук и HIDAPI выключены, драйвер не нужен. Геймпадов в системе не будет видно.
+- Qt 6.12.0 общими библиотеками с Widgets (`deps.sh qt`), плагин `libqpurec.so`. Positioning не собираем.
+- ANGLE не нужен: WebGL у Ladybird включён только на Linux, macOS и Windows, на остальных вырезан.
+
+Сам браузер: `mk/ladybird/build.sh [цель]`, сборка в `bin/ladybird-build`. JIT выключен, звукового бэкенда для нас нет.
+- Правки лежат прямо в `ladybird-src/` (он в `.gitignore`!). Патч для `mk/ladybird/patches` ещё НЕ снят, снять через `git diff`.
+- Rust: `mk/ladybird/rust/rustc` подставляет спеку и sysroot. Крейты `libc`, `errno`, `getrandom` x3, `mio`, `socket2` x2, `tokio`, `signal-hook-registry`, `webrtc-util` правлены в `ports-src/crates` (там git с исходным состоянием, патч тоже НЕ снят).
+- `Cargo.lock` не обновлять через `cargo update`: он притащит чужой `libc`. Вернуть из git и запустить `cargo metadata --offline`.
+- `cargo` и `rustc` в `ladybird-src` без `RUSTUP_TOOLCHAIN=stable` качают Rust 1.98. В `rust-toolchain.toml` теперь `stable`.
+- Нужны новые ядро (`/proc/self/exe`) и libc.
+
+Осталось: дособрать, снять патчи, звук, запуск в ВМ.
 
 Как искать исходники: baseline vcpkg `50148a28eff131ab790ec49383ac5d27ebb2ea59`. `versions/x-/имя.json` даёт `git-tree` версии, в нём `portfile.cmake` с REPO, REF и SHA512. Свои рецепты Ladybird (angle, skia, ffmpeg, curl, llvm-libc) лежат у него в `Meta/CMake/vcpkg/overlay-ports`, смотреть сначала туда. Skia: `google/skia` `e7c90ecca9444fe09598f1630ab7cee2c0ee027a`.
 
