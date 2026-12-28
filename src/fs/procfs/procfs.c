@@ -784,14 +784,24 @@ static int32_t procfs_close(void *context, int32_t descriptor) {
 static int32_t procfs_stat(void *context, const char *path,
                            struct file_stat_info *out) {
   (void)context;
-  uint32_t pid;
-  out->flags = exe_link(path, &pid) ? FILE_STAT_FLAG_SYMLINK : 0;
   struct node node = lookup(path);
   if (node.kind == NODE_NONE)
     return FS_ERROR_NOT_FOUND;
   out->size = 0;
   out->is_directory = node.kind != NODE_FILE && node.kind != NODE_NS_FILE;
   out->reserved = FS_NODE_FILE;
+  return 0;
+}
+
+static int32_t procfs_stat_ex(void *context, const char *path,
+                              struct file_stat_ex *out) {
+  struct file_stat_info info;
+  int32_t status = procfs_stat(context, path, &info);
+  if (status < 0)
+    return status;
+  uint32_t pid;
+  out->is_directory = info.is_directory;
+  out->flags = exe_link(path, &pid) ? FILE_STAT_FLAG_SYMLINK : 0;
   return 0;
 }
 
@@ -914,6 +924,7 @@ const struct vfs_fs_ops vfs_procfs_ops = {
     .fsize = procfs_fsize,
     .close = procfs_close,
     .stat = procfs_stat,
+    .stat_ex = procfs_stat_ex,
     .list = procfs_list,
     .list_long = procfs_list_long,
     .readlink = procfs_readlink,
