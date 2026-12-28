@@ -534,6 +534,13 @@ int32_t sock_shutdown(int32_t id, int32_t how)
     return 0;
 }
 
+uint64_t sock_poll_generation(int32_t id)
+{
+    struct sock s;
+    struct wait_queue *queue = lookup(id, &s) ? sock_queue(&s) : 0;
+    return queue ? wait_queue_wakes(queue) : 0;
+}
+
 void sock_poll_register(int32_t id, struct wait_set *set)
 {
     struct sock s;

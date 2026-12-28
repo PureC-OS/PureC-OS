@@ -523,6 +523,8 @@ uint64_t ofd_poll_generation(int32_t index)
     return inputdev_generation();
   case OFD_UNIX:
     return unix_generation(o.object);
+  case OFD_SOCKET:
+    return sock_poll_generation(o.object);
   case OFD_EVENT:
     return evfd_generation(o.object);
   default:
