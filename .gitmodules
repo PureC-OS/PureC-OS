@@ -10,3 +10,6 @@
 [submodule "core-programs"]
 	path = programs/PureC-OS-Core-Programs
 	url = https://github.com/PureC-OS/PureC-OS-Core-Programs.git
+[submodule "PureC-notepad-OS"]
+	path = PureC-notepad-OS
+	url = https://github.com/PureC-OS/PureC-notepad-OS.git
