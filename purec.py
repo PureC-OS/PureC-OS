@@ -1,16 +1,4 @@
 #!/usr/bin/env python3
-"""
-PureC OS — Build & Setup TUI
-Usage:
-    ./purec.py                  interactive menu (arrows / hotkeys / mouse)
-    ./purec.py setup [repo]     clone all (or one) external repos
-    ./purec.py build [target]   build (all / kernel / programs / iso / libs / arm64)
-    ./purec.py run              launch in QEMU
-    ./purec.py debug            QEMU debug / run submenu
-    ./purec.py arm64            ARM64 (aarch64) test submenu in QEMU virt
-    ./purec.py clean            remove build artefacts
-    ./purec.py status           show repos, ISO and host tools
-"""
 
 import contextlib
 import os
@@ -893,11 +881,6 @@ def cmd_debug():
 def cmd_run():
     qemu_graphics()
 
-# ── ARM64 (aarch64) в QEMU virt ─────────────────────────────────────────────
-# Те же режимы, что и в Debug: окно / без окна / лог в консоль / лог в файл /
-# GPU / GPU + лог. Отличия от x86: дисплей ramfb (или virtio-gpu вместо vmware),
-# KVM для aarch64 на x86-хосте нет, поэтому всегда TCG.
-
 ARM_LOG_FILE = os.path.join(ARM_DIR, "qemu-debug.log")
 ARM_GPU_LOG_FILE = os.path.join(ARM_DIR, "qemu-gpu-debug.log")
 
@@ -917,7 +900,6 @@ def _arm_ready() -> bool:
 def _qemu_arm_base() -> List[str]:
     return ["qemu-system-aarch64", "-M", "virt,gic-version=3", "-cpu", "cortex-a72",
             "-m", "2G", "-smp", "10", "-bios", ARM_FIRMWARE, "-no-reboot",
-            # у virt нет PS/2: без USB-клавиатуры меню Limine в окне не управляется
             "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-tablet",
             "-drive", f"file=fat:rw:{ARM_ESP},format=raw,if=virtio"]
 
