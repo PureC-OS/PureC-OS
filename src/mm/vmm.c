@@ -4,6 +4,7 @@
 #include "../kernel/sync/spinlock.h"
 #include "../kernel/diagnostics/klog.h"
 #include "../lib/string.h"
+#include "kmalloc.h"
 #include "oom.h"
 #include "pmm.h"
 #include "../io/swap.h"
@@ -19,13 +20,6 @@ static bool vmm_map_page_locked(uint64_t address_space,
 static bool vmm_map_new_pages_locked(uint64_t address_space,
                                      uint64_t virtual_address,
                                      uint64_t page_count, uint64_t flags);
-static bool vmm_protect_page_locked(uint64_t address_space,
-                                    uint64_t virtual_address, uint64_t flags);
-static uint64_t vmm_translate_locked(uint64_t address_space,
-                                     uint64_t virtual_address);
-static bool vmm_user_range_accessible_locked(uint64_t address_space,
-                                             uint64_t address, uint64_t size,
-                                             bool writable);
 static uint64_t vmm_user_page_count_locked(uint64_t address_space);
 static uint64_t *user_slot_locked(uint64_t address_space,
                                   uint64_t virtual_address);
@@ -35,18 +29,32 @@ static uint64_t *user_slot_skip_locked(uint64_t address_space,
 
 #define PAGE_ADDRESS_MASK ARCH_PTE_ADDR_MASK
 static bool cow_resolve_slot(uint64_t *slot, uint64_t virtual_address);
-static bool swap_in_locked(uint64_t *slot, uint64_t virtual_address);
-static bool swap_out_one_locked(void);
+static bool swap_in_page(uint64_t address_space, uint64_t virtual_address);
 static void space_register(uint64_t address_space);
 static void space_unregister(uint64_t address_space);
 #define SWAP_ENTRY_KEEP (VMM_PAGE_WRITABLE | VMM_PAGE_USER | VMM_PAGE_NX | \
                          VMM_PAGE_COW | VMM_PAGE_ANON)
 #define SWAP_SLOT_OF(entry) ((uint32_t)(((entry) & PAGE_ADDRESS_MASK) >> 12))
 #define VMM_PAGE_ACCESSED ARCH_PTE_ACCESSED
+#define VMM_PAGE_DIRTY ARCH_PTE_DIRTY
 #define VMM_SPACE_MAX 1024
 #define USER_TOP ARCH_MMU_USER_TOP
 
+#define VMM_PAGE_ABSORB (VMM_PAGE_ANON | VMM_PAGE_SHARED)
+
+static bool entry_absorbed(uint64_t entry)
+{
+  return (entry & (VMM_PAGE_PRESENT | VMM_PAGE_ABSORB)) ==
+         (VMM_PAGE_PRESENT | VMM_PAGE_ABSORB);
+}
+
+static bool entry_swapped(uint64_t entry)
+{
+  return (entry & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT)) == VMM_PAGE_SWAPENT;
+}
+
 static uint64_t kernel_address_space;
+static void kvmap_init(void);
 
 static void tlb_flush_space(uint64_t address_space, uint64_t virtual_address)
 {
@@ -63,8 +71,10 @@ void vmm_init(void)
   kernel_address_space = arch_mmu_read_root();
   nx_enabled = arch_mmu_enable_nx();
   arch_mmu_enable_write_protect();
+  arch_mmu_enable_smep();
   klogf(KLOG_OK, "vmm: kernel cr3=0x%llx nx=%s", kernel_address_space,
         nx_enabled ? "on" : "unsupported");
+  kvmap_init();
 }
 
 bool vmm_init_cpu(void)
@@ -74,6 +84,7 @@ bool vmm_init_cpu(void)
   if (nx_enabled && !arch_mmu_enable_nx())
     return false;
   arch_mmu_enable_write_protect();
+  arch_mmu_enable_smep();
   vmm_switch_address_space(kernel_address_space);
   return true;
 }
@@ -236,71 +247,24 @@ static bool vmm_map_new_pages_locked(uint64_t address_space,
   return true;
 }
 
-static bool vmm_protect_page_locked(uint64_t address_space,
-                                    uint64_t virtual_address, uint64_t flags)
+static bool vmm_protect_page_locked(uint64_t *slot, uint64_t flags)
 {
-  if (virtual_address & (PMM_PAGE_SIZE - 1))
-    return false;
-  uint64_t *slot = arch_mmu_walk(address_space, virtual_address, false, 0);
-  if (!slot)
-    return false;
-  if ((*slot & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT)) == VMM_PAGE_SWAPENT &&
-      !swap_in_locked(slot, virtual_address))
-    return false;
-  uint64_t entry = *slot;
-  if (!(entry & VMM_PAGE_PRESENT))
-    return false;
-  *slot = (entry & PAGE_ADDRESS_MASK) | VMM_PAGE_PRESENT |
-          (entry & (VMM_PAGE_ANON | VMM_PAGE_SHARED)) |
-          (flags & (VMM_PAGE_WRITABLE | VMM_PAGE_USER)) |
-          arch_mmu_nx_bits(flags);
-  return true;
-}
-
-static uint64_t vmm_translate_locked(uint64_t address_space,
-                                     uint64_t virtual_address)
-{
-  uint64_t *slot = arch_mmu_walk(address_space, virtual_address, false, 0);
-  if (!slot)
-    return 0;
-  if ((*slot & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT)) == VMM_PAGE_SWAPENT &&
-      !swap_in_locked(slot, virtual_address & ~(PMM_PAGE_SIZE - 1)))
-    return 0;
-  uint64_t entry = *slot;
-  if (!(entry & VMM_PAGE_PRESENT))
-    return 0;
-  return (entry & PAGE_ADDRESS_MASK) | (virtual_address & (PMM_PAGE_SIZE - 1));
-}
-
-static bool vmm_user_range_accessible_locked(uint64_t address_space,
-                                             uint64_t address, uint64_t size,
-                                             bool writable)
-{
-  if (!size)
-    return true;
-  if (address >= USER_TOP || size > USER_TOP - address)
-    return false;
-  uint64_t first = address & ~(PMM_PAGE_SIZE - 1);
-  uint64_t last = (address + size - 1) & ~(PMM_PAGE_SIZE - 1);
-  for (uint64_t page = first;; page += PMM_PAGE_SIZE)
+  uint64_t entry = __atomic_load_n(slot, __ATOMIC_RELAXED);
+  uint64_t updated;
+  do
   {
-    uint64_t *slot = arch_mmu_walk(address_space, page, false, 0);
-    if (!slot)
+    if (!(entry & VMM_PAGE_PRESENT))
       return false;
-    if ((*slot & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT)) == VMM_PAGE_SWAPENT &&
-        !swap_in_locked(slot, page))
-      return false;
-    uint64_t entry = *slot;
-    if (!(entry & VMM_PAGE_PRESENT) || !(entry & VMM_PAGE_USER))
-      return false;
-    if (writable && !(entry & VMM_PAGE_WRITABLE) &&
-        !cow_resolve_slot(slot, page))
-      return false;
-    if (page == last)
-      break;
-  }
+    updated = (entry & PAGE_ADDRESS_MASK) | VMM_PAGE_PRESENT |
+              (entry & (VMM_PAGE_ANON | VMM_PAGE_SHARED | VMM_PAGE_ACCESSED |
+                        VMM_PAGE_DIRTY)) |
+              (flags & (VMM_PAGE_WRITABLE | VMM_PAGE_USER)) |
+              arch_mmu_nx_bits(flags);
+  } while (!__atomic_compare_exchange_n(slot, &entry, updated, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED));
   return true;
 }
+
 void vmm_switch_address_space(uint64_t address_space)
 {
   if (!address_space || arch_mmu_read_root() == address_space)
@@ -312,11 +276,22 @@ void vmm_switch_address_space(uint64_t address_space)
 bool vmm_protect_page(uint64_t address_space, uint64_t virtual_address,
                       uint64_t flags)
 {
-  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
-  bool result = vmm_protect_page_locked(address_space, virtual_address, flags);
-  tlb_flush_space(address_space, virtual_address);
-  spin_unlock_irqrestore(&vmm_lock, irq_flags);
-  return result;
+  if (virtual_address & (PMM_PAGE_SIZE - 1))
+    return false;
+  for (;;)
+  {
+    uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+    uint64_t *slot = arch_mmu_walk(address_space, virtual_address, false, 0);
+    bool swapped = slot && entry_swapped(*slot);
+    bool result = slot && !swapped && vmm_protect_page_locked(slot, flags);
+    if (!swapped)
+      tlb_flush_space(address_space, virtual_address);
+    spin_unlock_irqrestore(&vmm_lock, irq_flags);
+    if (!swapped)
+      return result;
+    if (!swap_in_page(address_space, virtual_address))
+      return false;
+  }
 }
 
 uint64_t vmm_create_address_space(void)
@@ -358,20 +333,54 @@ bool vmm_map_new_pages(uint64_t address_space, uint64_t virtual_address,
 
 uint64_t vmm_translate(uint64_t address_space, uint64_t virtual_address)
 {
-  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
-  uint64_t result = vmm_translate_locked(address_space, virtual_address);
-  spin_unlock_irqrestore(&vmm_lock, irq_flags);
-  return result;
+  uint64_t offset = virtual_address & (PMM_PAGE_SIZE - 1);
+  for (;;)
+  {
+    uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+    uint64_t *slot = arch_mmu_walk(address_space, virtual_address, false, 0);
+    uint64_t entry = slot ? *slot : 0;
+    spin_unlock_irqrestore(&vmm_lock, irq_flags);
+    if (entry & VMM_PAGE_PRESENT)
+      return (entry & PAGE_ADDRESS_MASK) | offset;
+    if (!entry_swapped(entry) ||
+        !swap_in_page(address_space, virtual_address - offset))
+      return 0;
+  }
 }
 
 bool vmm_user_range_accessible(uint64_t address_space, uint64_t address,
                                uint64_t size, bool writable)
 {
-  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
-  bool result =
-      vmm_user_range_accessible_locked(address_space, address, size, writable);
-  spin_unlock_irqrestore(&vmm_lock, irq_flags);
-  return result;
+  if (!size)
+    return true;
+  if (address >= USER_TOP || size > USER_TOP - address)
+    return false;
+  uint64_t page = address & ~(PMM_PAGE_SIZE - 1);
+  uint64_t last = (address + size - 1) & ~(PMM_PAGE_SIZE - 1);
+  for (;;)
+  {
+    bool swapped = false;
+    bool ok = true;
+    uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+    for (;; page += PMM_PAGE_SIZE)
+    {
+      uint64_t *slot = arch_mmu_walk(address_space, page, false, 0);
+      uint64_t entry = slot ? *slot : 0;
+      swapped = entry_swapped(entry);
+      if (swapped)
+        break;
+      ok = (entry & VMM_PAGE_PRESENT) && (entry & VMM_PAGE_USER) &&
+           (!writable || (entry & VMM_PAGE_WRITABLE) ||
+            cow_resolve_slot(slot, page));
+      if (!ok || page == last)
+        break;
+    }
+    spin_unlock_irqrestore(&vmm_lock, irq_flags);
+    if (!swapped)
+      return ok;
+    if (!swap_in_page(address_space, page))
+      return false;
+  }
 }
 
 uint64_t vmm_user_page_count(uint64_t address_space)
@@ -416,12 +425,10 @@ bool vmm_handle_cow_fault(uint64_t address_space, uint64_t virtual_address,
   uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
   uint64_t *slot = user_slot_locked(address_space,
                                     virtual_address & ~(PMM_PAGE_SIZE - 1));
-  if (slot && (*slot & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT)) ==
-                  VMM_PAGE_SWAPENT)
+  if (slot && entry_swapped(*slot))
   {
-    bool swapped = swap_in_locked(slot, virtual_address & ~(PMM_PAGE_SIZE - 1));
     spin_unlock_irqrestore(&vmm_lock, irq_flags);
-    return swapped;
+    return swap_in_page(address_space, virtual_address & ~(PMM_PAGE_SIZE - 1));
   }
   if (!(error_code & 1) || !(error_code & 2))
   {
@@ -432,6 +439,103 @@ bool vmm_handle_cow_fault(uint64_t address_space, uint64_t virtual_address,
                                          virtual_address & ~(PMM_PAGE_SIZE - 1));
   spin_unlock_irqrestore(&vmm_lock, irq_flags);
   return result;
+}
+
+bool vmm_page_is_cow(uint64_t address_space, uint64_t virtual_address)
+{
+  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  uint64_t *slot = user_slot_locked(address_space,
+                                    virtual_address & ~(PMM_PAGE_SIZE - 1));
+  bool result = slot && (*slot & VMM_PAGE_PRESENT) && (*slot & VMM_PAGE_COW) &&
+                pmm_frame_shared(*slot & PAGE_ADDRESS_MASK);
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
+  return result;
+}
+
+bool vmm_absorb_fault(uint64_t address_space, uint64_t page, bool write,
+                      uint64_t *sink)
+{
+  if (!address_space || address_space == kernel_address_space ||
+      page >= USER_TOP || (page & (PMM_PAGE_SIZE - 1)))
+    return false;
+  if (!*sink)
+  {
+    uint64_t frame = pmm_allocate_page();
+    if (!frame)
+      return false;
+    memset(pmm_physical_to_virtual(frame), 0, PMM_PAGE_SIZE);
+    *sink = frame;
+  }
+  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  uint64_t *slot = user_slot_locked(address_space, page);
+  uint64_t entry = slot ? *slot : 0;
+  uint64_t replaced = 0;
+  bool ok = true;
+  if (!(entry & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT)))
+  {
+    ok = pmm_frame_ref(*sink);
+    if (ok && !vmm_map_page_locked(address_space, page, *sink,
+                                   VMM_PAGE_USER | VMM_PAGE_WRITABLE |
+                                       VMM_PAGE_NX | VMM_PAGE_ABSORB))
+    {
+      pmm_free_page(*sink);
+      ok = false;
+    }
+  }
+  else if ((entry & VMM_PAGE_PRESENT) && write && !(entry & VMM_PAGE_WRITABLE))
+  {
+    uint64_t frame = entry & PAGE_ADDRESS_MASK;
+    if (entry & VMM_PAGE_DEVICE)
+      ok = false;
+    else if ((entry & VMM_PAGE_ANON) && !pmm_frame_shared(frame))
+      *slot = (entry & ~VMM_PAGE_COW) | VMM_PAGE_WRITABLE;
+    else
+    {
+      uint64_t copy = pmm_allocate_page();
+      ok = copy != 0;
+      if (ok)
+      {
+        memcpy(pmm_physical_to_virtual(copy), pmm_physical_to_virtual(frame),
+               PMM_PAGE_SIZE);
+        *slot = (entry & ~(PAGE_ADDRESS_MASK | VMM_PAGE_COW | VMM_PAGE_SHARED)) |
+                copy | VMM_PAGE_WRITABLE | VMM_PAGE_ANON;
+        replaced = frame;
+      }
+    }
+  }
+  arch_tlb_flush_page(page);
+  if (replaced)
+  {
+    tlb_flush_space(address_space, page);
+    pmm_free_page(replaced);
+  }
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
+  return ok;
+}
+
+void vmm_release_absorbed(uint64_t address_space, uint64_t start, uint64_t end,
+                          uint64_t sink)
+{
+  uint64_t held = 0;
+  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  for (uint64_t address = start; address < end;)
+  {
+    uint64_t next;
+    uint64_t *slot = user_slot_skip_locked(address_space, address, &next);
+    if (slot && (*slot & VMM_PAGE_PRESENT) &&
+        (*slot & PAGE_ADDRESS_MASK) == sink)
+    {
+      *slot = 0;
+      arch_tlb_flush_page(address);
+      held++;
+    }
+    address = next;
+  }
+  if (held)
+    tlb_flush_space(address_space, start);
+  while (held--)
+    pmm_free_page(sink);
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
 }
 
 bool vmm_map_new_pages_lazy(uint64_t address_space, uint64_t virtual_address,
@@ -519,15 +623,19 @@ int vmm_map_zero_page(uint64_t address_space, uint64_t virtual_address,
 }
 static void vmm_page_prot_locked(uint64_t *slot, uint64_t flags)
 {
-  uint64_t entry = *slot;
-  uint64_t base = entry & ~(VMM_PAGE_WRITABLE | VMM_PAGE_USER | VMM_PAGE_NX);
-  if (flags & VMM_PAGE_USER)
-    base |= VMM_PAGE_USER;
-  if (arch_mmu_nx_bits(flags))
-    base |= VMM_PAGE_NX;
-  if ((flags & VMM_PAGE_WRITABLE) && !(entry & VMM_PAGE_COW))
-    base |= VMM_PAGE_WRITABLE;
-  *slot = base;
+  uint64_t entry = __atomic_load_n(slot, __ATOMIC_RELAXED);
+  uint64_t base;
+  do
+  {
+    base = entry & ~(VMM_PAGE_WRITABLE | VMM_PAGE_USER | VMM_PAGE_NX);
+    if (flags & VMM_PAGE_USER)
+      base |= VMM_PAGE_USER;
+    if (arch_mmu_nx_bits(flags))
+      base |= VMM_PAGE_NX;
+    if ((flags & VMM_PAGE_WRITABLE) && !(entry & VMM_PAGE_COW))
+      base |= VMM_PAGE_WRITABLE;
+  } while (!__atomic_compare_exchange_n(slot, &entry, base, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED));
 }
 
 static bool range_valid(uint64_t address_space, uint64_t virtual_address,
@@ -557,11 +665,12 @@ uint64_t vmm_unmap_range(uint64_t address_space, uint64_t virtual_address,
     if (slot && (*slot & VMM_PAGE_PRESENT))
     {
       bool device = (*slot & VMM_PAGE_DEVICE) != 0;
+      bool charged = !device && !entry_absorbed(*slot);
       if (!device)
         frames[held++] = *slot & PAGE_ADDRESS_MASK;
       *slot = 0;
       arch_tlb_flush_page(address);
-      if (!device)
+      if (charged)
         freed++;
     }
     else if (slot && (*slot & VMM_PAGE_SWAPENT))
@@ -617,12 +726,13 @@ bool vmm_protect_range(uint64_t address_space, uint64_t virtual_address,
   {
     uint64_t next;
     uint64_t *slot = user_slot_skip_locked(address_space, address, &next);
-    if (slot && (*slot & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT)) ==
-                    VMM_PAGE_SWAPENT &&
-        !swap_in_locked(slot, address))
+    if (slot && entry_swapped(*slot))
     {
-      ok = false;
-      break;
+      tlb_flush_space(address_space, virtual_address);
+      spin_unlock_irqrestore(&vmm_lock, irq_flags);
+      ok = swap_in_page(address_space, address);
+      irq_flags = spin_lock_irqsave(&vmm_lock);
+      continue;
     }
     if (slot && (*slot & VMM_PAGE_PRESENT))
     {
@@ -665,6 +775,7 @@ static uint64_t vmm_spaces[VMM_SPACE_MAX];
 static uint32_t vmm_space_count;
 static uint32_t swap_cursor_space;
 static uint64_t swap_cursor_address;
+static uint64_t swap_cursor_laps;
 static volatile uint32_t swap_pause_count;
 
 static void space_register(uint64_t address_space)
@@ -689,40 +800,101 @@ static void space_unregister(uint64_t address_space)
   }
 }
 
-static bool swap_in_locked(uint64_t *slot, uint64_t virtual_address)
+/* Своп.
+ * На диск и с диска ходим ТОЛЬКО без vmm_lock. Драйвер диска сам зовёт
+ * vmm_translate, и под замком kswapd вставал намертво, ожидая сам себя.
+ *
+ * Пока пишем, страница остаётся на месте и ей можно пользоваться. Лишняя
+ * ссылка не даёт отдать кадр, а сброшенный DIRTY палит всех, кто успел туда
+ * написать: тогда копия на диске протухла, и страница остаётся в памяти.
+ */
+#define SWAP_SCAN_BUDGET 1024U
+
+struct swap_victim
 {
-  (void)virtual_address;
-  uint64_t entry = *slot;
-  if ((entry & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT)) != VMM_PAGE_SWAPENT)
-    return false;
+  uint64_t address_space;
+  uint64_t address;
+  uint64_t entry;
+  uint32_t id;
+};
+
+enum swap_pick
+{
+  SWAP_PICK_FOUND,
+  SWAP_PICK_AGAIN,
+  SWAP_PICK_STOP
+};
+
+static bool space_registered(uint64_t address_space)
+{
+  for (uint32_t i = 0; i < vmm_space_count; i++)
+    if (vmm_spaces[i] == address_space)
+      return true;
+  return false;
+}
+
+/* Затаскивает страницу обратно. true значит «посмотри ещё раз»: пока читали,
+ * страницу мог вернуть соседний поток или вообще отмапить.
+ */
+static bool swap_in_page(uint64_t address_space, uint64_t virtual_address)
+{
+  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  uint64_t *slot = user_slot_locked(address_space, virtual_address);
+  uint64_t entry = slot ? *slot : 0;
+  if (!entry_swapped(entry))
+  {
+    spin_unlock_irqrestore(&vmm_lock, irq_flags);
+    return true;
+  }
   uint32_t id = SWAP_SLOT_OF(entry);
-  uint64_t frame = pmm_allocate_page();
-  if (!frame && swap_out_one_locked())
-    frame = pmm_allocate_page();
-  if (!frame)
+  bool pinned = swap_dup(id); // чтоб слот не отдали другому, пока читаем
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
+  if (!pinned)
     return false;
+
+  uint64_t frame = pmm_allocate_page_nozero();
+  if (!frame && vmm_swap_reclaim(1))
+    frame = pmm_allocate_page_nozero();
+  if (!frame)
+  {
+    swap_free(id);
+    return false;
+  }
   if (!swap_read(id, pmm_physical_to_virtual(frame)))
   {
     pmm_free_page(frame);
+    swap_free(id);
     klogf(KLOG_ERROR, "swap: read slot %u failed", id);
     return false;
   }
-  *slot = (frame & PAGE_ADDRESS_MASK) | VMM_PAGE_PRESENT |
-          (entry & SWAP_ENTRY_KEEP);
+
+  irq_flags = spin_lock_irqsave(&vmm_lock);
+  slot = user_slot_locked(address_space, virtual_address);
+  bool installed = slot && *slot == entry;
+  if (installed)
+    *slot = (frame & PAGE_ADDRESS_MASK) | VMM_PAGE_PRESENT | VMM_PAGE_ACCESSED |
+            (entry & SWAP_ENTRY_KEEP);
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
+  if (installed)
+    swap_free(id);
+  else
+    pmm_free_page(frame);
   swap_free(id);
   return true;
 }
 
-static bool swap_out_one_locked(void)
+static enum swap_pick swap_pick_locked(struct swap_victim *victim)
 {
-  if (!swap_enabled() || swap_pause_count || !vmm_space_count)
-    return false;
-  for (uint32_t budget = 8192; budget; budget--)
+  if (!swap_enabled() ||
+      __atomic_load_n(&swap_pause_count, __ATOMIC_ACQUIRE) || !vmm_space_count)
+    return SWAP_PICK_STOP;
+  for (uint32_t budget = SWAP_SCAN_BUDGET; budget; budget--)
   {
     if (swap_cursor_space >= vmm_space_count)
     {
       swap_cursor_space = 0;
       swap_cursor_address = 0;
+      swap_cursor_laps++;
     }
     if (swap_cursor_address >= USER_TOP)
     {
@@ -746,40 +918,99 @@ static bool swap_out_one_locked(void)
       continue;
     if (entry & VMM_PAGE_ACCESSED)
     {
-      *slot = entry & ~VMM_PAGE_ACCESSED;
+      __atomic_fetch_and(slot, ~VMM_PAGE_ACCESSED, __ATOMIC_ACQ_REL);
       continue;
     }
     uint32_t id = swap_alloc();
     if (!id)
-      return false;
-    *slot = VMM_PAGE_SWAPENT | ((uint64_t)id << 12) | (entry & SWAP_ENTRY_KEEP);
+      return SWAP_PICK_STOP;
+    if (!pmm_frame_ref(frame))
+    {
+      swap_free(id);
+      continue;
+    }
+    entry = __atomic_and_fetch(slot, ~VMM_PAGE_DIRTY, __ATOMIC_ACQ_REL);
     arch_tlb_flush_page(address);
     tlb_flush_space(address_space, address);
-    if (!swap_write(id, pmm_physical_to_virtual(frame)))
-    {
-      *slot = entry;
-      swap_free(id);
-      klogf(KLOG_ERROR, "swap: write slot %u failed", id);
-      return false;
-    }
-    pmm_free_page(frame);
-    return true;
+    *victim = (struct swap_victim){address_space, address, entry, id};
+    return SWAP_PICK_FOUND;
   }
-  return false;
+  return SWAP_PICK_AGAIN;
+}
+
+/* Копия на диске готова. Меняем запись, только если страница та же самая и в
+ * неё никто не писал.
+ */
+static bool swap_commit_locked(const struct swap_victim *victim)
+{
+  if (__atomic_load_n(&swap_pause_count, __ATOMIC_ACQUIRE) ||
+      !space_registered(victim->address_space))
+    return false;
+  uint64_t *slot = user_slot_locked(victim->address_space, victim->address);
+  if (!slot)
+    return false;
+  uint64_t expected = victim->entry & ~VMM_PAGE_ACCESSED;
+  uint64_t entry = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+  uint64_t swapped = VMM_PAGE_SWAPENT | ((uint64_t)victim->id << 12) |
+                     (victim->entry & SWAP_ENTRY_KEEP);
+  do
+  {
+    if ((entry & ~VMM_PAGE_ACCESSED) != expected)
+      return false;
+  } while (!__atomic_compare_exchange_n(slot, &entry, swapped, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+  arch_tlb_flush_page(victim->address);
+  tlb_flush_space(victim->address_space, victim->address);
+  return true;
 }
 
 uint32_t vmm_swap_reclaim(uint32_t want_pages)
 {
   uint32_t done = 0;
+  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  uint64_t first_lap = swap_cursor_laps;
   while (done < want_pages)
   {
-    uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
-    bool ok = swap_out_one_locked();
-    spin_unlock_irqrestore(&vmm_lock, irq_flags);
-    if (!ok)
+    struct swap_victim victim;
+    enum swap_pick pick = swap_pick_locked(&victim);
+    /* Первый круг только снимает ACCESSED, поэтому сдаёмся после двух полных */
+    if (pick == SWAP_PICK_STOP || swap_cursor_laps - first_lap > 2)
+    {
+      if (pick == SWAP_PICK_FOUND)
+      {
+        swap_free(victim.id);
+        pmm_free_page(victim.entry & PAGE_ADDRESS_MASK);
+      }
       break;
-    done++;
+    }
+    spin_unlock_irqrestore(&vmm_lock, irq_flags);
+    if (pick == SWAP_PICK_AGAIN)
+    {
+      irq_flags = spin_lock_irqsave(&vmm_lock);
+      continue;
+    }
+
+    uint64_t frame = victim.entry & PAGE_ADDRESS_MASK;
+    bool written = swap_write(victim.id, pmm_physical_to_virtual(frame));
+    irq_flags = spin_lock_irqsave(&vmm_lock);
+    bool evicted = written && swap_commit_locked(&victim);
+    if (evicted)
+    {
+      pmm_free_page(frame); // ссылка, которую держала таблица страниц
+      done++;
+    }
+    else
+    {
+      swap_free(victim.id);
+    }
+    pmm_free_page(frame); // наша
+    if (!written)
+    {
+      klogf(KLOG_ERROR, "swap: write slot %u failed", victim.id);
+      break;
+    }
   }
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
   return done;
 }
 
@@ -791,4 +1022,167 @@ void vmm_swap_pause(void)
 void vmm_swap_resume(void)
 {
   __atomic_sub_fetch(&swap_pause_count, 1, __ATOMIC_ACQ_REL);
+}
+
+/*
+ * Виртуальные диапазоны ядра под страницы, которые лежат в физике где попало
+ * (kvmap). Берём один пустой PML4-слот в ядерной половине и создаём его
+ * ЗАРАНЕЕ, пока ни один процесс не клонировал корень: новые адресные
+ * пространства копируют PML4 целиком, так что PDPT у всех общий и всё, что мы
+ * потом намапим снизу, видят все. Дальше аллокатор: bump-указатель плюс
+ * список свободных кусков (kmalloc, без статических лимитов).
+ */
+struct kvmap_hole
+{
+  uint64_t start;
+  uint64_t pages;
+  struct kvmap_hole *next;
+};
+
+static spinlock_t kvmap_lock = SPINLOCK_INIT;
+static uint64_t kvmap_base, kvmap_cursor, kvmap_end;
+static struct kvmap_hole *kvmap_holes;
+
+static void kvmap_init(void)
+{
+  uint64_t *pml4 = (uint64_t *)pmm_physical_to_virtual(kernel_address_space);
+  for (uint64_t index = 510; index > 256; index--)
+  {
+    if (pml4[index] & VMM_PAGE_PRESENT)
+      continue;
+    uint64_t table = pmm_allocate_page();
+    if (!table)
+      break;
+    pml4[index] = table | VMM_PAGE_PRESENT | VMM_PAGE_WRITABLE;
+    kvmap_base = 0xFFFF000000000000ULL | (index << 39);
+    kvmap_cursor = kvmap_base;
+    kvmap_end = kvmap_base + (1ULL << 39);
+    return;
+  }
+  klogf(KLOG_ERROR, "vmm: kvmap region unavailable%s", "");
+}
+
+static uint64_t kvmap_range_get(uint64_t pages)
+{
+  uint64_t irq_flags = spin_lock_irqsave(&kvmap_lock);
+  uint64_t result = 0;
+  for (struct kvmap_hole **link = &kvmap_holes; *link; link = &(*link)->next)
+  {
+    struct kvmap_hole *hole = *link;
+    if (hole->pages < pages)
+      continue;
+    result = hole->start;
+    hole->start += pages * PMM_PAGE_SIZE;
+    hole->pages -= pages;
+    if (!hole->pages)
+    {
+      *link = hole->next;
+      spin_unlock_irqrestore(&kvmap_lock, irq_flags);
+      kfree(hole);
+      return result;
+    }
+    break;
+  }
+  if (!result && kvmap_cursor && pages <= (kvmap_end - kvmap_cursor) / PMM_PAGE_SIZE)
+  {
+    result = kvmap_cursor;
+    kvmap_cursor += pages * PMM_PAGE_SIZE;
+  }
+  spin_unlock_irqrestore(&kvmap_lock, irq_flags);
+  return result;
+}
+
+static void kvmap_range_put(uint64_t start, uint64_t pages)
+{
+  struct kvmap_hole *node = kmalloc(sizeof(*node));
+  uint64_t irq_flags = spin_lock_irqsave(&kvmap_lock);
+  if (start + pages * PMM_PAGE_SIZE == kvmap_cursor)
+  {
+    kvmap_cursor = start; // хвост просто возвращаем указателю
+    spin_unlock_irqrestore(&kvmap_lock, irq_flags);
+    kfree(node);
+    return;
+  }
+  if (!node)
+  {
+    // памяти на запись о дырке нет: виртуальный кусок теряем, это не страшно
+    spin_unlock_irqrestore(&kvmap_lock, irq_flags);
+    return;
+  }
+  node->start = start;
+  node->pages = pages;
+  node->next = kvmap_holes;
+  kvmap_holes = node;
+  spin_unlock_irqrestore(&kvmap_lock, irq_flags);
+}
+
+// Снимает отображение и отдаёт кадры. Страницы, которых нет, пропускает.
+static void kvmap_unmap(uint64_t start, uint64_t pages)
+{
+  uint64_t frames[64];
+  uint64_t done = 0;
+  while (done < pages)
+  {
+    uint64_t held = 0;
+    uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+    while (done < pages && held < 64)
+    {
+      uint64_t address = start + done * PMM_PAGE_SIZE;
+      uint64_t *slot = arch_mmu_walk(kernel_address_space, address, false, 0);
+      if (slot && (*slot & VMM_PAGE_PRESENT))
+      {
+        frames[held++] = *slot & PAGE_ADDRESS_MASK;
+        *slot = 0;
+        arch_tlb_flush_page(address);
+      }
+      done++;
+    }
+    if (held)
+      smp_tlb_shootdown(); // другие ядра не должны видеть старые кадры
+    spin_unlock_irqrestore(&vmm_lock, irq_flags);
+    for (uint64_t i = 0; i < held; i++)
+      pmm_free_page(frames[i]);
+  }
+}
+
+void *kvmap_alloc(uint64_t pages)
+{
+  if (!pages)
+    return 0;
+  uint64_t start = kvmap_range_get(pages);
+  if (!start)
+    return 0;
+  uint64_t mapped = 0;
+  while (mapped < pages)
+  {
+    // страницы берём по одной и без vmm_lock: pmm сам себя запирает
+    uint64_t frame = pmm_allocate_page();
+    bool ok = frame != 0;
+    if (ok)
+    {
+      uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+      ok = vmm_map_page_locked(kernel_address_space,
+                               start + mapped * PMM_PAGE_SIZE, frame,
+                               VMM_PAGE_WRITABLE | VMM_PAGE_NX);
+      spin_unlock_irqrestore(&vmm_lock, irq_flags);
+      if (!ok)
+        pmm_free_page(frame);
+    }
+    if (!ok)
+    {
+      kvmap_unmap(start, mapped);
+      kvmap_range_put(start, pages);
+      return 0;
+    }
+    mapped++;
+  }
+  return (void *)(uintptr_t)start;
+}
+
+void kvmap_free(void *address, uint64_t pages)
+{
+  if (!address || !pages)
+    return;
+  kvmap_unmap((uint64_t)(uintptr_t)address, pages);
+  kvmap_range_put((uint64_t)(uintptr_t)address, pages);
 }

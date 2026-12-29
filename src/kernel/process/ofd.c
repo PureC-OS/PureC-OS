@@ -9,6 +9,7 @@
 #include "../../fs/vfs/vfs.h"
 #include "../../lib/string.h"
 #include "../ipc/evfd.h"
+#include "../ipc/flock.h"
 #include "../ipc/pipe.h"
 #include "../ipc/unix.h"
 #include "../../mm/shm.h"
@@ -168,6 +169,8 @@ void ofd_release(int32_t index)
     if (--table[index].refs == 0)
     {
       dropped = table[index];
+      if (dropped.kind == OFD_FILE)
+        flock_release(index);
       table[index].kind = OFD_FREE;
     }
   }
@@ -513,13 +516,15 @@ uint64_t ofd_poll_generation(int32_t index)
   switch (o.kind)
   {
   case OFD_PIPE:
-    return o.write_end ? 0 : pipe_generation(o.object);
+    return pipe_generation(o.object);
   case OFD_PTY:
     return pty_generation(o.object);
   case OFD_INPUT:
     return inputdev_generation();
   case OFD_UNIX:
     return unix_generation(o.object);
+  case OFD_SOCKET:
+    return sock_poll_generation(o.object);
   case OFD_EVENT:
     return evfd_generation(o.object);
   default:

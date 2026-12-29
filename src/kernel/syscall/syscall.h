@@ -21,6 +21,19 @@
 #define FD_CTL_DUPFD_CLOEXEC 5
 #define FD_CTL_GETFL 6
 #define FD_CTL_SETFL 7
+#define FD_CTL_ADD_SEALS 8
+#define FD_CTL_GET_SEALS 9
+
+#define KMFD_CLOEXEC 1U
+#define KMFD_ALLOW_SEALING 2U
+#define KSEAL_SEAL 1U
+#define KSEAL_SHRINK 2U
+#define KSEAL_GROW 4U
+
+#define KLOCK_SH 1
+#define KLOCK_EX 2
+#define KLOCK_NB 4
+#define KLOCK_UN 8
 
 #define FD_KIND_CONSOLE 0
 #define FD_KIND_FILE 1
@@ -196,6 +209,28 @@ struct kernel_stack {
   int32_t flags;
   int32_t reserved;
   uint64_t size;
+};
+
+#define KSEGV_MAPERR 1
+#define KSEGV_ACCERR 2
+#define KBUS_ADRALN 1
+#define KBUS_ADRERR 2
+#define KFPE_INTDIV 1
+#define KILL_ILLOPC 1
+
+struct ksiginfo {
+  int32_t signo;
+  int32_t code;
+  uint64_t address;
+  int32_t pid;
+  uint32_t uid;
+  int32_t status;
+  int32_t reserved;
+};
+
+struct ksignalfd_siginfo {
+  uint32_t signo;
+  uint32_t reserved[31];
 };
 
 struct ksigaction {

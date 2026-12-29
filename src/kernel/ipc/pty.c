@@ -569,6 +569,8 @@ int64_t pty_ioctl(int32_t id, bool master, uint32_t request, uint64_t argument)
         return -KERR_BADF;
     }
     int64_t rc = 0;
+    bool resized = false;
+    uint32_t fg_pid = 0;
     switch (request) {
     case TTY_TCGETS:
         *(struct tty_termios *)ptr = p->termios;
@@ -596,7 +598,9 @@ int64_t pty_ioctl(int32_t id, bool master, uint32_t request, uint64_t argument)
         *(struct tty_winsize *)ptr = p->winsize;
         break;
     case TTY_TIOCSWINSZ:
+        resized = memcmp(&p->winsize, ptr, sizeof(p->winsize)) != 0;
         p->winsize = *(const struct tty_winsize *)ptr;
+        fg_pid = p->fg_pid;
         break;
     case TTY_FIONREAD:
         *(int32_t *)ptr = (int32_t)(master ? p->out.count : p->in.count);
@@ -622,6 +626,8 @@ int64_t pty_ioctl(int32_t id, bool master, uint32_t request, uint64_t argument)
         request == TTY_TCSETSF || request == TTY_TCFLSH)
         pty_wake(id);
     mutex_unlock(&pty_mutex);
+    if (resized)
+        signal_foreground(id, SIGWINCH, fg_pid);
     return rc;
 }
 

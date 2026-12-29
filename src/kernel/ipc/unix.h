@@ -7,7 +7,7 @@ struct wait_set;
 
 #define UNIX_TYPE_STREAM 1
 #define UNIX_PATH_MAX 108
-#define UNIX_FDS_PER_MESSAGE 16
+#define UNIX_FDS_PER_MESSAGE 253
 
 #define UNIX_MSG_PEEK 0x2U
 #define UNIX_MSG_DONTWAIT 0x40U

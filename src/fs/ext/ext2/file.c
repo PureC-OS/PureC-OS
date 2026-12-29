@@ -428,55 +428,34 @@ static int32_t ext2_write_data(struct ext2_volume *vol, uint32_t ino, const uint
     return ext2_write_inode(vol, ino, ib) ? (int32_t)size : -1;
 }
 
-static int32_t ext2_create_file_internal(struct ext2_volume *vol, const char *path)
+/* "/a/b/c" -> "/a/b" и "c". Не влезло или имени нет: false. */
+static bool split_parent(const char *path, char *parent, uint32_t parent_size, char *base, uint32_t base_size)
 {
-    const char *p = path;
-    while (*p == '/')
-        p++;
-    if (!*p)
-        return -3;
-    char parent[256] = {0}, base[64] = {0};
+    while (*path == '/')
+        path++;
     const char *slash = 0;
-    for (const char *t = p; *t; t++)
+    for (const char *t = path; *t; t++)
         if (*t == '/')
             slash = t;
-    if (slash)
-    {
-        uint32_t plen = slash - p;
-        if (plen >= sizeof(parent))
-            return -3;
-        memcpy(parent, "/", 1);
-        memcpy(parent + 1, p, plen);
-        parent[plen + 1] = '\0';
-        const char *b = slash + 1;
-        uint32_t blen = strlen(b);
-        if (blen >= sizeof(base))
-            return -3;
-        memcpy(base, b, blen);
-    }
-    else
-    {
-        parent[0] = '/';
-        base[0] = '\0';
-        uint32_t blen = strlen(p);
-        if (blen >= sizeof(base))
-            return -3;
-        memcpy(base, p, blen);
-    }
+    const char *name = slash ? slash + 1 : path;
+    uint32_t parent_length = slash ? (uint32_t)(slash - path) : 0;
+    uint32_t base_length = (uint32_t)strlen(name);
+    if (!base_length || base_length >= base_size || parent_length + 2 > parent_size)
+        return false;
+    parent[0] = '/';
+    memcpy(parent + 1, path, parent_length);
+    parent[parent_length + 1] = '\0';
+    memcpy(base, name, base_length + 1);
+    return true;
+}
+
+static int32_t ext2_create_file_internal(struct ext2_volume *vol, const char *path)
+{
+    char pardir[512], base[EXT2_NAME_MAX + 1];
+    if (!split_parent(path, pardir, sizeof(pardir), base, sizeof(base)))
+        return -3;
+    bool slash = pardir[1] != '\0';
     uint32_t par_ino;
-    char pardir[256];
-    if (slash)
-    {
-        uint32_t l = slash - p;
-        pardir[0] = '/';
-        memcpy(pardir + 1, p, l);
-        pardir[l + 1] = '\0';
-    }
-    else
-    {
-        pardir[0] = '/';
-        pardir[1] = '\0';
-    }
     if (slash)
     {
         int32_t st = ext2_dir_resolve(vol, pardir, &par_ino);
@@ -711,37 +690,9 @@ int32_t ext2_file_append(struct ext2_volume *vol, const char *path, const void *
 
 int32_t ext2_file_create_dir(struct ext2_volume *vol, const char *path)
 {
-    const char *p = path;
-    while (*p == '/')
-        p++;
-    if (!*p)
+    char pardir[512], base[EXT2_NAME_MAX + 1];
+    if (!split_parent(path, pardir, sizeof(pardir), base, sizeof(base)))
         return -3;
-    const char *slash = 0;
-    for (const char *t = p; *t; t++)
-        if (*t == '/')
-            slash = t;
-    char pardir[256], base[64] = {0};
-    if (slash)
-    {
-        uint32_t l = slash - p;
-        pardir[0] = '/';
-        memcpy(pardir + 1, p, l);
-        pardir[l + 1] = '\0';
-        const char *b = slash + 1;
-        uint32_t bl = strlen(b);
-        if (bl >= sizeof(base))
-            return -3;
-        memcpy(base, b, bl);
-    }
-    else
-    {
-        pardir[0] = '/';
-        pardir[1] = '\0';
-        uint32_t bl = strlen(p);
-        if (bl >= sizeof(base))
-            return -3;
-        memcpy(base, p, bl);
-    }
     uint32_t par;
     int32_t st = ext2_dir_resolve(vol, pardir, &par);
     if (st < 0)

@@ -369,6 +369,8 @@ int32_t udpe_sendto(int32_t id, const void *buffer, uint32_t length,
 {
   if (length > UDP_PAYLOAD_MAX_LENGTH)
     return -KERR_MSGSIZE;
+  uint8_t payload[UDP_PAYLOAD_MAX_LENGTH];
+  memcpy(payload, buffer, length);
   uint64_t flags = spin_lock_irqsave(&udpe_lock);
   struct udpe *e = get(id);
   if (!e)
@@ -418,7 +420,7 @@ int32_t udpe_sendto(int32_t id, const void *buffer, uint32_t length,
         .destination_address = address,
         .source_port = source_port,
         .destination_port = port,
-        .payload = (const uint8_t *)buffer,
+        .payload = payload,
         .payload_length = (uint16_t)length};
     udpe_deliver(&d);
     return (int32_t)length;
@@ -437,7 +439,7 @@ int32_t udpe_sendto(int32_t id, const void *buffer, uint32_t length,
   {
     enum ipv4_send_result result =
         udp_send_from(device, source, address, source_port, port,
-                      (const uint8_t *)buffer, (uint16_t)length);
+                      payload, (uint16_t)length);
     if (result == IPV4_SEND_OK)
       return (int32_t)length;
     if (timer_ticks() >= deadline)

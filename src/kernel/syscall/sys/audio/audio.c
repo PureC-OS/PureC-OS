@@ -189,7 +189,6 @@ long sys_audio_stop_tone(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
 long sys_audio_pcm_push(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
          uint64_t a5, uint64_t a6)
 {
-  (void)a3;
   (void)a4;
   (void)a5;
   (void)a6;
@@ -202,9 +201,10 @@ long sys_audio_pcm_push(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   const int16_t *samples = (const int16_t *)(uintptr_t)a1;
   if (frames > 4096)
     return -1;
-  if (!readable(samples, (uint64_t)frames * 2U))
+  bool stereo44 = a3 == 1;
+  if (!readable(samples, (uint64_t)frames * (stereo44 ? 4U : 2U)))
     return -1;
-  return audio_pcm_push(samples, frames);
+  return audio_pcm_push(samples, frames, stereo44);
 }
 
 long sys_audio_pcm_start(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
@@ -242,7 +242,7 @@ long sys_audio_update(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   (void)a5;
   (void)a6;
   audio_update();
-  return 0;
+  return audio_pcm_queued();
 }
 
 long sys_audio_select_output_device(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,

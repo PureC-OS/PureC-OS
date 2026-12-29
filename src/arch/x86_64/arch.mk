@@ -30,4 +30,5 @@ ARCH_ASM_SOURCES := \
 	arch/x86_64/smp.asm \
 	arch/x86_64/scheduler.asm \
 	arch/x86_64/user.asm \
+	arch/x86_64/mem.asm \
 	arch/x86_64/entry/entry_64.asm

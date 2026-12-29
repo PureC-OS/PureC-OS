@@ -5,6 +5,7 @@
 
 #define PROCESS_FD_COUNT 1024
 #define PROCESS_CWD_CAPACITY 256
+#define PROCESS_EXE_CAPACITY 512
 #define PROCESS_FD_CLOEXEC 1
 #define FD_PIPE_BASE 0x40000000
 #define PROCESS_COMMAND_LINE_CAPACITY 256
@@ -77,6 +78,7 @@ struct process
   uint64_t fork_frame[22];
   uint8_t fd_flags[PROCESS_FD_COUNT];
   char cwd[PROCESS_CWD_CAPACITY];
+  char exe[PROCESS_EXE_CAPACITY];
   uint64_t stack_limit;
   uint64_t stack_low;
   int32_t term_signal;
@@ -94,6 +96,7 @@ struct process
   struct syscall_regs *syscall_regs;
   struct nsproxy *nsproxy;
   struct process_itimer *itimer;
+  uint32_t absorbing;
   uint64_t oom_pages; // сколько страниц на нём записано, крутит oom.c
 };
 
@@ -109,6 +112,10 @@ int32_t process_spawn_service(void (*entry)(void *arg), void *arg,
 const char *process_last_spawn_error(void);
 struct syscall_regs;
 int32_t process_fork(const struct syscall_regs *regs);
+void process_fault_begin(void);
+bool process_fault_finish(void);
+bool process_absorb_fault(uint64_t address, uint64_t error);
+void process_prepare_cow(uint64_t address, uint64_t error);
 int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags);
 struct nsproxy *process_nsproxy_get_current(void);
 int32_t process_ns_unshare(uint32_t flags);
@@ -117,11 +124,13 @@ struct ns_common *process_ns_get(uint32_t pid, uint32_t type);
 int32_t process_waitpid(int32_t pid, int32_t *status, uint32_t options);
 int32_t process_execve(struct syscall_regs *regs, const char *path,
                        const char *const *argv, const char *const *envp);
+int32_t process_exec_check(const char *resolved);
 int32_t process_resolve_path(const char *path, char *out, uint32_t capacity);
 int32_t process_chdir(const char *path);
 int32_t process_getcwd(char *buffer, uint32_t capacity);
 bool process_handle_stack_fault(uint64_t address);
 bool process_handle_lazy_fault(uint64_t address, uint64_t error);
+bool process_fault_past_object(uint64_t address);
 void process_exit_signal(int32_t signal) __attribute__((noreturn));
 int32_t process_wait(uint32_t pid, int32_t *status, bool nohang);
 struct process *process_current(void);
@@ -188,6 +197,18 @@ uint32_t process_pids_with_stdin(bool (*match)(int32_t object, void *ctx), void 
                                  uint32_t capacity);
 struct oom_candidate;
 void process_oom_select(struct oom_candidate *best);
+
+#define PROCESS_OOM_EVENTS 16
+#define PROCESS_OOM_PARENTS 8
+struct process_oom_event
+{
+  uint32_t seq;
+  uint32_t pid;
+  uint32_t parents[PROCESS_OOM_PARENTS];
+  char name[32];
+};
+/* Последние убитые за память, от старых к новым. Возвращает сколько записал */
+uint32_t process_oom_events(struct process_oom_event *out, uint32_t capacity);
 uint32_t process_oom_kill(uint32_t pid);
 struct process_proc_info {
   uint32_t uid;
@@ -200,6 +221,7 @@ struct process_proc_info {
   char cwd[PROCESS_CWD_CAPACITY];
 };
 
+bool process_exe_get(uint32_t pid, char *out, uint32_t capacity);
 bool process_proc_info_get(uint32_t pid, struct process_proc_info *out);
 bool process_socket_owner(int32_t sock_id, uint32_t *pid, uint32_t *uid,
                           uint32_t *fd, char *name, uint32_t capacity);

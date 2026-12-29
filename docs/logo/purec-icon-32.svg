@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8ff3f8"/><stop offset="1" stop-color="#3ee6f0"/></linearGradient>
+<filter id="gl" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><rect width="256" height="256" rx="56" fill="#150e26"/>
+<g stroke="#a66cff" stroke-width="14" stroke-linecap="round"><line x1="108" y1="42" x2="108" y2="68"/><line x1="108" y1="188" x2="108" y2="214"/><line x1="42" y1="108" x2="68" y2="108"/><line x1="188" y1="108" x2="214" y2="108"/><line x1="148" y1="42" x2="148" y2="68"/><line x1="148" y1="188" x2="148" y2="214"/><line x1="42" y1="148" x2="68" y2="148"/><line x1="188" y1="148" x2="214" y2="148"/></g>
+<rect x="68" y="68" width="120" height="120" rx="24" stroke="#a66cff" stroke-width="13" fill="#1f1438"/>
+<path d="M151 103 A35 35 0 1 0 151 153" stroke="url(#cg)" stroke-width="22" stroke-linecap="round" fill="none" filter="url(#gl)"/></svg>

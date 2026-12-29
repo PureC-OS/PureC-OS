@@ -1,6 +1,7 @@
 #include "panic_screen.h"
 #include "../../../../drivers/display/gop/include/gop.h"
 #include "panic_qr.h"
+#include "zaebysh.h"
 #include <stddef.h>
 
 extern const uint8_t vt_font_8x16[256][16];
@@ -83,6 +84,33 @@ static void glyph(uint32_t x, uint32_t y, unsigned char c)
   }
 }
 
+/* Заёбыш помер. Лежит над QR-кодом по центру, если там вообще есть место
+ * Соседние точки одного цвета рисуем одним куском
+ */
+static void mascot(uint32_t box_x, uint32_t box_y, uint32_t box_dim)
+{
+  if (box_y < 2 * margin)
+    return;
+  uint32_t size = (box_y - 2 * margin) / ZAEBYSH_H;
+  if (size > box_dim / ZAEBYSH_W)
+    size = box_dim / ZAEBYSH_W;
+  if (size > 8 * scale)
+    size = 8 * scale;
+  if (size < 2)
+    return;
+  uint32_t left = box_x + (box_dim - ZAEBYSH_W * size) / 2;
+  uint32_t top = box_y - margin - ZAEBYSH_H * size;
+  for (uint32_t y = 0; y < ZAEBYSH_H; y++)
+    for (uint32_t x = 0, run; x < ZAEBYSH_W; x += run)
+    {
+      char c = zaebysh_rows[y][x];
+      for (run = 1; x + run < ZAEBYSH_W && zaebysh_rows[y][x + run] == c;)
+        run++;
+      if (c != '.')
+        gop_draw_rect(left + x * size, top + y * size, run * size, size, zaebysh_color(c));
+    }
+}
+
 void pscr_begin(const struct panic_theme *theme)
 {
   active = false;
@@ -114,6 +142,7 @@ void pscr_begin(const struct panic_theme *theme)
   {
     col_right = screen_w - dim - 2 * margin;
     panic_qr_set_box(screen_w - margin - dim, (screen_h - dim) / 2, dim, TEXT_COLOR);
+    mascot(screen_w - margin - dim, (screen_h - dim) / 2, dim);
   }
   else
   {

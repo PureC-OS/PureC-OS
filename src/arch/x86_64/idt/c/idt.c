@@ -78,6 +78,7 @@ static void deliver_timer_signals(struct isr_regs *regs, uint64_t cs){
     if(!(p->sig_pending & ~p->sig_blocked)) return;
     scheduler_enter_kernel();
     signal_deliver((struct syscall_regs*)regs);
+    (void)process_fault_finish();
     scheduler_leave_kernel();
 }
 
@@ -208,10 +209,13 @@ bool arch_in_irq(void){
 
 int syscall_entry_c(struct syscall_regs *regs) {
     scheduler_enter_kernel();
+    process_fault_begin();
     int64_t ret = syscall_handler(regs);
+    if (process_fault_finish()) ret = -KERR_FAULT;
     regs->rax = (uint64_t)ret;
     process_thread_checkpoint();
     signal_deliver(regs);
+    (void)process_fault_finish();
     scheduler_leave_kernel();
     scheduler_resched_check();
     return regs->rcx == regs->rip && regs->r11 == regs->rflags &&
@@ -273,20 +277,30 @@ static void isr_dispatch(uint64_t vector, uint64_t err, uint64_t rip, uint64_t c
     }
     uint64_t cr2 = 0;
     if(vector == 14) __asm__ volatile("mov %%cr2, %0" : "=r"(cr2));
+    if(vector == 14) process_prepare_cow(cr2, err);
     if(vector == 14 && vmm_handle_cow_fault(process_current_address_space(), cr2, err)) return;
     if(vector == 14 && !(err & 1) && process_handle_lazy_fault(cr2, err)) return;
     if(vector == 14 && !(err & 1) && process_handle_stack_fault(cr2)) return;
+    if(vector == 14 && (cs & 3) == 0 && process_absorb_fault(cr2, err)) return;
     if((cs&3)==3 && process_current_is_user()){
         scheduler_enter_kernel();
         klogf(KLOG_ERROR,
               "process: pid=%d exception=%u rip=0x%llx cr2=0x%llx",
               process_current_pid(),(uint32_t)vector,rip,cr2);
         int32_t sig = SIGSEGV;
-        if(vector==0 || vector==16 || vector==19) sig = SIGFPE;
-        else if(vector==6) sig = SIGILL;
-        else if(vector==17) sig = SIGBUS;
+        int32_t code = 0;
+        uint64_t address = rip;
+        if(vector==0 || vector==16 || vector==19){ sig = SIGFPE; code = vector==0 ? KFPE_INTDIV : 0; }
+        else if(vector==6){ sig = SIGILL; code = KILL_ILLOPC; }
+        else if(vector==17){ sig = SIGBUS; code = KBUS_ADRALN; }
+        else if(vector==14){
+            address = cr2;
+            code = (err & 1) ? KSEGV_ACCERR : KSEGV_MAPERR;
+            if(process_fault_past_object(cr2)){ sig = SIGBUS; code = KBUS_ADRERR; }
+        }
         else if(vector==1 || vector==3) sig = SIGTRAP;
-        signal_fault(sig,(struct syscall_regs*)regs);
+        signal_fault(sig,(struct syscall_regs*)regs,code,address);
+        (void)process_fault_finish();
         scheduler_leave_kernel();
         return;
     }

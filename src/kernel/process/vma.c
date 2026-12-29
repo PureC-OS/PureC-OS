@@ -339,20 +339,6 @@ bool vma_lookup_shm(struct vma_table *table, uint64_t address, int32_t *shm,
   return found;
 }
 
-bool vma_range_has_shm(struct vma_table *table, uint64_t start, uint64_t end)
-{
-  if (!table)
-    return false;
-  uint64_t flags = spin_lock_irqsave(&table->lock);
-  bool found = false;
-  for (uint32_t i = vma_first_ending_after(table, start);
-       i < table->count && table->entries[i].start < end; i++)
-    if (table->entries[i].shm_tag)
-      found = true;
-  spin_unlock_irqrestore(&table->lock, flags);
-  return found;
-}
-
 bool vma_lookup(struct vma_table *table, uint64_t address, uint32_t *prot,
                 uint64_t *start, uint64_t *end)
 {

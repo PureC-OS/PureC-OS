@@ -7,7 +7,7 @@ struct process;
 struct file_stat_info;
 struct wait_set;
 
-int32_t fd_open(const char *path, uint32_t flags);
+int32_t fd_open(const char *path, uint32_t flags, uint32_t mode);
 int32_t fd_read(int32_t fd, void *buffer, uint32_t count);
 int32_t fd_write(int32_t fd, const void *buffer, uint32_t count);
 int64_t fd_seek(int32_t fd, int64_t offset, uint32_t whence);

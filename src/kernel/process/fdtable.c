@@ -208,7 +208,7 @@ static bool open_tty(const char *path, uint32_t flags, int32_t *result)
   return true;
 }
 
-int32_t fd_open(const char *path, uint32_t flags)
+int32_t fd_open(const char *path, uint32_t flags, uint32_t mode)
 {
   struct process *process = process_current();
   if (!process)
@@ -218,7 +218,16 @@ int32_t fd_open(const char *path, uint32_t flags)
     return tty;
   if (!filesystem_syscall_acquire())
     return -KERR_AGAIN;
+  /* O_CREAT с заданным mode: права ставим только если файл создали мы. */
+  bool fresh = false;
+  if ((flags & 0100U) && (mode & 07777U))
+  {
+    struct file_stat_info before;
+    fresh = vfs_stat(path, &before) < 0;
+  }
   int32_t handle = vfs_open_flags(path, flags);
+  if (handle >= 0 && fresh)
+    (void)vfs_chmod(path, (uint16_t)(mode & 07777U));
   filesystem_syscall_unlock();
   if (handle < 0)
     return kerr_from_vfs(handle);
@@ -467,6 +476,15 @@ int32_t fd_ctl(int32_t fd, uint32_t command, uint64_t argument)
     return ofd_flags_get(object);
   case FD_CTL_SETFL:
     return ofd_flags_set(object, (uint32_t)argument);
+  case FD_CTL_ADD_SEALS:
+  case FD_CTL_GET_SEALS:
+  {
+    int32_t shm = ofd_shm_id(object);
+    if (shm < 0)
+      return -KERR_INVAL;
+    return command == FD_CTL_GET_SEALS ? shm_seals_get(shm)
+                                       : shm_seals_add(shm, (uint32_t)argument);
+  }
   default:
     return -KERR_INVAL;
   }

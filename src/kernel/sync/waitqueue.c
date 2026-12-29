@@ -11,6 +11,12 @@ void wait_queue_init(struct wait_queue *queue)
   queue->lock = (spinlock_t)SPINLOCK_INIT;
   queue->head = 0;
   queue->tail = 0;
+  __atomic_add_fetch(&queue->wakes, 1, __ATOMIC_RELEASE);
+}
+
+uint64_t wait_queue_wakes(const struct wait_queue *queue)
+{
+  return __atomic_load_n(&queue->wakes, __ATOMIC_ACQUIRE);
 }
 
 void wait_entry_init(struct wait_entry *entry)
@@ -151,6 +157,7 @@ uint32_t wait_queue_wake_one_locked(struct wait_queue *queue)
 uint32_t wait_queue_wake_all_locked(struct wait_queue *queue)
 {
   uint32_t woken = 0;
+  __atomic_add_fetch(&queue->wakes, 1, __ATOMIC_RELEASE);
   while (queue->head)
   {
     wake_entry_locked(queue, queue->head);

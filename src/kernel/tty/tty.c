@@ -7,6 +7,7 @@
 #include "../sync/spinlock.h"
 #include "../sync/waitqueue.h"
 #include "../syscall/syscall.h"
+#include "../../lib/string.h"
 
 #define TTY_BUFFER 512
 #define TTY_DEFAULT_COLUMNS 80
@@ -295,18 +296,31 @@ int32_t tty_read(void *buffer, uint32_t count)
     tty_get_termios(&mode);
     uint32_t minimum = mode.cc[TTY_VMIN];
     uint32_t timeout_ms = (uint32_t)mode.cc[TTY_VTIME] * TTY_DECISECOND_MS;
-    uint64_t flags = spin_lock_irqsave(&tty_lock);
-    uint8_t byte;
-    uint64_t fed_at = first_feed_tick;
-    bool had_input = input_count != 0;
-    while (got < count && pop_locked(&byte))
+    uint8_t chunk[256];
+    uint32_t taken;
+    uint64_t fed_at = 0;
+    bool had_input = false;
+    do
     {
-      if (!translate_input(mode.iflag, &byte))
-        continue;
-      out[got++] = byte;
-      last = timer_ticks();
-    }
-    spin_unlock_irqrestore(&tty_lock, flags);
+      taken = 0;
+      uint8_t byte;
+      uint64_t flags = spin_lock_irqsave(&tty_lock);
+      if (!had_input && input_count)
+      {
+        had_input = true;
+        fed_at = first_feed_tick;
+      }
+      while (taken < sizeof(chunk) && got + taken < count && pop_locked(&byte))
+      {
+        if (!translate_input(mode.iflag, &byte))
+          continue;
+        chunk[taken++] = byte;
+        last = timer_ticks();
+      }
+      spin_unlock_irqrestore(&tty_lock, flags);
+      memcpy(out + got, chunk, taken);
+      got += taken;
+    } while (taken == sizeof(chunk) && got < count);
     uint64_t now = timer_ticks();
     if (had_input && now - fed_at >= TTY_LATENCY_REPORT_MS &&
         latency_reports < TTY_LATENCY_REPORT_LIMIT)

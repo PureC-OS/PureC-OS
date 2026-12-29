@@ -7,6 +7,7 @@
 #include "../../lib/string.h"
 #include "../config/dhcp.h"
 #include "../core/net_device.h"
+#include "../network/ipv4.h"
 #include "../transport/tcp.h"
 #include "../transport/udp_endpoint.h"
 #include "../../kernel/process/process.h"
@@ -199,6 +200,12 @@ int32_t sock_sendto(int32_t id, const void *buffer, uint32_t count,
                        target ? __builtin_bswap16(target->port_be) : 0);
 }
 
+bool sock_is_dgram(int32_t id)
+{
+    struct sock s;
+    return lookup(id, &s) && s.dgram;
+}
+
 int32_t sock_recvfrom(int32_t id, void *buffer, uint32_t count, bool nonblock,
                       uint32_t flags, struct sock_addr_in *source)
 {
@@ -342,6 +349,18 @@ int32_t sock_connect(int32_t id, const struct sock_addr_in *address,
     return map_error(err ? err : TCP_ERR_RESET, true, false);
 }
 
+static bool address_is_local(uint32_t address)
+{
+    for (uint32_t i = 0; i < net_device_count(); i++)
+    {
+        struct net_device *device = net_device_get(i);
+        struct ipv4_interface_config config;
+        if (device && ipv4_get_config(device, &config) && config.address == address)
+            return true;
+    }
+    return false;
+}
+
 int32_t sock_bind(int32_t id, const struct sock_addr_in *address)
 {
     struct sock s;
@@ -355,7 +374,10 @@ int32_t sock_bind(int32_t id, const struct sock_addr_in *address)
     if (s.dgram)
         return udpe_bind(s.udp, __builtin_bswap32(address->address_be), port,
                          s.reuse);
-    int32_t status = tcp_bind(s.tcp, port);
+    uint32_t host = __builtin_bswap32(address->address_be);
+    if (host && !address_is_local(host))
+        return -KERR_ADDRNOTAVAIL;
+    int32_t status = tcp_bind(s.tcp, host, port);
     return status == TCP_OK ? 0 : map_error(status, false, false);
 }
 
@@ -510,6 +532,13 @@ int32_t sock_shutdown(int32_t id, int32_t how)
     if (queue)
         wait_queue_wake_all(queue);
     return 0;
+}
+
+uint64_t sock_poll_generation(int32_t id)
+{
+    struct sock s;
+    struct wait_queue *queue = lookup(id, &s) ? sock_queue(&s) : 0;
+    return queue ? wait_queue_wakes(queue) : 0;
 }
 
 void sock_poll_register(int32_t id, struct wait_set *set)

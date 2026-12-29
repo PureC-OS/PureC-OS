@@ -41,6 +41,8 @@ struct __attribute__((packed)) kernel_epoll_event {
 int32_t evfd_eventfd_create(uint64_t initial, uint32_t flags);
 int32_t evfd_timerfd_create(int32_t clock_id);
 int32_t evfd_epoll_create(void);
+int32_t evfd_signalfd_create(uint64_t mask);
+int32_t evfd_signalfd_set(int32_t id, uint64_t mask);
 void evfd_release(int32_t id);
 int32_t evfd_read(int32_t id, void *buffer, uint32_t count, bool nonblock);
 int32_t evfd_write(int32_t id, const void *buffer, uint32_t count,

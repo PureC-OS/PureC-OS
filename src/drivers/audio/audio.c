@@ -1,8 +1,11 @@
 #include <arch/x86_64/include/portio.h>
 #include "audio.h"
 #include "audio_hda.h"
+#include <kernel/process/scheduler.h>
+#include <kernel/sync/spinlock.h>
 #include "../../kernel/core/system_info.h"
 #include "../../kernel/diagnostics/klog.h"
+#include "../../lib/string.h"
 
 #ifndef AUDIO_VERBOSE
 #define AUDIO_VERBOSE 0
@@ -33,26 +36,28 @@ struct audio_master_bus {
 #define AUDIO_TONE_FREQ_MAX_HZ 8000U
 #define AUDIO_TONE_MAX_DURATION_MS 5000U
 
-// Sampled SFX streaming: userspace pushes S16 mono frames at
-// PCM_SRC_RATE_HZ; the engine upsamples x2 to 44.1 kHz stereo into
-// the HDA DMA double buffer, refilling the played-out half from
-// audio_update() (LPIB-polled, no audio IRQ wired up yet).
-#define PCM_SRC_RATE_HZ 22050U
-#define PCM_HALF_STEREO_FRAMES 4096U
-#define PCM_HALF_MONO_FRAMES 2048U
-#define PCM_STAGE_FRAMES 24576U
+// PCM: программа кладёт кадры в pcm_stage, ядро дописывает их в кольцо DMA сразу
+// за позицией карты. Сыгранное затирается тишиной: опоздали с подкачкой, значит
+// будет пауза, а не заевшая пластинка.
+#define PCM_STAGE_FRAMES 49152U
 #define PCM_PUSH_MAX_FRAMES 4096U
-#define PCM_DRAIN_TAIL_MS 200U
-#define PCM_DMA_HALF_BYTES 16384U
+#define PCM_COPY_FRAMES 128U
+#define PCM_RING_GUARD 512U
+#define PCM_IDLE_STOP_MS 2000U
+#define PCM_POLL_MS 10U
 
-static int16_t pcm_stage[PCM_STAGE_FRAMES];
-static int16_t pcm_scratch[PCM_HALF_STEREO_FRAMES * 2];
+static int16_t pcm_stage[PCM_STAGE_FRAMES][2];
 static uint32_t pcm_read_idx;
 static uint32_t pcm_count;
+static int16_t pcm_last_mono;
 static bool pcm_eos;
 static bool pcm_playing;
-static uint8_t pcm_last_half;
-static uint64_t pcm_stop_at;
+static bool pcm_thread_alive;
+static uint32_t pcm_ring_pos;
+static uint32_t pcm_ring_queued;
+static uint64_t pcm_last_data_ms;
+static uint32_t pcm_underruns;
+static spinlock_t pcm_lock = SPINLOCK_INIT;
 
 static struct audio_master_bus master_bus;
 
@@ -163,55 +168,88 @@ void audio_play_tone(uint32_t frequency_hz, uint32_t duration_ms) {
 static void pcm_reset_locked(void) {
     pcm_read_idx = 0;
     pcm_count = 0;
+    pcm_last_mono = 0;
     pcm_eos = false;
     pcm_playing = false;
-    pcm_last_half = 0;
-    pcm_stop_at = 0;
+    pcm_ring_queued = 0;
 }
 
-static void pcm_fill_half(uint32_t half) {
-    uint32_t take = pcm_count >= PCM_HALF_MONO_FRAMES
-        ? PCM_HALF_MONO_FRAMES : pcm_count;
-    bool audible = !master_bus.muted && master_bus.volume != 0;
-    int32_t gain = (int32_t)master_bus.volume;
-    for (uint32_t i = 0; i < PCM_HALF_MONO_FRAMES; i++) {
-        int16_t sample = 0;
-        if (i < take) {
-            sample = pcm_stage[(pcm_read_idx + i) % PCM_STAGE_FRAMES];
-        }
-        int32_t scaled = audible ? ((int32_t)sample * gain) / 100 : 0;
-        if (scaled > 32767) scaled = 32767;
-        if (scaled < -32768) scaled = -32768;
-        pcm_scratch[i * 2] = (int16_t)scaled;
-        pcm_scratch[i * 2 + 1] = (int16_t)scaled;
+static void pcm_advance_locked(void) {
+    int16_t *ring = hda_pcm_ring();
+    uint32_t pos = hda_pcm_position() / 4U % HDA_RING_FRAMES;
+    uint32_t played = (pos + HDA_RING_FRAMES - pcm_ring_pos) % HDA_RING_FRAMES;
+    for (uint32_t i = 0; i < played; i++) {
+        uint32_t at = (pcm_ring_pos + i) % HDA_RING_FRAMES;
+        ring[at * 2] = 0;
+        ring[at * 2 + 1] = 0;
     }
-    pcm_read_idx = (pcm_read_idx + take) % PCM_STAGE_FRAMES;
-    pcm_count -= take;
-    hda_pcm_fill_half(half, pcm_scratch, PCM_HALF_STEREO_FRAMES);
+    pcm_ring_pos = pos;
+    if (pcm_ring_queued && played > pcm_ring_queued && !pcm_eos) {
+        pcm_underruns++;
+    }
+    pcm_ring_queued = played < pcm_ring_queued ? pcm_ring_queued - played : 0;
 }
 
-// Returns frames accepted, or negative: -1 invalid, -2 staging full,
-// -3 PCM backend not available (PC speaker cannot play samples).
-int32_t audio_pcm_push(const int16_t *samples, uint32_t frames) {
+static void pcm_feed_locked(void) {
+    int16_t *ring = hda_pcm_ring();
+    int32_t gain = master_bus.muted ? 0 : (int32_t)master_bus.volume;
+    if (pcm_count && pcm_ring_queued < PCM_RING_GUARD / 4U) {
+        pcm_ring_queued = PCM_RING_GUARD;
+    }
+    while (pcm_count && pcm_ring_queued < HDA_RING_FRAMES - PCM_RING_GUARD) {
+        uint32_t at = (pcm_ring_pos + pcm_ring_queued) % HDA_RING_FRAMES;
+        ring[at * 2] = (int16_t)(pcm_stage[pcm_read_idx][0] * gain / 100);
+        ring[at * 2 + 1] = (int16_t)(pcm_stage[pcm_read_idx][1] * gain / 100);
+        pcm_read_idx = (pcm_read_idx + 1U) % PCM_STAGE_FRAMES;
+        pcm_count--;
+        pcm_ring_queued++;
+    }
+}
+
+int32_t audio_pcm_push(const int16_t *samples, uint32_t frames, bool stereo44) {
     if (!samples || frames == 0 || frames > PCM_PUSH_MAX_FRAMES) {
         return -1;
     }
     if (!master_bus.pcm_ready) {
         return -3;
     }
-    uint32_t free = PCM_STAGE_FRAMES - pcm_count;
-    if (frames > free) {
-        klogf(KLOG_WARN, "audio: PCM push rejected reason=STAGING_FULL frames=%u free=%u",
-              frames, free);
-        return -2;
+    uint32_t channels = stereo44 ? 2U : 1U;
+    uint32_t factor = stereo44 ? 1U : 2U;
+    int16_t chunk[PCM_COPY_FRAMES * 2U];
+    uint32_t done = 0;
+    while (done < frames) {
+        uint32_t count = frames - done < PCM_COPY_FRAMES ? frames - done : PCM_COPY_FRAMES;
+        memcpy(chunk, samples + done * channels, count * channels * sizeof(chunk[0]));
+        uint64_t flags = spin_lock_irqsave(&pcm_lock);
+        uint32_t need = (done ? count : frames) * factor;
+        if (need > PCM_STAGE_FRAMES - pcm_count) {
+            spin_unlock_irqrestore(&pcm_lock, flags);
+            return done ? (int32_t)done : -2;
+        }
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t at = (pcm_read_idx + pcm_count) % PCM_STAGE_FRAMES;
+            if (stereo44) {
+                pcm_stage[at][0] = chunk[i * 2];
+                pcm_stage[at][1] = chunk[i * 2 + 1];
+            } else {
+                int16_t middle = (int16_t)(((int32_t)pcm_last_mono + chunk[i]) / 2);
+                pcm_last_mono = chunk[i];
+                pcm_stage[at][0] = middle;
+                pcm_stage[at][1] = middle;
+                at = (at + 1U) % PCM_STAGE_FRAMES;
+                pcm_stage[at][0] = chunk[i];
+                pcm_stage[at][1] = chunk[i];
+            }
+            pcm_count += factor;
+        }
+        pcm_last_data_ms = system_info_uptime_ms();
+        if (pcm_playing) {
+            pcm_advance_locked();
+            pcm_feed_locked();
+        }
+        spin_unlock_irqrestore(&pcm_lock, flags);
+        done += count;
     }
-    uint32_t write_idx = (pcm_read_idx + pcm_count) % PCM_STAGE_FRAMES;
-    for (uint32_t i = 0; i < frames; i++) {
-        pcm_stage[write_idx] = samples[i];
-        write_idx++;
-        if (write_idx >= PCM_STAGE_FRAMES) write_idx = 0;
-    }
-    pcm_count += frames;
     return (int32_t)frames;
 }
 
@@ -219,64 +257,99 @@ void audio_pcm_eos(void) {
     pcm_eos = true;
 }
 
+int32_t audio_pcm_queued(void) {
+    uint64_t flags = spin_lock_irqsave(&pcm_lock);
+    int32_t queued = pcm_playing ? (int32_t)(pcm_count + pcm_ring_queued) : -1;
+    spin_unlock_irqrestore(&pcm_lock, flags);
+    return queued;
+}
+
+static void audio_pcm_update(void) {
+    uint64_t flags = spin_lock_irqsave(&pcm_lock);
+    if (pcm_playing) {
+        pcm_advance_locked();
+        pcm_feed_locked();
+        bool empty = pcm_count == 0 && pcm_ring_queued == 0;
+        if (empty && (pcm_eos || system_info_uptime_ms() - pcm_last_data_ms > PCM_IDLE_STOP_MS)) {
+            hda_pcm_stop();
+            pcm_reset_locked();
+        }
+    }
+    spin_unlock_irqrestore(&pcm_lock, flags);
+}
+
+// Живёт, пока играет звук. Без него убитая посреди звука программа оставила бы
+// карту крутить последний кусок кольца до бесконечности.
+static void pcm_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+        audio_pcm_update();
+        uint64_t flags = spin_lock_irqsave(&pcm_lock);
+        bool playing = pcm_playing;
+        if (!playing) {
+            pcm_thread_alive = false;
+        }
+        spin_unlock_irqrestore(&pcm_lock, flags);
+        if (!playing) {
+            scheduler_exit();
+            return;
+        }
+        scheduler_sleep(PCM_POLL_MS);
+    }
+}
+
 bool audio_pcm_start(void) {
-    bool eos = pcm_eos;
     stop_test_sound();
     audio_stop_tone();
-    audio_pcm_stop_stream();
-    pcm_eos = eos;
     if (!master_bus.pcm_ready) {
         klog(KLOG_WARN, "audio: PCM start rejected reason=PCM_NOT_READY");
         return false;
     }
+    uint64_t flags = spin_lock_irqsave(&pcm_lock);
+    hda_pcm_stop();
+    pcm_playing = false;
     if (pcm_count == 0) {
+        spin_unlock_irqrestore(&pcm_lock, flags);
         klog(KLOG_WARN, "audio: PCM start rejected reason=EMPTY_STAGE");
         return false;
     }
-    pcm_fill_half(0);
-    pcm_fill_half(1);
-    pcm_last_half = 0;
-    pcm_stop_at = 0;
-    if (!hda_pcm_start()) {
+    memset(hda_pcm_ring(), 0, HDA_RING_FRAMES * 4U);
+    if (!hda_pcm_prepare()) {
         pcm_reset_locked();
+        spin_unlock_irqrestore(&pcm_lock, flags);
+        klog(KLOG_ERROR, "audio: PCM stream reset failed");
         return false;
     }
-    pcm_playing = true;
-    audio_dbgf("audio: PCM stream start staged=%u eos=%u",
-          pcm_count, pcm_eos ? 1 : 0);
-    return true;
+    pcm_ring_pos = hda_pcm_position() / 4U % HDA_RING_FRAMES;
+    pcm_ring_queued = 0;
+    pcm_last_data_ms = system_info_uptime_ms();
+    pcm_feed_locked();
+    pcm_underruns = 0;
+    pcm_playing = hda_pcm_start();
+    if (!pcm_playing) {
+        pcm_reset_locked();
+    }
+    bool started = pcm_playing;
+    bool spawn = started && !pcm_thread_alive;
+    if (spawn) {
+        pcm_thread_alive = true;
+    }
+    spin_unlock_irqrestore(&pcm_lock, flags);
+    if (spawn && scheduler_create_thread(pcm_thread, 0, "audio", 3, -1) < 0) {
+        klog(KLOG_WARN, "audio: cannot start the PCM thread");
+        pcm_thread_alive = false;
+    }
+    return started;
 }
 
 void audio_pcm_stop_stream(void) {
-    if (pcm_playing) {
-        audio_dbg("audio: PCM stream stop");
-    }
+    uint64_t flags = spin_lock_irqsave(&pcm_lock);
+    uint32_t underruns = pcm_playing ? pcm_underruns : 0;
     hda_pcm_stop();
     pcm_reset_locked();
-}
-
-static void audio_pcm_update(void) {
-    if (!pcm_playing) {
-        return;
-    }
-    if (master_bus.muted || master_bus.volume == 0) {
-        // Keep timing: refill path already outputs silence.
-    }
-    uint32_t lpib = hda_pcm_position();
-    uint8_t current_half = (lpib < PCM_DMA_HALF_BYTES) ? 0 : 1;
-    if (current_half != pcm_last_half) {
-        pcm_fill_half(pcm_last_half);
-        pcm_last_half = current_half;
-    }
-    if (pcm_eos && pcm_count == 0) {
-        uint64_t now = system_info_uptime_ms();
-        if (pcm_stop_at == 0) {
-            pcm_stop_at = now + PCM_DRAIN_TAIL_MS;
-        } else if (now >= pcm_stop_at) {
-            audio_dbg("audio: PCM stream drained");
-            hda_pcm_stop();
-            pcm_reset_locked();
-        }
+    spin_unlock_irqrestore(&pcm_lock, flags);
+    if (underruns) {
+        klogf(KLOG_INFO, "audio: PCM stream had %u underruns", underruns);
     }
 }
 

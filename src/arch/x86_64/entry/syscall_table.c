@@ -217,4 +217,6 @@ const sys_call_ptr_t sys_call_table[SYS_NR] = {
     [SYS_SETITIMER] = sys_setitimer,
     [SYS_GETITIMER] = sys_getitimer,
     [SYS_ROOT_RETRY] = sys_root_retry,
+    [SYS_SIGNALFD] = sys_signalfd,
+    [SYS_FLOCK] = sys_flock,
 };

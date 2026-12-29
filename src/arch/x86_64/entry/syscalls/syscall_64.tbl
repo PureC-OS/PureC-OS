@@ -239,3 +239,5 @@
 238	common	setitimer	sys_setitimer
 239	common	getitimer	sys_getitimer
 240	common	root_retry	sys_root_retry
+241	common	signalfd	sys_signalfd
+242	common	flock	sys_flock

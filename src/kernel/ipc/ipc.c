@@ -25,8 +25,8 @@ static struct ipc_mbox *mbox_get(struct process *process, bool create)
   return process->ipc_mailbox;
 }
 
-static int32_t recv_locked(struct process *self, uint32_t *from,
-                           void *buffer, uint32_t capacity)
+static int32_t recv_locked(struct process *self, uint32_t capacity,
+                           struct ipc_msg **taken)
 {
   struct ipc_mbox *box = self->ipc_mailbox;
   if (!box || !box->head)
@@ -34,16 +34,12 @@ static int32_t recv_locked(struct process *self, uint32_t *from,
   struct ipc_msg *msg = box->head;
   if (msg->size > capacity)
     return IPC_ERR_TOO_SMALL;
-  memcpy(buffer, msg->data, msg->size);
-  if (from)
-    *from = msg->from;
-  int32_t got = (int32_t)msg->size;
   box->head = msg->next;
   if (!box->head)
     box->tail = NULL;
   box->count--;
-  kfree(msg);
-  return got;
+  *taken = msg;
+  return (int32_t)msg->size;
 }
 
 int32_t ipc_send(uint32_t dest_pid, const void *data, uint32_t size)
@@ -53,12 +49,21 @@ int32_t ipc_send(uint32_t dest_pid, const void *data, uint32_t size)
   if (!process_has_capability(PROCESS_CAP_NET_ADMIN))
     return IPC_ERR_INVALID;
   struct process *self = process_current();
+  struct ipc_msg *msg =
+      (struct ipc_msg *)kzalloc(sizeof(struct ipc_msg) + size);
+  if (!msg)
+    return IPC_ERR_FULL;
+  msg->next = NULL;
+  msg->from = self ? self->pid : 0;
+  msg->size = size;
+  memcpy(msg->data, data, size);
   process_table_lock();
   struct process *target = process_lookup_by_pid(dest_pid);
   if (!target || target->state == PROCESS_EXITED ||
       target->state == PROCESS_FREE)
   {
     process_table_unlock();
+    kfree(msg);
     return IPC_ERR_NO_PROCESS;
   }
   uint64_t flags = spin_lock_irqsave(&ipc_lock);
@@ -67,26 +72,16 @@ int32_t ipc_send(uint32_t dest_pid, const void *data, uint32_t size)
   {
     spin_unlock_irqrestore(&ipc_lock, flags);
     process_table_unlock();
+    kfree(msg);
     return IPC_ERR_NO_PROCESS;
   }
   if (box->count >= IPC_MAX_DEPTH)
   {
     spin_unlock_irqrestore(&ipc_lock, flags);
     process_table_unlock();
+    kfree(msg);
     return IPC_ERR_FULL;
   }
-  struct ipc_msg *msg =
-      (struct ipc_msg *)kzalloc(sizeof(struct ipc_msg) + size);
-  if (!msg)
-  {
-    spin_unlock_irqrestore(&ipc_lock, flags);
-    process_table_unlock();
-    return IPC_ERR_FULL;
-  }
-  msg->next = NULL;
-  msg->from = self ? self->pid : 0;
-  msg->size = size;
-  memcpy(msg->data, data, size);
   if (box->tail)
     box->tail->next = msg;
   else
@@ -118,11 +113,19 @@ static int32_t ipc_recv_any(uint32_t *from, void *buffer, uint32_t capacity,
     wait_entry_init(&entry);
     wait_queue_add(&ipc_waits, &entry);
     uint64_t flags = spin_lock_irqsave(&ipc_lock);
-    int32_t rc = recv_locked(self, from, buffer, capacity);
+    struct ipc_msg *msg = NULL;
+    int32_t rc = recv_locked(self, capacity, &msg);
     spin_unlock_irqrestore(&ipc_lock, flags);
     if (rc == IPC_ERR_EMPTY && wait_ms != 0 && timer_ticks() < deadline)
       (void)wait_entry_block(&entry, deadline);
     wait_queue_remove(&ipc_waits, &entry);
+    if (msg)
+    {
+      memcpy(buffer, msg->data, msg->size);
+      if (from)
+        *from = msg->from;
+      kfree(msg);
+    }
     if (rc != IPC_ERR_EMPTY)
       return rc;
     if (wait_ms == 0 || timer_ticks() >= deadline)

@@ -4,7 +4,9 @@
 #include <fs/vfs/vfs_path.h>
 #include <lib/string.h>
 #include <kernel/process/process.h>
+#include <kernel/ipc/flock.h>
 #include <kernel/process/fdtable.h>
+#include <kernel/process/ofd.h>
 #include <kernel/process/scheduler.h>
 #include "../common.h"
 
@@ -34,7 +36,6 @@ long sys_fd_write(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
 long sys_fd_open(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
          uint64_t a5, uint64_t a6)
 {
-  (void)a3;
   (void)a4;
   (void)a5;
   (void)a6;
@@ -46,7 +47,7 @@ long sys_fd_open(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                            sizeof(absolute));
   if (resolved < 0)
     return resolved;
-  return fd_open(absolute, (uint32_t)a2);
+  return fd_open(absolute, (uint32_t)a2, (uint32_t)a3);
 }
 
 long sys_fd_ctl(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
@@ -56,6 +57,22 @@ long sys_fd_ctl(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   (void)a5;
   (void)a6;
   return fd_ctl((int32_t)a1, (uint32_t)a2, a3);
+}
+
+long sys_flock(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
+         uint64_t a5, uint64_t a6)
+{
+  (void)a3;
+  (void)a4;
+  (void)a5;
+  (void)a6;
+  int32_t object = fd_object((int32_t)a1);
+  if (object < 0)
+    return -KERR_BADF;
+  ofd_ref(object);
+  int32_t result = flock_apply(object, (int32_t)a2);
+  ofd_release(object);
+  return result;
 }
 
 long sys_fd_stat(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,

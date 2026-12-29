@@ -179,7 +179,7 @@ static spinlock_t xhci_lock = SPINLOCK_INIT;
 
 static bool xhci_try_lock(void)
 {
-    return !__atomic_exchange_n(&xhci_lock.value, 1, __ATOMIC_ACQUIRE);
+    return spin_trylock_untracked(&xhci_lock);
 }
 
 static uint64_t connected_port_bitmap(void)
@@ -1763,7 +1763,7 @@ void xhci_get_probe_stats(struct xhci_probe_stats *stats)
 
 bool xhci_init(uint32_t linux_name_base)
 {
-    spin_lock(&xhci_lock);
+    spin_lock_untracked(&xhci_lock);
     bool ok = xhci_init_locked(linux_name_base);
     spin_unlock(&xhci_lock);
     return ok;
@@ -1771,7 +1771,7 @@ bool xhci_init(uint32_t linux_name_base)
 
 bool xhci_rescan(uint32_t linux_name_base)
 {
-    spin_lock(&xhci_lock);
+    spin_lock_untracked(&xhci_lock);
     bool ok = xhci_rescan_locked(linux_name_base);
     spin_unlock(&xhci_lock);
     return ok;
@@ -1779,7 +1779,7 @@ bool xhci_rescan(uint32_t linux_name_base)
 
 bool xhci_read_sector(uint32_t lba, void *buffer)
 {
-    spin_lock(&xhci_lock);
+    spin_lock_untracked(&xhci_lock);
     bool ok = xhci_read_sector_locked(lba, buffer);
     spin_unlock(&xhci_lock);
     return ok;
@@ -1787,7 +1787,7 @@ bool xhci_read_sector(uint32_t lba, void *buffer)
 
 bool xhci_read_sectors(uint32_t lba, void *buffer, uint32_t count)
 {
-    spin_lock(&xhci_lock);
+    spin_lock_untracked(&xhci_lock);
     bool ok = xhci_read_sectors_locked(lba, buffer, count);
     spin_unlock(&xhci_lock);
     return ok;
@@ -1795,7 +1795,7 @@ bool xhci_read_sectors(uint32_t lba, void *buffer, uint32_t count)
 
 bool xhci_write_sector(uint32_t lba, const void *buffer)
 {
-    spin_lock(&xhci_lock);
+    spin_lock_untracked(&xhci_lock);
     bool ok = xhci_write_sector_locked(lba, buffer);
     spin_unlock(&xhci_lock);
     return ok;
@@ -1803,7 +1803,7 @@ bool xhci_write_sector(uint32_t lba, const void *buffer)
 
 bool xhci_write_sectors(uint32_t lba, const void *buffer, uint32_t count)
 {
-    spin_lock(&xhci_lock);
+    spin_lock_untracked(&xhci_lock);
     bool ok = xhci_write_sectors_locked(lba, buffer, count);
     spin_unlock(&xhci_lock);
     return ok;
@@ -1811,7 +1811,7 @@ bool xhci_write_sectors(uint32_t lba, const void *buffer, uint32_t count)
 
 bool xhci_flush_cache(void)
 {
-    spin_lock(&xhci_lock);
+    spin_lock_untracked(&xhci_lock);
     bool ok = xhci_flush_cache_locked();
     spin_unlock(&xhci_lock);
     return ok;

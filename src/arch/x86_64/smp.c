@@ -313,11 +313,11 @@ static void tlb_shootdown_targets(uint64_t space){
         __atomic_store_n(&tlb_request[id],generation,__ATOMIC_RELEASE);
         if(!lapic_send(id,4U<<8)) BUGCHECK_EX(BUGCHECK_SMP_TLB_IPI_SEND_FAILED,id,generation,0,0,"TLB IPI send to CPU%u failed",id);
     }
-    uint64_t start=timer_ticks();
+    struct spin_guard guard={0,0};
     for(uint32_t id=0;id<cpu_registered_count();id++){
         if(!(targets&(1U<<id))) continue;
         while(__atomic_load_n(&tlb_ack[id],__ATOMIC_ACQUIRE)!=generation){
-            if(timer_ticks()-start>1000) BUGCHECK_EX(BUGCHECK_SMP_TLB_ACK_TIMEOUT,id,generation,0,0,"CPU%u did not acknowledge TLB shootdown",id);
+            if(spin_guard_expired(&guard)) BUGCHECK_EX(BUGCHECK_SMP_TLB_ACK_TIMEOUT,id,generation,0,0,"CPU%u did not acknowledge TLB shootdown",id);
             arch_cpu_relax();
         }
     }

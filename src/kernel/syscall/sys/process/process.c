@@ -2,6 +2,7 @@
 #include <lib/string.h>
 #include <kernel/ipc/ipc.h>
 #include <kernel/process/process.h>
+#include <fs/vfs/vfs_path.h>
 #include "../common.h"
 
 long sys_fork(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
@@ -30,6 +31,13 @@ long sys_exec(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   if (a2 &&
       strlen((const char *)(uintptr_t)a2) >= PROCESS_COMMAND_LINE_CAPACITY)
     return -1;
+  {
+    char resolved[VFS_PATH_MAX];
+    if (process_resolve_path((const char *)(uintptr_t)a1, resolved,
+                             sizeof(resolved)) >= 0 &&
+        process_exec_check(resolved) < 0)
+      return -1;
+  }
   return process_spawn_module((const char *)(uintptr_t)a1,
                               (const char *)(uintptr_t)a2);
 }

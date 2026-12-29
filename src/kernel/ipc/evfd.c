@@ -1,17 +1,19 @@
 #include "evfd.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 #include "../process/fdtable.h"
 #include "../process/ofd.h"
+#include "../process/scheduler.h"
 #include "../process/signal.h"
 #include "../sync/mutex.h"
 #include "../sync/waitqueue.h"
 #include "../syscall/syscall.h"
 
-#define EVOBJ_MAX 512
-#define EPOLL_WATCH_MAX 64
+#define EVOBJ_MAX 4096
+#define EPOLL_WATCH_INITIAL 16
+#define EPOLL_PROBE_INLINE 16
 #define EPOLL_DEPTH_MAX 2
-#define EPOLL_MAX 32
 #define EVFD_COUNTER_MAX 0xFFFFFFFFFFFFFFFEULL
 
 enum evobj_type
@@ -19,7 +21,8 @@ enum evobj_type
   EVOBJ_FREE = 0,
   EVOBJ_EVENT,
   EVOBJ_TIMER,
-  EVOBJ_EPOLL
+  EVOBJ_EPOLL,
+  EVOBJ_SIGNAL
 };
 
 struct epoll_watch
@@ -34,6 +37,17 @@ struct epoll_watch
   uint64_t data;
 };
 
+struct epoll_probe
+{
+  struct epoll_watch watch;
+  uint32_t slot;
+  uint32_t ready;
+  uint64_t generation;
+  bool dead;
+  bool fired;
+  bool skipped;
+};
+
 struct evobj
 {
   uint8_t type;
@@ -44,15 +58,15 @@ struct evobj
   uint64_t expire_ms;
   uint64_t pending;
   uint64_t generation;
-  int32_t slot;
+  uint64_t signal_mask;
+  struct epoll_watch *watches;
+  uint32_t watch_capacity;
+  uint32_t watch_cursor;
 };
 
 static mutex_t ev_mutex;
 static struct evobj objects[EVOBJ_MAX];
 static struct wait_queue ev_waits[EVOBJ_MAX];
-static struct epoll_watch epoll_watches[EPOLL_MAX][EPOLL_WATCH_MAX];
-static bool epoll_slot_used[EPOLL_MAX];
-static uint32_t epoll_depth;
 
 static void ev_wake(int32_t id)
 {
@@ -122,29 +136,32 @@ int32_t evfd_timerfd_create(int32_t clock_id)
 int32_t evfd_epoll_create(void)
 {
   mutex_lock(&ev_mutex);
-  int32_t slot = -1;
-  for (int32_t i = 0; i < EPOLL_MAX; i++)
-  {
-    if (!epoll_slot_used[i])
-    {
-      slot = i;
-      break;
-    }
-  }
-  if (slot < 0)
-  {
-    mutex_unlock(&ev_mutex);
-    return -KERR_NFILE;
-  }
   int32_t id = object_allocate(EVOBJ_EPOLL);
-  if (id >= 0)
-  {
-    epoll_slot_used[slot] = true;
-    memset(epoll_watches[slot], 0, sizeof(epoll_watches[slot]));
-    objects[id].slot = slot;
-  }
   mutex_unlock(&ev_mutex);
   return id;
+}
+
+int32_t evfd_signalfd_create(uint64_t mask)
+{
+  mutex_lock(&ev_mutex);
+  int32_t id = object_allocate(EVOBJ_SIGNAL);
+  if (id >= 0)
+    objects[id].signal_mask = mask;
+  mutex_unlock(&ev_mutex);
+  return id;
+}
+
+int32_t evfd_signalfd_set(int32_t id, uint64_t mask)
+{
+  mutex_lock(&ev_mutex);
+  struct evobj *object = object_get(id, EVOBJ_SIGNAL);
+  if (object)
+    object->signal_mask = mask;
+  mutex_unlock(&ev_mutex);
+  if (!object)
+    return -KERR_INVAL;
+  wait_queue_wake_all(signal_wait_queue());
+  return 0;
 }
 
 void evfd_release(int32_t id)
@@ -152,8 +169,7 @@ void evfd_release(int32_t id)
   mutex_lock(&ev_mutex);
   if (id >= 0 && id < EVOBJ_MAX && objects[id].type != EVOBJ_FREE)
   {
-    if (objects[id].type == EVOBJ_EPOLL)
-      epoll_slot_used[objects[id].slot] = false;
+    kfree(objects[id].watches);
     memset(&objects[id], 0, sizeof(objects[id]));
     ev_wake(id);
   }
@@ -182,8 +198,62 @@ static void timer_update(struct evobj *timer)
   }
 }
 
+static bool signalfd_mask(int32_t id, uint64_t *mask)
+{
+  mutex_lock(&ev_mutex);
+  struct evobj *object = object_get(id, EVOBJ_SIGNAL);
+  if (object)
+    *mask = object->signal_mask;
+  mutex_unlock(&ev_mutex);
+  return object != 0;
+}
+
+static int32_t signalfd_read(int32_t id, void *buffer, uint32_t count,
+                             bool nonblock)
+{
+  struct ksignalfd_siginfo info;
+  uint32_t slots = count / sizeof(info);
+  if (!slots)
+    return -KERR_INVAL;
+  for (;;)
+  {
+    struct wait_entry entry;
+    wait_entry_init(&entry);
+    wait_queue_add(signal_wait_queue(), &entry);
+    uint64_t mask = 0;
+    uint32_t done = 0;
+    int32_t result = 0;
+    if (!signalfd_mask(id, &mask))
+      result = -KERR_BADF;
+    while (!result && done < slots)
+    {
+      int32_t sig = signal_take(mask);
+      if (!sig)
+        break;
+      memset(&info, 0, sizeof(info));
+      info.signo = (uint32_t)sig;
+      memcpy((uint8_t *)buffer + done * sizeof(info), &info, sizeof(info));
+      done++;
+    }
+    if (done)
+      result = (int32_t)(done * sizeof(info));
+    else if (!result && nonblock)
+      result = -KERR_AGAIN;
+    else if (!result && signal_pending_current())
+      result = -KERR_INTR;
+    if (!result)
+      (void)wait_entry_block(&entry, WAIT_FOREVER);
+    wait_queue_remove(signal_wait_queue(), &entry);
+    if (result)
+      return result;
+  }
+}
+
 int32_t evfd_read(int32_t id, void *buffer, uint32_t count, bool nonblock)
 {
+  uint64_t signal_mask;
+  if (signalfd_mask(id, &signal_mask))
+    return signalfd_read(id, buffer, count, nonblock);
   if (count < sizeof(uint64_t))
     return -KERR_INVAL;
   for (;;)
@@ -303,7 +373,8 @@ uint64_t evfd_generation(int32_t id)
   {
     if (objects[id].type == EVOBJ_TIMER)
       timer_update(&objects[id]);
-    value = objects[id].generation;
+    value = objects[id].type == EVOBJ_SIGNAL ? signal_generation()
+                                             : objects[id].generation;
   }
   mutex_unlock(&ev_mutex);
   return value;
@@ -330,6 +401,11 @@ int32_t evfd_poll(int32_t id)
   {
     timer_update(object);
     if (object->pending)
+      revents |= KPOLLIN;
+  }
+  else if (object->type == EVOBJ_SIGNAL)
+  {
+    if (signal_ready(object->signal_mask))
       revents |= KPOLLIN;
   }
   bool is_epoll = object->type == EVOBJ_EPOLL;
@@ -412,6 +488,22 @@ int32_t evfd_timerfd_gettime(int32_t id, struct kernel_itimerspec *out)
   return 0;
 }
 
+static struct epoll_watch *epoll_grow(struct evobj *epoll)
+{
+  uint32_t capacity = epoll->watch_capacity ? epoll->watch_capacity * 2
+                                            : EPOLL_WATCH_INITIAL;
+  struct epoll_watch *grown =
+      (struct epoll_watch *)krealloc(epoll->watches,
+                                     capacity * sizeof(*grown));
+  if (!grown)
+    return 0;
+  struct epoll_watch *spare = &grown[epoll->watch_capacity];
+  memset(spare, 0, (capacity - epoll->watch_capacity) * sizeof(*grown));
+  epoll->watches = grown;
+  epoll->watch_capacity = capacity;
+  return spare;
+}
+
 int32_t evfd_epoll_ctl(int32_t id, int32_t op, int32_t fd,
                        const struct kernel_epoll_event *event)
 {
@@ -432,9 +524,9 @@ int32_t evfd_epoll_ctl(int32_t id, int32_t op, int32_t fd,
   }
   struct epoll_watch *found = 0;
   struct epoll_watch *spare = 0;
-  for (int32_t i = 0; i < EPOLL_WATCH_MAX; i++)
+  for (uint32_t i = 0; i < epoll->watch_capacity; i++)
   {
-    struct epoll_watch *watch = &epoll_watches[epoll->slot][i];
+    struct epoll_watch *watch = &epoll->watches[i];
     if (!watch->used)
     {
       if (!spare)
@@ -449,7 +541,7 @@ int32_t evfd_epoll_ctl(int32_t id, int32_t op, int32_t fd,
   case EPOLL_OP_ADD:
     if (found)
       result = -KERR_EXIST;
-    else if (!spare)
+    else if (!spare && !(spare = epoll_grow(epoll)))
       result = -KERR_NOMEM;
     else
     {
@@ -489,101 +581,141 @@ int32_t evfd_epoll_ctl(int32_t id, int32_t op, int32_t fd,
   return result;
 }
 
-static int32_t epoll_scan(int32_t id, struct kernel_epoll_event *out,
-                          int32_t max_events, bool commit)
+static int32_t epoll_snapshot(int32_t id, struct epoll_probe *local,
+                              struct epoll_probe **out)
 {
-  if (__atomic_add_fetch(&epoll_depth, 1, __ATOMIC_SEQ_CST) > EPOLL_DEPTH_MAX)
-  {
-    __atomic_sub_fetch(&epoll_depth, 1, __ATOMIC_SEQ_CST);
-    return 0;
-  }
-  struct epoll_watch snapshot[EPOLL_WATCH_MAX];
   mutex_lock(&ev_mutex);
   struct evobj *epoll = object_get(id, EVOBJ_EPOLL);
   if (!epoll)
   {
     mutex_unlock(&ev_mutex);
-    __atomic_sub_fetch(&epoll_depth, 1, __ATOMIC_SEQ_CST);
     return -KERR_BADF;
   }
-  memcpy(snapshot, epoll_watches[epoll->slot], sizeof(snapshot));
-  mutex_unlock(&ev_mutex);
-
-  int32_t reported = 0;
-  uint32_t ready_now[EPOLL_WATCH_MAX];
-  uint64_t generation_now[EPOLL_WATCH_MAX];
-  bool dead[EPOLL_WATCH_MAX];
-  bool fired[EPOLL_WATCH_MAX];
-  for (int32_t i = 0; i < EPOLL_WATCH_MAX; i++)
+  uint32_t count = 0;
+  for (uint32_t i = 0; i < epoll->watch_capacity; i++)
+    if (epoll->watches[i].used)
+      count++;
+  struct epoll_probe *probes = local;
+  if (count > EPOLL_PROBE_INLINE)
+    probes = (struct epoll_probe *)kmalloc(count * sizeof(*probes));
+  if (!probes)
   {
-    ready_now[i] = 0;
-    generation_now[i] = 0;
-    dead[i] = false;
-    fired[i] = false;
-    struct epoll_watch *watch = &snapshot[i];
-    if (!watch->used)
+    mutex_unlock(&ev_mutex);
+    return -KERR_NOMEM;
+  }
+  uint32_t filled = 0;
+  for (uint32_t i = 0; i < epoll->watch_capacity; i++)
+  {
+    uint32_t slot = (epoll->watch_cursor + i) % epoll->watch_capacity;
+    if (!epoll->watches[slot].used)
       continue;
-    if (fd_object(watch->fd) != watch->ofd)
+    memset(&probes[filled], 0, sizeof(probes[filled]));
+    probes[filled].watch = epoll->watches[slot];
+    probes[filled].slot = slot;
+    filled++;
+  }
+  mutex_unlock(&ev_mutex);
+  *out = probes;
+  return (int32_t)filled;
+}
+
+static bool epoll_probe_check(struct epoll_probe *probe, uint32_t *report)
+{
+  const struct epoll_watch *watch = &probe->watch;
+  int32_t polled = fd_object(watch->fd) == watch->ofd ? ofd_poll(watch->ofd)
+                                                      : KPOLLNVAL;
+  if (polled & KPOLLNVAL)
+  {
+    probe->dead = true;
+    return false;
+  }
+  uint32_t revents = (uint32_t)polled & 0xFFFFU;
+  if ((revents & KPOLLHUP) && (watch->events & EPOLLRDHUP_BIT))
+    revents |= EPOLLRDHUP_BIT;
+  uint32_t mask = (watch->events & ~(EPOLLET_BIT | EPOLLONESHOT_BIT)) |
+                  EPOLLERR_BIT | EPOLLHUP_BIT;
+  probe->ready = revents & mask;
+  probe->generation = ofd_poll_generation(watch->ofd);
+  if (watch->disabled || !probe->ready)
+    return false;
+  *report = probe->ready;
+  if (watch->events & EPOLLET_BIT)
+  {
+    *report = probe->ready & ~watch->last;
+    if (!*report && probe->generation != watch->last_generation)
+      *report = probe->ready;
+  }
+  return *report != 0;
+}
+
+static void epoll_commit(int32_t id, const struct epoll_probe *probes,
+                         int32_t count)
+{
+  mutex_lock(&ev_mutex);
+  struct evobj *epoll = object_get(id, EVOBJ_EPOLL);
+  bool moved = false;
+  for (int32_t i = 0; epoll && i < count; i++)
+  {
+    const struct epoll_probe *probe = &probes[i];
+    if (probe->slot >= epoll->watch_capacity)
+      continue;
+    if (probe->skipped)
     {
-      dead[i] = true;
+      if (!moved)
+        epoll->watch_cursor = probe->slot;
+      moved = true;
       continue;
     }
-    int32_t polled = ofd_poll(watch->ofd);
-    if (polled & KPOLLNVAL)
+    struct epoll_watch *live = &epoll->watches[probe->slot];
+    if (!live->used || live->fd != probe->watch.fd ||
+        live->ofd != probe->watch.ofd)
+      continue;
+    if (probe->dead)
     {
-      dead[i] = true;
+      live->used = false;
       continue;
     }
-    uint32_t revents = (uint32_t)polled & 0xFFFFU;
-    if ((revents & KPOLLHUP) && (watch->events & EPOLLRDHUP_BIT))
-      revents |= EPOLLRDHUP_BIT;
-    uint32_t mask = (watch->events & ~(EPOLLET_BIT | EPOLLONESHOT_BIT)) |
-                    EPOLLERR_BIT | EPOLLHUP_BIT;
-    uint32_t ready = revents & mask;
-    ready_now[i] = ready;
-    generation_now[i] = ofd_poll_generation(watch->ofd);
-    if (watch->disabled || !ready || reported >= max_events)
+    live->last = probe->ready;
+    live->last_generation = probe->generation;
+    if (probe->fired && (live->events & EPOLLONESHOT_BIT))
+      live->disabled = true;
+  }
+  mutex_unlock(&ev_mutex);
+}
+
+static int32_t epoll_scan(int32_t id, struct kernel_epoll_event *out,
+                          int32_t max_events, bool commit)
+{
+  struct thread *thread = scheduler_current_thread();
+  if (!thread || thread->epoll_depth >= EPOLL_DEPTH_MAX)
+    return 0;
+  struct epoll_probe local[EPOLL_PROBE_INLINE];
+  struct epoll_probe *probes = local;
+  int32_t count = epoll_snapshot(id, local, &probes);
+  if (count < 0)
+    return count;
+  thread->epoll_depth++;
+  int32_t reported = 0;
+  for (int32_t i = 0; i < count; i++)
+  {
+    uint32_t report = 0;
+    if (reported >= max_events)
+    {
+      probes[i].skipped = true;
       continue;
-    uint32_t report = ready;
-    if (watch->events & EPOLLET_BIT)
-      report = ready & ~watch->last;
-    if (!report && (watch->events & EPOLLET_BIT) &&
-        generation_now[i] != watch->last_generation)
-      report = ready;
-    if (!report)
+    }
+    if (!epoll_probe_check(&probes[i], &report))
       continue;
-    fired[i] = true;
+    probes[i].fired = true;
     out[reported].events = report;
-    out[reported].data = watch->data;
+    out[reported].data = probes[i].watch.data;
     reported++;
   }
+  thread->epoll_depth--;
   if (commit)
-  {
-    mutex_lock(&ev_mutex);
-    epoll = object_get(id, EVOBJ_EPOLL);
-    if (epoll)
-    {
-      for (int32_t i = 0; i < EPOLL_WATCH_MAX; i++)
-      {
-        struct epoll_watch *live = &epoll_watches[epoll->slot][i];
-        struct epoll_watch *seen = &snapshot[i];
-        if (!seen->used || !live->used || live->fd != seen->fd ||
-            live->ofd != seen->ofd)
-          continue;
-        if (dead[i])
-        {
-          live->used = false;
-          continue;
-        }
-        live->last = ready_now[i];
-        live->last_generation = generation_now[i];
-        if (fired[i] && (live->events & EPOLLONESHOT_BIT))
-          live->disabled = true;
-      }
-    }
-    mutex_unlock(&ev_mutex);
-  }
-  __atomic_sub_fetch(&epoll_depth, 1, __ATOMIC_SEQ_CST);
+    epoll_commit(id, probes, count);
+  if (probes != local)
+    kfree(probes);
   return reported;
 }
 
@@ -592,8 +724,6 @@ int32_t evfd_epoll_wait(int32_t id, struct kernel_epoll_event *events,
 {
   if (max_events <= 0)
     return -KERR_INVAL;
-  if (max_events > EPOLL_WATCH_MAX)
-    max_events = EPOLL_WATCH_MAX;
   uint64_t deadline = timeout_ms < 0 ? WAIT_FOREVER
                                      : wait_deadline((uint64_t)timeout_ms);
   struct wait_set set;
@@ -635,17 +765,27 @@ void evfd_poll_register(int32_t id, struct wait_set *set)
   struct evobj *object = &objects[id];
   if (object->type == EVOBJ_TIMER && object->armed)
     wait_set_wake_at(set, object->expire_ms);
+  if (object->type == EVOBJ_SIGNAL)
+    wait_set_add(set, signal_wait_queue());
   if (object->type != EVOBJ_EPOLL || set->depth >= EPOLL_DEPTH_MAX)
   {
     mutex_unlock(&ev_mutex);
     return;
   }
-  struct epoll_watch snapshot[EPOLL_WATCH_MAX];
-  memcpy(snapshot, epoll_watches[object->slot], sizeof(snapshot));
   mutex_unlock(&ev_mutex);
+  struct epoll_probe local[EPOLL_PROBE_INLINE];
+  struct epoll_probe *probes = local;
+  int32_t count = epoll_snapshot(id, local, &probes);
+  if (count < 0)
+  {
+    set->degraded = true;
+    return;
+  }
   set->depth++;
-  for (int32_t i = 0; i < EPOLL_WATCH_MAX; i++)
-    if (snapshot[i].used && !snapshot[i].disabled)
-      ofd_poll_register(snapshot[i].ofd, set);
+  for (int32_t i = 0; i < count; i++)
+    if (!probes[i].watch.disabled)
+      ofd_poll_register(probes[i].watch.ofd, set);
   set->depth--;
+  if (probes != local)
+    kfree(probes);
 }

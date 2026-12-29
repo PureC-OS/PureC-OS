@@ -10,6 +10,7 @@ static mutex_t process_mutex;
 #include "../../fs/vfs/vfs.h"
 #include "../../fs/vfs/vfs_alias.h"
 #include "../../fs/vfs/vfs_path.h"
+#include "../../fs/vfs/vfs_perm.h"
 #include "../../lib/string.h"
 #include "../../mm/oom.h"
 #include "../../mm/pmm.h"
@@ -47,16 +48,14 @@ static mutex_t process_mutex;
 #define PROCESS_STOP_KICK_MS 10
 #define USER_TOP_ADDRESS 0x0000800000000000ULL
 #define SPAWN_PATH_CAP 128
-#define SPAWN_FILE_LIMIT (64ULL * 1024ULL * 1024ULL)
 #define SPAWN_READ_CHUNK 1048576U
 
 struct spawn_image
 {
   const void *data;
   uint64_t size;
-  uint64_t phys;
   uint64_t pages;
-  bool owned;
+  bool owned; // data лежит в kvmap_alloc, освобождать kvmap_free
   char path[SPAWN_PATH_CAP];
 };
 
@@ -136,8 +135,8 @@ static int32_t spawn_fail(struct process *process, struct spawn_image *images,
   last_spawn_error = message;
   for (uint64_t i = 0; i < image_count; i++)
   {
-    if (images[i].owned && images[i].phys)
-      pmm_free_contiguous(images[i].phys, images[i].pages);
+    if (images[i].owned)
+      kvmap_free((void *)images[i].data, images[i].pages);
   }
   vmm_destroy_address_space(process->address_space);
   process->address_space = 0;
@@ -151,7 +150,8 @@ static const char *canonical_path(const char *path, char *buffer,
   return vfs_alias_resolve(path, buffer, capacity) >= 0 ? buffer : path;
 }
 
-static bool spawn_load_image(const char *requested, struct spawn_image *out)
+// 0 - всё хорошо, иначе -KERR_NOENT / -KERR_NOMEM / -KERR_NOEXEC.
+static int32_t spawn_load_image(const char *requested, struct spawn_image *out)
 {
   char canonical[512];
   const char *path = canonical_path(requested, canonical, sizeof(canonical));
@@ -167,28 +167,29 @@ static bool spawn_load_image(const char *requested, struct spawn_image *out)
     out->data = ram;
     out->size = ram_size;
     out->owned = false;
-    return out->size > 0;
+    return out->size > 0 ? 0 : -KERR_NOEXEC;
   }
   int32_t fd = vfs_open(path);
   if (fd < 0)
-    return false;
+    return -KERR_NOENT;
   struct file_stat_info st = {0};
   uint64_t blob_size = 0;
   if (vfs_stat(path, &st) >= 0)
     blob_size = st.size;
-  if (!blob_size || blob_size > SPAWN_FILE_LIMIT)
+  // Потолка по размеру нет: clang весит 117 МБ, и это нормально. Буфер
+  // собираем из разрозненных страниц (kvmap), непрерывная физика не нужна.
+  if (!blob_size)
   {
     vfs_close(fd);
-    return false;
+    return -KERR_NOEXEC;
   }
   uint64_t pages = (blob_size + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
-  uint64_t phys = pmm_allocate_contiguous(pages);
-  if (!phys)
+  uint8_t *vbuf = (uint8_t *)kvmap_alloc(pages);
+  if (!vbuf)
   {
     vfs_close(fd);
-    return false;
+    return -KERR_NOMEM;
   }
-  uint8_t *vbuf = (uint8_t *)pmm_physical_to_virtual(phys);
   uint64_t done = 0;
   bool failed = false;
   while (done < blob_size)
@@ -206,15 +207,20 @@ static bool spawn_load_image(const char *requested, struct spawn_image *out)
   vfs_close(fd);
   if (failed || done != blob_size)
   {
-    pmm_free_contiguous(phys, pages);
-    return false;
+    kvmap_free(vbuf, pages);
+    return -KERR_NOEXEC;
   }
   out->data = vbuf;
   out->size = done;
-  out->phys = phys;
   out->pages = pages;
   out->owned = true;
-  return true;
+  return 0;
+}
+
+static void exe_set(struct process *process, const char *path)
+{
+  memset(process->exe, 0, sizeof(process->exe));
+  strncpy(process->exe, path, sizeof(process->exe) - 1);
 }
 
 static struct process *process_find_by_pid(uint32_t pid)
@@ -286,6 +292,28 @@ bool process_name_of(uint32_t pid, uint32_t *uid, char *name, uint32_t capacity)
 struct process *process_lookup_by_pid(uint32_t pid)
 {
   return process_find_by_pid(pid);
+}
+
+bool process_exe_get(uint32_t pid, char *out, uint32_t capacity)
+{
+  struct process *process = process_current();
+  if (process && process->pid == pid)
+  {
+    strncpy(out, process->exe, capacity - 1);
+    out[capacity - 1] = '\0';
+    return out[0] != '\0';
+  }
+  if (!process_lock_try())
+    return false;
+  process = process_find_by_pid(pid);
+  if (process)
+  {
+    strncpy(out, process->exe, capacity - 1);
+    out[capacity - 1] = '\0';
+  }
+  bool found = process && out[0];
+  process_unlock();
+  return found;
 }
 
 bool process_proc_info_get(uint32_t pid, struct process_proc_info *out)
@@ -529,7 +557,7 @@ static bool build_user_image(const void *image, uint64_t image_size,
                        &phdr_vaddr, &phnum, &phent, &exe_entry_raw))
   {
     struct spawn_image interp_image;
-    if (!spawn_load_image(interp_path, &interp_image))
+    if (spawn_load_image(interp_path, &interp_image) < 0)
     {
       last_spawn_error = "program interpreter not found";
       return false;
@@ -539,8 +567,8 @@ static bool build_user_image(const void *image, uint64_t image_size,
     bool ok = elf_load_interp_image(interp_image.data, interp_image.size,
                                     address_space, ELF_INTERP_BASE,
                                     &interp_loaded);
-    if (interp_image.owned && interp_image.phys)
-      pmm_free_contiguous(interp_image.phys, interp_image.pages);
+    if (interp_image.owned)
+      kvmap_free((void *)interp_image.data, interp_image.pages);
     if (!ok ||
         !elf_load_exec_deferred(image, image_size, address_space, exe_bias,
                                 &loaded))
@@ -658,6 +686,43 @@ void process_init(void)
   klog(KLOG_OK, "process: dynamic table ready (limit=RAM)");
 }
 
+/* Кого убили за память и чей он ребёнок. Потом спросить будет не у кого:
+ * процесса уже нет. Читает videod через /proc/oom_kills
+ * Замок свой, потому что procfs под process_mutex ходить нельзя, там ABBA
+ */
+static struct process_oom_event oom_events[PROCESS_OOM_EVENTS];
+static uint32_t oom_event_seq;
+static spinlock_t oom_event_lock = SPINLOCK_INIT;
+
+static void oom_event_record_locked(const struct process *victim)
+{
+  struct process_oom_event event = {.pid = victim->pid};
+  strncpy(event.name, victim->name, sizeof(event.name) - 1);
+  uint32_t parent = victim->parent_pid;
+  for (uint32_t i = 0; i < PROCESS_OOM_PARENTS && parent; i++)
+  {
+    event.parents[i] = parent;
+    const struct process *p = process_find_by_pid(parent);
+    parent = p ? p->parent_pid : 0;
+  }
+  uint64_t flags = spin_lock_irqsave(&oom_event_lock);
+  event.seq = ++oom_event_seq;
+  oom_events[(event.seq - 1) % PROCESS_OOM_EVENTS] = event;
+  spin_unlock_irqrestore(&oom_event_lock, flags);
+}
+
+uint32_t process_oom_events(struct process_oom_event *out, uint32_t capacity)
+{
+  uint64_t flags = spin_lock_irqsave(&oom_event_lock);
+  uint32_t count = oom_event_seq < PROCESS_OOM_EVENTS ? oom_event_seq : PROCESS_OOM_EVENTS;
+  if (count > capacity)
+    count = capacity;
+  for (uint32_t i = 0; i < count; i++)
+    out[i] = oom_events[(oom_event_seq - count + i) % PROCESS_OOM_EVENTS];
+  spin_unlock_irqrestore(&oom_event_lock, flags);
+  return count;
+}
+
 /* Ну OOM выбрал жертву, мы её и валим
  * Живому SIGKILL, а если уже зомби то сами сносим нахуй
  */
@@ -670,7 +735,12 @@ uint32_t process_oom_kill(uint32_t pid)
   if (target->pid == 1)
     return 0;
   if (target->state != PROCESS_EXITED)
-    return signal_send_kernel(pid, SIGKILL) == 0 ? pid : 0;
+  {
+    if (signal_send_kernel(pid, SIGKILL) != 0)
+      return 0;
+    oom_event_record_locked(target);
+    return pid;
+  }
   if (!process_threads_stopped(target))
     return 0;
   int exiting_tid = target->thread_id;
@@ -751,6 +821,7 @@ uint32_t process_path_capabilities(const char *path)
 }
 
 static uint32_t spawn_capabilities;
+static char spawn_exe[PROCESS_EXE_CAPACITY];
 
 int32_t process_spawn_elf(const void *image, uint64_t image_size,
                           const char *name, const char *command_line)
@@ -817,6 +888,8 @@ int32_t process_spawn_elf(const void *image, uint64_t image_size,
   environment_initialize(process, parent);
   if (parent)
     memcpy(process->cwd, parent->cwd, sizeof(process->cwd));
+  exe_set(process, spawn_exe);
+  spawn_exe[0] = '\0';
   process->sig_blocked = 0;
   process->ruid = process->euid = process->suid = parent ? parent->euid : 0;
   process->rgid = process->egid = process->sgid = parent ? parent->egid : 0;
@@ -911,7 +984,7 @@ int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags)
   assign_pid(child);
   phash_insert(child);
   uint64_t pages = vmm_user_page_count(child->address_space);
-  if (!oom_charge(child, pages))
+  if (!oom_charge_shared(child, pages))
   {
     klogf(KLOG_WARN, "oom: fork pid charge denied pages=%llu",
           (unsigned long long)pages);
@@ -941,6 +1014,7 @@ int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags)
          sizeof(child->command_line));
   memcpy(child->name, parent->name, sizeof(child->name));
   memcpy(child->cwd, parent->cwd, sizeof(child->cwd));
+  memcpy(child->exe, parent->exe, sizeof(child->exe));
   child->stack_limit = parent->stack_limit;
   child->stack_low = parent->stack_low;
   if (!signal_clone(child, parent))
@@ -1008,6 +1082,8 @@ int32_t process_spawn_module(const char *path, const char *command_line)
   char canonical[512];
   const char *resolved = canonical_path(path, canonical, sizeof(canonical));
   spawn_capabilities = process_path_capabilities(resolved);
+  strncpy(spawn_exe, resolved, sizeof(spawn_exe) - 1);
+  spawn_exe[sizeof(spawn_exe) - 1] = '\0';
   if (program_alias_resolve(path, &module_path) && module_path)
     spawn_capabilities |= process_path_capabilities(module_path);
   module_path = path;
@@ -1396,6 +1472,8 @@ int64_t process_mmap_shared(uint64_t address, uint64_t length, uint64_t prot,
     int status = mmap_vma_insert(process, base, bytes, prot, shm, offset_pages);
     if (status < 0)
       return status;
+    if (__atomic_load_n(&process->absorbing, __ATOMIC_SEQ_CST))
+      (void)vmm_unmap_range(process->address_space, base, pages);
   }
   if (base >= MMAP_BASE && base + bytes <= MMAP_END)
     process->mmap_cursor = base + bytes;
@@ -1537,8 +1615,10 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
       !vma_lookup(process->vmas, address, &prot, &area_start, &area_end) ||
       area_end < old_end)
     return -KERR_INVAL;
-  if (vma_range_has_shm(process->vmas, address, old_end))
-    return -KERR_INVAL;
+  int32_t shm = -1;
+  uint64_t shm_offset = 0;
+  if (!vma_lookup_shm(process->vmas, address, &shm, &shm_offset))
+    shm = -1;
   if (new_pages == old_pages)
     return (int64_t)address;
   if (new_pages < old_pages)
@@ -1558,7 +1638,8 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
   if (new_end > old_end && mmap_range_ok(process, old_end, extra) &&
       vma_range_free(process->vmas, old_end, new_end))
   {
-    int status = vma_map(process->vmas, old_end, new_end, prot);
+    int status = mmap_vma_insert(process, old_end, new_end - old_end, prot, shm,
+                                 shm_offset + old_pages);
     if (status < 0)
       return status;
     return (int64_t)address;
@@ -1572,13 +1653,13 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
     target = vma_find_gap(process->vmas, bytes, MMAP_BASE, MMAP_END);
   if (!target)
     return -KERR_NOMEM;
-  int status = vma_map(process->vmas, target, target + bytes, prot);
+  int status = mmap_vma_insert(process, target, bytes, prot, shm, shm_offset);
   if (status < 0)
     return status;
   uint64_t map_flags = mmap_prot_flags(prot);
   uint64_t moved = 0;
   bool failed = false;
-  for (uint64_t page = 0; page < old_pages && !failed; page++)
+  for (uint64_t page = 0; shm < 0 && page < old_pages && !failed; page++)
   {
     uint64_t source = address + page * PMM_PAGE_SIZE;
     if (!vmm_present_count(process->address_space, source, 1))
@@ -1629,11 +1710,33 @@ int64_t process_mremap(uint64_t address, uint64_t old_length,
 #define LAZY_FAULT_WAIT_ATTEMPTS 300
 #define LAZY_FAULT_WAIT_MS 10
 
-static void lazy_fault_exit_if_killed(struct process *process)
+static bool fault_killed(const struct process *process)
 {
-  if (__atomic_load_n(&process->sig_pending, __ATOMIC_ACQUIRE) &
-      (1ULL << (SIGKILL - 1)))
+  return (__atomic_load_n(&process->sig_pending, __ATOMIC_ACQUIRE) &
+          (1ULL << (SIGKILL - 1))) != 0;
+}
+
+static bool fault_wait_for_memory(struct process *process, bool user)
+{
+  bool charged = false;
+  scheduler_enter_kernel();
+  for (int attempt = 0; attempt < LAZY_FAULT_WAIT_ATTEMPTS; attempt++)
+  {
+    if (fault_killed(process))
+      break;
+    if (oom_charge(process, 1))
+    {
+      charged = true;
+      break;
+    }
+    if (fault_killed(process))
+      break;
+    scheduler_sleep(LAZY_FAULT_WAIT_MS);
+  }
+  if (!charged && user && fault_killed(process))
     process_exit_signal(SIGKILL);
+  scheduler_leave_kernel();
+  return charged;
 }
 
 static int lazy_map_page(struct process *process, uint64_t page,
@@ -1647,25 +1750,8 @@ static int lazy_map_page(struct process *process, uint64_t page,
     return 0;
   if ((error & 16) && !(prot & KMAP_PROT_EXEC))
     return 0;
-  if (!oom_charge_quiet(process, 1))
-  {
-    bool charged = false;
-    scheduler_enter_kernel();
-    for (int attempt = 0; attempt < LAZY_FAULT_WAIT_ATTEMPTS; attempt++)
-    {
-      lazy_fault_exit_if_killed(process);
-      if (oom_charge(process, 1))
-      {
-        charged = true;
-        break;
-      }
-      lazy_fault_exit_if_killed(process);
-      scheduler_sleep(LAZY_FAULT_WAIT_MS);
-    }
-    scheduler_leave_kernel();
-    if (!charged)
-      return -1;
-  }
+  if (!oom_charge_quiet(process, 1) && !fault_wait_for_memory(process, (error & 4) != 0))
+    return -1;
   int mapped;
   int32_t shm_id;
   uint64_t shm_index;
@@ -1706,6 +1792,142 @@ static int lazy_map_page(struct process *process, uint64_t page,
   return 1;
 }
 
+bool process_fault_past_object(uint64_t address)
+{
+  struct process *process = process_current();
+  int32_t shm;
+  uint64_t index;
+  if (!process || !process->vmas ||
+      !vma_lookup_shm(process->vmas, address, &shm, &index))
+    return false;
+  return index >= (shm_size(shm) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
+}
+
+static void fault_kill_starved(struct process *process, uint64_t address)
+{
+  klogf(KLOG_WARN, "oom: pid=%u got no page for 0x%llx, killed",
+        process->pid, (unsigned long long)address);
+  mutex_lock(&process_mutex);
+  oom_event_record_locked(process);
+  mutex_unlock(&process_mutex);
+  process_exit_signal(SIGKILL);
+}
+
+void process_prepare_cow(uint64_t address, uint64_t error)
+{
+  if ((error & 7) != 7 || oom_user_can_alloc(1))
+    return;
+  struct process *process = process_current();
+  if (!process || !process_current_is_user() ||
+      !vmm_page_is_cow(process->address_space, address))
+    return;
+  if (fault_wait_for_memory(process, true))
+    oom_uncharge(process, 1);
+  else
+    fault_kill_starved(process, address);
+}
+
+void process_fault_begin(void)
+{
+  struct thread *self = scheduler_current_thread();
+  if (self)
+    self->checked_start = self->checked_end = 0;
+}
+
+static void fault_note_checked(uint64_t address, uint64_t size)
+{
+  struct thread *self = scheduler_current_thread();
+  if (!self)
+    return;
+  if (!self->checked_end || address < self->checked_start)
+    self->checked_start = address;
+  if (address + size > self->checked_end)
+    self->checked_end = address + size;
+}
+
+bool process_absorb_fault(uint64_t address, uint64_t error)
+{
+  struct thread *self = scheduler_current_thread();
+  struct process *process = process_current();
+  bool write = (error & 2) != 0;
+  if (!self || !process || !process_current_is_user() || (error & 0x1C) ||
+      ((error & 1) && !write) || address < self->checked_start ||
+      address >= self->checked_end)
+    return false;
+  uint64_t page = address & ~(PMM_PAGE_SIZE - 1);
+  if (!self->absorb_end)
+  {
+    __atomic_fetch_add(&process->absorbing, 1, __ATOMIC_SEQ_CST);
+    self->absorb_space = process->address_space;
+    self->absorb_start = page;
+    self->absorb_end = page + PMM_PAGE_SIZE;
+  }
+  if (page < self->absorb_start)
+    self->absorb_start = page;
+  if (page + PMM_PAGE_SIZE > self->absorb_end)
+    self->absorb_end = page + PMM_PAGE_SIZE;
+  if (error & 1)
+    self->absorb_protected = true;
+  if (!vmm_absorb_fault(process->address_space, page, write, &self->absorb_sink))
+    return false;
+  uint32_t prot = 0;
+  if (!(error & 1) && self->absorb_retry != page + 1 &&
+      vma_lookup(process->vmas, page, &prot, NULL, NULL) &&
+      (prot & (write ? KMAP_PROT_WRITE : MMAP_PROT_MASK)))
+  {
+    self->absorb_retry = page + 1;
+    vmm_release_absorbed(process->address_space, page, page + PMM_PAGE_SIZE,
+                         self->absorb_sink);
+  }
+  return true;
+}
+
+bool process_fault_finish(void)
+{
+  struct thread *self = scheduler_current_thread();
+  if (!self)
+    return false;
+  self->checked_start = self->checked_end = 0;
+  if (!self->absorb_end)
+    return false;
+  struct process *process = process_current();
+  uint64_t start = self->absorb_start;
+  uint64_t end = self->absorb_end;
+  uint64_t sink = self->absorb_sink;
+  bool same_space = process && process->address_space == self->absorb_space;
+  if (sink && same_space)
+    vmm_release_absorbed(process->address_space, start, end, sink);
+  if (self->absorb_protected && same_space)
+  {
+    mutex_lock(&process_mutex);
+    for (uint64_t page = start; page < end;)
+    {
+      uint32_t prot = 0;
+      uint64_t area_end = 0;
+      if (!vma_lookup(process->vmas, page, &prot, NULL, &area_end))
+      {
+        page += PMM_PAGE_SIZE;
+        continue;
+      }
+      if (area_end > end)
+        area_end = end;
+      vmm_protect_range(process->address_space, page,
+                        (area_end - page) / PMM_PAGE_SIZE,
+                        mmap_prot_flags(prot), false);
+      page = area_end;
+    }
+    mutex_unlock(&process_mutex);
+  }
+  if (sink)
+    pmm_free_page(sink);
+  self->absorb_start = self->absorb_end = 0;
+  self->absorb_sink = self->absorb_space = self->absorb_retry = 0;
+  self->absorb_protected = false;
+  if (process)
+    __atomic_fetch_sub(&process->absorbing, 1, __ATOMIC_SEQ_CST);
+  return true;
+}
+
 bool process_handle_lazy_fault(uint64_t address, uint64_t error)
 {
   struct process *process = process_current();
@@ -1715,11 +1937,7 @@ bool process_handle_lazy_fault(uint64_t address, uint64_t error)
     return false;
   int status = lazy_map_page(process, address & ~(PMM_PAGE_SIZE - 1), error);
   if (status == -1 && (error & 4))
-  {
-    klogf(KLOG_WARN, "oom: pid=%u got no page for 0x%llx, killed",
-          process->pid, (unsigned long long)address);
-    process_exit_signal(SIGKILL);
-  }
+    fault_kill_starved(process, address);
   return status == 1;
 }
 
@@ -1736,6 +1954,7 @@ static void thread_die(struct process *process, struct thread *self)
 
 static void thread_die(struct process *process, struct thread *self)
 {
+  (void)process_fault_finish();
   if (self && (int32_t)self->id != process->thread_id)
     __atomic_fetch_sub(&process->extra_threads, 1, __ATOMIC_ACQ_REL);
   scheduler_exit();
@@ -2006,9 +2225,9 @@ int32_t process_waitpid(int32_t pid, int32_t *status, uint32_t options)
     }
     else if (!have_child)
       result = -KERR_CHILD;
-    else if (options & 1U)
+    else if ((options & 1U) && !exiting)
       result = 0;
-    else if (signal_pending_current())
+    else if (!(options & 1U) && signal_pending_current())
       result = -KERR_INTR;
     else
     {
@@ -2258,6 +2477,88 @@ static void exec_command_line_apply(struct process *process,
   }
 }
 
+/* Можно ли текущему процессу запускать этот файл: каталог нельзя, root
+   только если хоть один x-бит стоит, остальные по обычным правам. Нет
+   метаданных (initramfs и т.п.) - не ломаем, разрешаем как раньше. */
+int32_t process_exec_check(const char *resolved)
+{
+  struct vfs_perm_meta meta;
+  bool directory = false, known = false;
+  if (vfs_get_exec_perm(resolved, &meta, &directory, &known) < 0)
+    return 0;
+  if (directory)
+    return -KERR_ACCES;
+  if (!known)
+    return 0;
+  uint32_t euid = process_current_uid();
+  if (euid == 0)
+    return (meta.mode & 0111) ? 0 : -KERR_ACCES;
+  return vfs_perm_allowed(euid, process_current_gid(), &meta, 1)
+             ? 0
+             : -KERR_ACCES;
+}
+
+struct exec_layout
+{
+  uint64_t space;
+  uint64_t pointer_bytes;
+  uint64_t strings_start;
+  uint64_t data_start;
+  uint64_t sp;
+  const char *alias;
+  struct built_image built;
+};
+
+/* Читает файл и собирает новое адресное пространство. Зовётся БЕЗ
+   process_mutex: на большом бинарнике это десятки миллисекунд, а под этим
+   замком стоят fork, wait и каждый open/close в системе. Трогаем тут только
+   своё: образ, args и пространство, которого ещё никто не видит. */
+static int32_t exec_build_layout(const char *resolved,
+                                 const struct exec_args *args,
+                                 struct exec_layout *out)
+{
+  memset(out, 0, sizeof(*out));
+  struct spawn_image image;
+  int32_t loaded = spawn_load_image(resolved, &image);
+  if (loaded == -KERR_NOENT && program_alias_resolve(resolved, &out->alias) &&
+      out->alias)
+  {
+    int32_t alias_loaded = spawn_load_image(out->alias, &image);
+    if (alias_loaded == 0 || alias_loaded != -KERR_NOENT)
+      loaded = alias_loaded;
+  }
+  if (loaded < 0)
+    return loaded;
+
+  out->pointer_bytes = 8ULL * (1ULL + args->argc + 1ULL + args->envc + 1ULL);
+  out->strings_start = USER_STACK_TOP - args->size;
+  bool interp = image_has_interp(image.data, image.size);
+  out->data_start =
+      interp ? ((out->strings_start - interp_data_bytes(resolved)) & ~15ULL)
+             : out->strings_start;
+  uint64_t aux_bytes = interp ? AUXV_BYTES : 0;
+  out->sp = (out->data_start - out->pointer_bytes - aux_bytes) & ~15ULL;
+  uint64_t stack_pages =
+      (USER_STACK_TOP - (out->sp - 8) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE +
+      USER_STACK_PAGES;
+  int32_t status = 0;
+  if (stack_pages > USER_STACK_MAX_PAGES / 2)
+    status = -KERR_2BIG;
+  else if (!(out->space = vmm_create_address_space()))
+    status = -KERR_NOMEM;
+  else if (!build_user_image(image.data, image.size, out->space, stack_pages,
+                             &out->built))
+    status = -KERR_NOEXEC;
+  if (image.owned)
+    kvmap_free((void *)image.data, image.pages);
+  if (status < 0 && out->space)
+  {
+    vmm_destroy_address_space(out->space);
+    out->space = 0;
+  }
+  return status;
+}
+
 int32_t process_execve(struct syscall_regs *regs, const char *path,
                        const char *const *argv, const char *const *envp)
 {
@@ -2269,19 +2570,12 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
   int32_t status = process_resolve_path(path, resolved, sizeof(resolved));
   if (status < 0)
     return status;
+  status = process_exec_check(resolved);
+  if (status < 0)
+    return status;
 
-  uint32_t new_euid = process->euid;
-  uint32_t new_egid = process->egid;
-  {
-    struct file_perm_info exec_perm;
-    if (vfs_get_perm(resolved, &exec_perm) >= 0 && !exec_perm.reserved)
-    {
-      if (exec_perm.mode & 04000)
-        new_euid = exec_perm.uid;
-      if (exec_perm.mode & 02000)
-        new_egid = exec_perm.gid;
-    }
-  }
+  struct file_perm_info exec_perm;
+  bool has_perm = vfs_get_perm(resolved, &exec_perm) >= 0 && !exec_perm.reserved;
 
   struct exec_args args = {0};
   args.phys = pmm_allocate_contiguous(EXEC_ARG_PAGES);
@@ -2307,51 +2601,34 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
     return status;
   }
 
-  struct spawn_image image;
-  const char *loaded_path = resolved;
-  const char *alias = 0;
-  bool loaded = spawn_load_image(resolved, &image);
-  if (!loaded && program_alias_resolve(resolved, &alias) && alias)
-    loaded = spawn_load_image(alias, &image);
-  if (!loaded)
+  struct exec_layout layout;
+  mutex_unlock(&process_mutex);
+  status = exec_build_layout(resolved, &args, &layout);
+  mutex_lock(&process_mutex);
+  /* Пока грузились, соседний поток мог начать завершать процесс. */
+  if (status >= 0 && process_exit_pending())
+  {
+    vmm_destroy_address_space(layout.space);
+    status = -KERR_INTR;
+  }
+  if (status < 0)
   {
     pmm_free_contiguous(args.phys, EXEC_ARG_PAGES);
-    return -KERR_NOENT;
+    return status;
   }
-  (void)loaded_path;
-
-  uint64_t pointer_bytes = 8ULL * (1ULL + args.argc + 1ULL + args.envc + 1ULL);
-  uint64_t strings_start = USER_STACK_TOP - args.size;
-  bool interp = image_has_interp(image.data, image.size);
-  uint64_t data_start =
-      interp ? ((strings_start - interp_data_bytes(resolved)) & ~15ULL)
-             : strings_start;
-  uint64_t aux_bytes = interp ? AUXV_BYTES : 0;
-  uint64_t sp = (data_start - pointer_bytes - aux_bytes) & ~15ULL;
-  uint64_t stack_pages =
-      (USER_STACK_TOP - (sp - 8) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE +
-      USER_STACK_PAGES;
-  if (stack_pages > USER_STACK_MAX_PAGES / 2)
-  {
-    if (image.owned && image.phys)
-      pmm_free_contiguous(image.phys, image.pages);
-    pmm_free_contiguous(args.phys, EXEC_ARG_PAGES);
-    return -KERR_2BIG;
-  }
-
-  uint64_t new_space = vmm_create_address_space();
-  struct built_image built;
-  bool built_ok = new_space && build_user_image(image.data, image.size,
-                                                new_space, stack_pages, &built);
-  if (image.owned && image.phys)
-    pmm_free_contiguous(image.phys, image.pages);
-  if (!built_ok)
-  {
-    if (new_space)
-      vmm_destroy_address_space(new_space);
-    pmm_free_contiguous(args.phys, EXEC_ARG_PAGES);
-    return new_space ? -KERR_NOEXEC : -KERR_NOMEM;
-  }
+  /* uid и gid читаем только сейчас: пока замка не было, соседний поток мог
+     сбросить права, и старое значение вернуло бы их обратно. */
+  uint32_t new_euid = has_perm && (exec_perm.mode & 04000) ? exec_perm.uid
+                                                          : process->euid;
+  uint32_t new_egid = has_perm && (exec_perm.mode & 02000) ? exec_perm.gid
+                                                          : process->egid;
+  struct built_image built = layout.built;
+  const char *alias = layout.alias;
+  uint64_t new_space = layout.space;
+  uint64_t pointer_bytes = layout.pointer_bytes;
+  uint64_t strings_start = layout.strings_start;
+  uint64_t data_start = layout.data_start;
+  uint64_t sp = layout.sp;
 
   uint64_t table_size = pointer_bytes;
   uint64_t table_pages = (table_size + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
@@ -2427,6 +2704,7 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
       base = cursor + 1;
   memset(process->name, 0, sizeof(process->name));
   strncpy(process->name, base, sizeof(process->name) - 1);
+  exe_set(process, resolved);
   exec_command_line_apply(process, &args);
   exec_environment_apply(process, &args);
   process->entry = built.entry;
@@ -2546,7 +2824,10 @@ bool process_user_buffer(const void *buffer, uint64_t size, bool writable)
   uint64_t address = (uint64_t)(uintptr_t)buffer;
   uint64_t space = process_current_address_space();
   if (vmm_user_range_accessible(space, address, size, writable))
+  {
+    fault_note_checked(address, size);
     return true;
+  }
   struct process *process = process_current();
   if (!process || !process->vmas || size > 0x0000800000000000ULL - address)
     return false;
@@ -2559,7 +2840,10 @@ bool process_user_buffer(const void *buffer, uint64_t size, bool writable)
     if (lazy_map_page(process, page, writable ? 2 : 0) != 1)
       return false;
   }
-  return vmm_user_range_accessible(space, address, size, writable);
+  if (!vmm_user_range_accessible(space, address, size, writable))
+    return false;
+  fault_note_checked(address, size);
+  return true;
 }
 
 bool process_user_string(const char *text, uint64_t capacity)

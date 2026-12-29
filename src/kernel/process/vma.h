@@ -15,7 +15,6 @@ int vma_map_shm(struct vma_table *table, uint64_t start, uint64_t end,
 int vma_unmap(struct vma_table *table, uint64_t start, uint64_t end);
 bool vma_lookup_shm(struct vma_table *table, uint64_t address, int32_t *shm,
                     uint64_t *page_offset);
-bool vma_range_has_shm(struct vma_table *table, uint64_t start, uint64_t end);
 int vma_set_prot(struct vma_table *table, uint64_t start, uint64_t end,
                  uint32_t prot);
 bool vma_lookup(struct vma_table *table, uint64_t address, uint32_t *prot,

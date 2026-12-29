@@ -148,6 +148,32 @@ long sys_eventfd(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   return id < 0 ? id : fd_install_event(id, (uint32_t)a2);
 }
 
+long sys_signalfd(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
+         uint64_t a5, uint64_t a6)
+{
+  (void)a4;
+  (void)a5;
+  (void)a6;
+  uint64_t mask;
+  if (a3 & ~(uint64_t)(EVFD_NONBLOCK | EVFD_CLOEXEC))
+    return -KERR_INVAL;
+  if (!readable((const void *)(uintptr_t)a2, sizeof(mask)))
+    return -KERR_FAULT;
+  memcpy(&mask, (const void *)(uintptr_t)a2, sizeof(mask));
+  if ((int32_t)a1 == -1)
+  {
+    int32_t id = evfd_signalfd_create(mask);
+    return id < 0 ? id : fd_install_event(id, (uint32_t)a3);
+  }
+  int32_t object = fd_object((int32_t)a1);
+  if (object < 0)
+    return -KERR_BADF;
+  if (ofd_kind_of(object) != FD_KIND_EVENT)
+    return -KERR_INVAL;
+  int32_t result = evfd_signalfd_set(ofd_event_id(object), mask);
+  return result < 0 ? result : (int32_t)a1;
+}
+
 long sys_timerfd_create(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
          uint64_t a5, uint64_t a6)
 {

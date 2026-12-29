@@ -1,10 +1,12 @@
 #include <arch/arch.h>
 #include "klog.h"
+#include "build_stamp.h"
 #include "../../arch/x86_64/gdt/include/gdt.h"
 #include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/display/vga.h"
 #include "../../drivers/serial/serial.h"
 #include "../../lib/string.h"
+#include "../core/system_info.h"
 #include "../sync/spinlock.h"
 #include "../tty/vtcon.h"
 #include <stdarg.h>
@@ -211,7 +213,7 @@ static void klog_print_timestamp(void)
 {
   uint64_t now = rdtsc();
   uint64_t delta = klog_inited ? (now - klog_boot_tsc) : 0;
-  uint64_t us = delta / 3000;
+  uint64_t us = delta / (system_info_tsc_frequency_hz() / 1000000);
   uint64_t sec = us / 1000000;
   uint64_t usec = us % 1000000;
 
@@ -288,7 +290,7 @@ void klog_init(void)
     vga_clear();
   }
 
-  klog(KLOG_INFO, "PureC OS 64-bit kernel v2.2.0 booting...");
+  klogf(KLOG_INFO, "%s 64-bit kernel v%s booting...", kernel_name, kernel_version);
   if (gop_is_available())
   {
     uint32_t w = gop_get_width();

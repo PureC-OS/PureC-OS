@@ -9,6 +9,7 @@
 #define ARCH_PTE_PCD (1ULL << 4)
 #define ARCH_PTE_PAT (1ULL << 7)
 #define ARCH_PTE_ACCESSED (1ULL << 5)
+#define ARCH_PTE_DIRTY (1ULL << 6)
 #define ARCH_PTE_COW (1ULL << 9)
 #define ARCH_PTE_SWAPENT (1ULL << 10)
 #define ARCH_PTE_ANON (1ULL << 11)
@@ -34,6 +35,7 @@ void arch_mmu_activate(uint64_t root);
 bool arch_mmu_enable_nx(void);
 bool arch_mmu_nx_enabled(void);
 void arch_mmu_enable_write_protect(void);
+void arch_mmu_enable_smep(void);
 uint64_t arch_mmu_nx_bits(uint64_t flags);
 uint64_t *arch_mmu_walk(uint64_t root, uint64_t virtual_address, bool create,
                         uint64_t flags);
