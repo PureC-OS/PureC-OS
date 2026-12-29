@@ -1,14 +1,19 @@
 menu "Network adapters"
 
+config E1000_CORE
+	bool
+
 config E1000
 	bool "Intel 82540EM (e1000)"
 	default y
+	select E1000_CORE
 	help
 	  Default network adapter in VirtualBox and QEMU.
 
 config E1000_82543GC
-	bool "Intel 82543GC"
+	bool "Intel 82543GC and 82544GC"
 	default y
+	select E1000_CORE
 	help
 	  Intel PRO/1000 T Server, also available in VirtualBox.
 

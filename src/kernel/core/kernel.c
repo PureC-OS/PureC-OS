@@ -122,10 +122,10 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
   smp_start_all(smp_response_ptr);
   syscall_init();
   klog(KLOG_OK, "Syscall entry ready (syscall/sysret)");
-  if (net_service_init()) {
-    drivers_init(); // Every driver built into the kernel finds its hardware here
+  bool net_ready = net_service_init();
+  drivers_init(); // Every built-in driver finds its hardware here
+  if (net_ready)
     (void)net_service_start();
-  }
   const char *msg = "Hello from syscall (Limine)!\n";
   klog(KLOG_INFO, "Testing syscall WRITE...");
   do_syscall(SYS_WRITE, (uint64_t)msg, strlen(msg), 1, 0, 0);

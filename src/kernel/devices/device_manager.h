@@ -3,7 +3,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define DEVICE_MANAGER_MAX_DEVICES 64
 #define DEVICE_NAME_MAX_LEN 64
 #define ACPI_HID_MAX_LEN 32
 

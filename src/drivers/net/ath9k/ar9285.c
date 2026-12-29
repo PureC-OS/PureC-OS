@@ -1,10 +1,9 @@
 #include <arch/arch.h>
 #include <uapi/net/wifi.h>
-#include "ar9285.h"
 #include "ath9k_hw.h"
-#include "arch/x86_64/mmio.h"
 #include "drivers/interrupts/timer.h"
-#include "drivers/pci/pci.h"
+#include <drivers/pci.h>
+#include <uapi/kernel/errno.h>
 #include "kernel/core/system_info.h"
 #include "kernel/diagnostics/klog.h"
 #include "lib/string.h"
@@ -17,8 +16,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define AR9285_VENDOR_ATHEROS 0x168C
-#define AR9285_DEVICE_AR9285 0x002B
 #define AR9285_MMIO_SIZE 0x10000U
 #define AR9285_SCAN_DWELL_MS 110U
 #define AR9285_SCAN_FIRST_CHANNEL 1
@@ -29,9 +26,7 @@
 
 struct ar9285_device {
     struct ath_hw hw;
-    struct pci_device_info pci;
     struct net_device net;
-    bool found;
     bool initialized;
     bool radio_ready;
 
@@ -545,67 +540,37 @@ static const struct wifi_ops ar9285_wifi_ops = {
     .is_connected = ar9285_wifi_is_connected,
 };
 
-static void find_adapter(const struct pci_device_info *device, void *context)
+static int ar9285_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
-    struct ar9285_device *result = context;
-
-    if (result->found)
-        return;
-    if (device->vendor_id != AR9285_VENDOR_ATHEROS || device->device_id != AR9285_DEVICE_AR9285)
-        return;
-    result->pci = *device;
-    result->found = true;
-}
-
-bool ar9285_present(void)
-{
-    return adapter.found;
-}
-
-bool ar9285_init(void)
-{
-    struct pci_device_info pci;
+    const struct pci_device_info *pci = &pdev->info;
+    struct io_region io;
     volatile uint8_t *regs;
-    uint64_t bar;
-    uint32_t cache_line;
 
+    (void)id;
+    /* Состояние одно на всех, вторую такую карту взять некуда. */
+    if (adapter.initialized)
+        return -KERR_BUSY;
     memset(&adapter, 0, sizeof(adapter));
-    pci_enumerate(find_adapter, &adapter);
-    if (!adapter.found)
-        return false;
-    pci = adapter.pci;
-
-    klogf(KLOG_INFO, "ar9285: found 168C:002B at %02x:%02x.%u", pci.bus, pci.slot, pci.function);
-
-    if (!pci_update_command(&pci, PCI_COMMAND_MEMORY | PCI_COMMAND_BUS_MASTER, 0)) {
-        klog(KLOG_ERROR, "ar9285: failed to enable PCI MEM+BM");
-        return false;
+    if (!pci_map_bar(pdev, 0, &io) || !pci_enable_dma(pdev))
+        return -KERR_IO;
+    if (io.port || io.size < AR9285_MMIO_SIZE) {
+        dev_err(&pdev->dev, "BAR0 is not the register window");
+        return -KERR_IO;
     }
-    cache_line = pci_read_config32(pci.bus, pci.slot, pci.function, 0x0C) & 0xFF;
-    if (!cache_line)
-        pci_write_config8(pci.bus, pci.slot, pci.function, 0x0C, 16);
-    pci_write_config8(pci.bus, pci.slot, pci.function, 0x41, 0);
-
-    bar = pci_read_bar(pci.bus, pci.slot, pci.function, 0);
-    if (!bar || bar == 0xFFFFFFFFULL) {
-        klog(KLOG_ERROR, "ar9285: invalid BAR0");
-        return false;
-    }
-    regs = mmio_map(bar, AR9285_MMIO_SIZE);
-    if (!regs) {
-        klog(KLOG_ERROR, "ar9285: cannot map MMIO BAR0");
-        return false;
-    }
+    if (!(pci_read_config32(pci->bus, pci->slot, pci->function, 0x0C) & 0xFF))
+        pci_write_config8(pci->bus, pci->slot, pci->function, 0x0C, 16);
+    pci_write_config8(pci->bus, pci->slot, pci->function, 0x41, 0);
+    regs = (volatile uint8_t *)io.base;
 
     if (ath9k_hw_init(&adapter.hw, regs) != 0) {
         klog(KLOG_ERROR, "ar9285: hardware init failed");
-        return false;
+        return -KERR_IO;
     }
     memcpy(adapter.net.mac, adapter.hw.mac_addr, 6);
 
     if (ath9k_hw_tx_init(&adapter.hw) != 0) {
         klog(KLOG_ERROR, "ar9285: TX ring allocation failed");
-        return false;
+        return -KERR_IO;
     }
 
     strncpy(adapter.net.name, "wlan0", sizeof(adapter.net.name) - 1);
@@ -624,19 +589,31 @@ bool ar9285_init(void)
         ath9k_hw_rx_release(&adapter.hw);
         ath9k_hw_tx_release(&adapter.hw);
         adapter.initialized = false;
-        return false;
+        return -KERR_IO;
     }
     if (!wifi_device_register(&adapter.net, &ar9285_wifi_ops, &adapter, "wlan0")) {
         klog(KLOG_ERROR, "ar9285: wifi_device_register failed");
         ath9k_hw_rx_release(&adapter.hw);
         ath9k_hw_tx_release(&adapter.hw);
         adapter.initialized = false;
-        return false;
+        return -KERR_IO;
     }
 
     klogf(KLOG_OK, "ar9285: wlan0 rev=%u mac=%02x:%02x:%02x:%02x:%02x:%02x radio=%s",
           adapter.hw.mac_rev, adapter.net.mac[0], adapter.net.mac[1], adapter.net.mac[2],
           adapter.net.mac[3], adapter.net.mac[4], adapter.net.mac[5],
           adapter.radio_ready ? "up" : "down");
-    return true;
+    return 0;
 }
+
+static const struct pci_device_id ar9285_ids[] = {
+    {PCI_DEVICE(0x168C, 0x002B)},
+    {0},
+};
+
+static struct pci_driver ar9285_driver = {
+    .name = "ar9285",
+    .ids = ar9285_ids,
+    .probe = ar9285_probe,
+};
+pci_driver_register(ar9285_driver);
