@@ -1,5 +1,5 @@
 #include "storage_probe.h"
-#include <uapi/storage_types.h>
+#include <uapi/drivers/storage_types.h>
 
 #include "../../drivers/pci/pci.h"
 #include "../../kernel/diagnostics/klog.h"

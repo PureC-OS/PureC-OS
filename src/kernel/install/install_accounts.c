@@ -1,6 +1,6 @@
 #include "install_accounts.h"
-#include <uapi/fs_types.h>
-#include <uapi/install.h>
+#include <uapi/fs/fs_types.h>
+#include <uapi/kernel/install.h>
 
 static uint32_t text_length(const char *text) {
   uint32_t length = 0;

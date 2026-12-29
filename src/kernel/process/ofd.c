@@ -15,10 +15,10 @@
 #include "../../mm/shm.h"
 #include "../../net/api/socket.h"
 #include "../sync/mutex.h"
-#include <uapi/errno.h>
-#include <uapi/fd.h>
-#include <uapi/fs_types.h>
-#include <uapi/stat.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/fd.h>
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
 #include <kernel/syscall/syscall.h>
 
 #define OFD_MAX 16384

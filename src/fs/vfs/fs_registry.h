@@ -1,7 +1,7 @@
 #pragma once
 
 #include "vfs_ops.h"
-#include <uapi/storage_types.h>
+#include <uapi/drivers/storage_types.h>
 #include <stdbool.h>
 #include <stdint.h>
 

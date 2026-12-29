@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Коды ioctl терминала. Числа линуксовые, на них сидят bash, vim и вся честная компания.
+ */
 #pragma once
 
 #define TTY_TCGETS 0x5401u

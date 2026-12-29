@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Сигналы: флаги обработчиков, запасной стек, siginfo для sigaction и signalfd.
+ */
 #pragma once
 #include <stdint.h>
 

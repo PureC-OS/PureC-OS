@@ -1,3 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Коды ошибок. Ядро возвращает их с минусом: -KERR_NOENT и т.д.
+ * Числа как в Linux, чтобы портам не ебать мозги.
+ */
 #pragma once
 
 #define KERR_PERM 1

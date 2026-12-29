@@ -1,3 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Номера системных вызовов. Файл пишет mk/syscalltbl.py из syscall_64.tbl,
+ * руками сюда не лезть: следующая сборка всё нахуй перезапишет.
+ */
 #pragma once
 
 #define SYS_FD_READ 0

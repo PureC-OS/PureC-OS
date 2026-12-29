@@ -1,9 +1,9 @@
 #include <kernel/trace/trace.h>
 #include <kernel/syscall/syscall.h>
-#include <uapi/errno.h>
-#include <uapi/monitor.h>
-#include <uapi/process.h>
-#include <uapi/trace.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/monitor.h>
+#include <uapi/kernel/process.h>
+#include <uapi/kernel/trace.h>
 #include <lib/string.h>
 #include <kernel/ipc/ipc.h>
 #include <kernel/process/process.h>

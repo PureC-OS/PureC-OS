@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * stat, права и владельцы файлов.
+ */
 #pragma once
 #include <stdint.h>
 

@@ -1,5 +1,5 @@
 #include "vfs_perm.h"
-#include <uapi/fs_types.h>
+#include <uapi/fs/fs_types.h>
 
 #define PERM_TABLE_MAX 512
 #define PERM_PATH_MAX 256

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <stdint.h>
-#include <uapi/net.h>
+#include <uapi/net/net.h>
 
 struct net_socket_entry;
 

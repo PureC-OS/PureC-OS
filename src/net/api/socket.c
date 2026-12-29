@@ -2,8 +2,8 @@
 #include "../../kernel/process/signal.h"
 #include "../../kernel/sync/mutex.h"
 #include "../../kernel/sync/waitqueue.h"
-#include <uapi/errno.h>
-#include <uapi/fd.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/fd.h>
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
 #include "../config/dhcp.h"

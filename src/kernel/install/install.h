@@ -1,6 +1,6 @@
 #pragma once
 
-#include <uapi/install.h>
+#include <uapi/kernel/install.h>
 #include <stdint.h>
 
 typedef void (*install_progress_callback)(uint32_t progress, const char *stage);

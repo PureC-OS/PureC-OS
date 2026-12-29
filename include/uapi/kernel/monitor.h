@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Статистика для top и монитора: CPU, память, процессы, диски.
+ */
 #pragma once
 #include <stdint.h>
 

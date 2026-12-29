@@ -2,9 +2,9 @@
 #include "../vfs/vfs.h"
 #include "../../drivers/pci/pci.h"
 #include "../../io/storage/block_device.h"
-#include <uapi/fs_types.h>
-#include <uapi/stat.h>
-#include <uapi/storage_types.h>
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
+#include <uapi/drivers/storage_types.h>
 #include "../../kernel/smp/cpu.h"
 #include "../../lib/format.h"
 #include "../../lib/string.h"

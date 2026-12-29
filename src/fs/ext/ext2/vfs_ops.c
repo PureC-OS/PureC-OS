@@ -1,6 +1,6 @@
 #include "include/ext2.h"
-#include <uapi/fs_types.h>
-#include <uapi/stat.h>
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
 #include "include/ext2_super.h"
 #include "include/ext2_block.h"
 #include "include/ext2_dir.h"

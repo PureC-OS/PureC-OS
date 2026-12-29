@@ -1,5 +1,5 @@
 #include "hid_keymap.h"
-#include <uapi/key_event.h>
+#include <uapi/drivers/key_event.h>
 
 static const uint8_t set1_plain[0x59] = {
     [0x01]=41,

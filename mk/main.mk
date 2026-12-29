@@ -28,7 +28,7 @@ SYSCALL_TBL := $(ROOT_DIR)/src/arch/$(ARCH)/entry/syscalls/syscall_64.tbl
 
 syscalls:
 	python3 mk/syscalltbl.py $(SYSCALL_TBL) \
-		--nr include/uapi/syscall_nr.h \
+		--nr include/uapi/kernel/syscall_nr.h \
 		--proto src/kernel/syscall/syscall_table.h \
 		--table src/arch/$(ARCH)/entry/syscall_table.c
 

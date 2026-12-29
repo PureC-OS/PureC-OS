@@ -1,5 +1,5 @@
 #include "device_manager.h"
-#include <uapi/stat.h>
+#include <uapi/fs/stat.h>
 #include "../../acpi/include/acpi/acpi.h"
 #include <arch/x86_64/boot/install_source.h>
 #include "../../drivers/pci/pci.h"

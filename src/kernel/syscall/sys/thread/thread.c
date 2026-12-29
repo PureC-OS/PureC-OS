@@ -1,6 +1,6 @@
 #include <kernel/process/process.h>
-#include <uapi/errno.h>
-#include <uapi/process.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/process.h>
 #include <kernel/process/futex.h>
 #include <kernel/process/scheduler.h>
 #include "../common.h"

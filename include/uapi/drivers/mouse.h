@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Состояние мыши и отладка PS/2.
+ */
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>

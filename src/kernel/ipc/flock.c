@@ -6,8 +6,8 @@
 #include "../process/signal.h"
 #include "../sync/mutex.h"
 #include "../sync/waitqueue.h"
-#include <uapi/errno.h>
-#include <uapi/fd.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/fd.h>
 
 struct file_lock
 {

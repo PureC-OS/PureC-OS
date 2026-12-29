@@ -1,6 +1,6 @@
 #pragma once
 
-#include <uapi/audio.h>
+#include <uapi/drivers/audio.h>
 #include <stdbool.h>
 #include <stdint.h>
 

@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-#include <uapi/key_event.h>
+#include <uapi/drivers/key_event.h>
 
 void keyboard_init(void);
 bool keyboard_has_key(void);

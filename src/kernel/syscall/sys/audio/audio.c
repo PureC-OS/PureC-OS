@@ -1,5 +1,5 @@
 #include <drivers/audio/audio.h>
-#include <uapi/audio.h>
+#include <uapi/drivers/audio.h>
 #include <fs/vfs/vfs.h>
 #include <lib/string.h>
 #include <kernel/diagnostics/klog.h>

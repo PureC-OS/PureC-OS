@@ -1,5 +1,5 @@
 #include <arch/arch.h>
-#include <uapi/wifi.h>
+#include <uapi/net/wifi.h>
 #include "ar9285.h"
 #include "ath9k_hw.h"
 #include "arch/x86_64/mmio.h"

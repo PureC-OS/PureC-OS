@@ -7,7 +7,7 @@
 #include "../process/signal.h"
 #include "../sync/spinlock.h"
 #include "../sync/waitqueue.h"
-#include <uapi/errno.h>
+#include <uapi/kernel/errno.h>
 
 #define USEC_PER_SEC 1000000ULL
 #define USEC_PER_TICK 1000ULL

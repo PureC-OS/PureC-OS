@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * sendmsg/recvmsg и передача fd через unix-сокет.
+ */
 #pragma once
 #include <stdint.h>
 

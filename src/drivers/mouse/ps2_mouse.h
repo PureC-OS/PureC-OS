@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-#include <uapi/mouse.h>
+#include <uapi/drivers/mouse.h>
 
 void ps2_mouse_init(void);
 void ps2_mouse_handler(void);

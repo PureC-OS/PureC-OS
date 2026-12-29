@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include <uapi/storage_types.h>
+#include <uapi/drivers/storage_types.h>
 
 struct ehci_probe_stats
 {

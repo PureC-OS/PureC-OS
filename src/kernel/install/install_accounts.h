@@ -1,6 +1,6 @@
 #pragma once
 
-#include <uapi/install.h>
+#include <uapi/kernel/install.h>
 #include <stdbool.h>
 #include <stdint.h>
 

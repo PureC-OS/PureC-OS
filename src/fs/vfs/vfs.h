@@ -1,9 +1,9 @@
 #pragma once
 
-#include <uapi/ext2.h>
-#include <uapi/fs_types.h>
-#include <uapi/stat.h>
-#include <uapi/user.h>
+#include <uapi/fs/ext2.h>
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
+#include <uapi/kernel/user.h>
 #include "../../kernel/install/install.h"
 #include <stdbool.h>
 #include <stdint.h>

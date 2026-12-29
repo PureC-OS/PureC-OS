@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-#include <uapi/ext2.h>
+#include <uapi/fs/ext2.h>
 
 struct ext2_volume;
 

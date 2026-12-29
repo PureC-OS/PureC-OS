@@ -17,7 +17,7 @@
 #include "../postmortem/bugcheck.h"
 #include "../postmortem/region.h"
 #include "../diagnostics/klog.h"
-#include <uapi/syscall_nr.h>
+#include <uapi/kernel/syscall_nr.h>
 #include <kernel/syscall/syscall.h>
 #include "../process/process.h"
 #include "../random/krandom.h"

@@ -2,8 +2,8 @@
 #include <arch/x86_64/idt/include/idt.h>
 #include <drivers/serial/serial.h>
 #include <drivers/display/gop/include/fb.h>
-#include <uapi/errno.h>
-#include <uapi/signal.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/signal.h>
 #include <kernel/syscall/syscall.h>
 #include <kernel/postmortem/bugcheck.h>
 #include <drivers/interrupts/timer.h>

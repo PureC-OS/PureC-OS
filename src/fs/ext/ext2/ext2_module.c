@@ -1,5 +1,5 @@
 #include "include/ext2.h"
-#include <uapi/fs_types.h>
+#include <uapi/fs/fs_types.h>
 #include "include/ext2_bcache.h"
 #include "include/ext2_debug.h"
 #include "include/ext2_format.h"

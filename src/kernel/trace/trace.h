@@ -1,6 +1,6 @@
 #pragma once
 #include <stdint.h>
-#include <uapi/trace.h>
+#include <uapi/kernel/trace.h>
 
 struct trace_record;
 struct process;

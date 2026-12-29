@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Дескрипторы: fcntl, memfd с печатями, flock, poll и что вообще сидит за номером fd.
+ */
 #pragma once
 #include <stdint.h>
 

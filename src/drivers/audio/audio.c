@@ -1,5 +1,5 @@
 #include <arch/x86_64/include/portio.h>
-#include <uapi/audio.h>
+#include <uapi/drivers/audio.h>
 #include "audio.h"
 #include "audio_hda.h"
 #include <kernel/process/scheduler.h>

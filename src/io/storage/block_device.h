@@ -2,8 +2,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include <uapi/disk.h>
-#include <uapi/storage_types.h>
+#include <uapi/drivers/disk.h>
+#include <uapi/drivers/storage_types.h>
 
 #define BLOCK_SECTOR_SIZE 512
 #define BLOCK_MULTI_MAX_SECTORS 32

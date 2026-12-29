@@ -1,5 +1,5 @@
 #include "vtcon.h"
-#include <uapi/keyboard.h>
+#include <uapi/drivers/keyboard.h>
 #include "../../drivers/display/console_vt.h"
 #include "../../drivers/display/display_owner.h"
 #include "../../drivers/display/gop/include/gop.h"

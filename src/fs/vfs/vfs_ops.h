@@ -1,7 +1,7 @@
 #pragma once
 
-#include <uapi/fs_types.h>
-#include <uapi/stat.h>
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
 #include <stdbool.h>
 #include <stdint.h>
 

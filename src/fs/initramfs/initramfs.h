@@ -1,6 +1,6 @@
 #pragma once
 
-#include <uapi/fs_types.h>
+#include <uapi/fs/fs_types.h>
 #include <stdbool.h>
 #include <stdint.h>
 
