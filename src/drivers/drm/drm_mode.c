@@ -12,6 +12,7 @@
 #include <kernel/syscall/sys/common.h>
 #include <lib/format.h>
 #include <lib/string.h>
+#include <mm/kmalloc.h>
 #include <uapi/kernel/errno.h>
 
 /* Невидимые поля вокруг картинки. Экран у нас цифровой, числа ни на что не
@@ -58,23 +59,28 @@ int32_t drm_ioctl_resources(struct drm_file *file, void *data) {
   struct drm_mode_card_res *request = data;
   const uint32_t crtc = DRM_ID_CRTC, encoder = DRM_ID_ENCODER,
                  connector = DRM_ID_CONNECTOR;
+  mutex_lock(&file->device->lock);
   uint32_t mine = 0;
   for (const struct drm_framebuffer *item = file->device->framebuffers; item;
        item = item->next)
     mine += item->owner == file;
-  if (request->framebuffer_count >= mine && mine) {
-    uint32_t *out = (uint32_t *)(uintptr_t)request->framebuffers;
-    if (!writable(out, (uint64_t)mine * sizeof(*out)))
-      return -KERR_FAULT;
-    for (const struct drm_framebuffer *item = file->device->framebuffers; item;
-         item = item->next)
-      if (item->owner == file)
-        *out++ = item->id;
-  }
-  request->framebuffer_count = mine;
+  uint32_t *ids = mine ? kmalloc(mine * sizeof(*ids)) : 0;
+  uint32_t filled = 0;
+  for (const struct drm_framebuffer *item = file->device->framebuffers;
+       ids && item; item = item->next)
+    if (item->owner == file)
+      ids[filled++] = item->id;
+  mutex_unlock(&file->device->lock);
+  if (mine && !ids)
+    return -KERR_NOMEM;
+  int32_t status =
+      give_ids(request->framebuffers, &request->framebuffer_count, ids, mine);
+  kfree(ids);
+  if (status < 0)
+    return status;
   request->min_width = request->min_height = 1;
   request->max_width = request->max_height = DRM_MAX_SIDE;
-  int32_t status = give_ids(request->crtcs, &request->crtc_count, &crtc, 1);
+  status = give_ids(request->crtcs, &request->crtc_count, &crtc, 1);
   if (!status)
     status = give_ids(request->encoders, &request->encoder_count, &encoder, 1);
   if (!status)
@@ -155,8 +161,8 @@ void drm_screen_release(struct drm_device *device) {
   device->scanout = 0;
 }
 
-int32_t drm_ioctl_set_crtc(struct drm_file *file, void *data) {
-  struct drm_mode_crtc *request = data;
+static int32_t set_crtc(struct drm_file *file,
+                        const struct drm_mode_crtc *request) {
   struct drm_device *device = file->device;
   if (device->master != file)
     return -KERR_ACCES;
@@ -173,11 +179,6 @@ int32_t drm_ioctl_set_crtc(struct drm_file *file, void *data) {
           : drm_framebuffer_find(device, request->framebuffer_id);
   if (!framebuffer)
     return -KERR_NOENT;
-  const uint32_t *connectors = (const uint32_t *)(uintptr_t)request->connectors;
-  if (request->connector_count != 1 ||
-      !readable(connectors, sizeof(*connectors)) ||
-      *connectors != DRM_ID_CONNECTOR)
-    return -KERR_INVAL;
   struct drm_size size = {request->mode.hdisplay, request->mode.vdisplay};
   if (!size.width || !size.height || request->x > framebuffer->width ||
       request->y > framebuffer->height ||
@@ -202,4 +203,18 @@ int32_t drm_ioctl_set_crtc(struct drm_file *file, void *data) {
   device->scanout_y = request->y;
   drm_present(device, 0);
   return 0;
+}
+
+int32_t drm_ioctl_set_crtc(struct drm_file *file, void *data) {
+  const struct drm_mode_crtc *request = data;
+  if (request->mode_valid && request->framebuffer_id) {
+    const uint32_t *connectors =
+        (const uint32_t *)(uintptr_t)request->connectors;
+    if (request->connector_count != 1 ||
+        !readable(connectors, sizeof(*connectors)) ||
+        *connectors != DRM_ID_CONNECTOR)
+      return -KERR_INVAL;
+  }
+  MUTEX_SCOPE(&file->device->lock);
+  return set_crtc(file, request);
 }

@@ -148,35 +148,42 @@ int32_t drm_ioctl_remove_fb(struct drm_file *file, void *data) {
   return 0;
 }
 
+static void present_clip(struct drm_device *device, struct drm_clip_rect clip) {
+  uint32_t shift_x = device->scanout_x, shift_y = device->scanout_y;
+  if (clip.x2 <= shift_x || clip.y2 <= shift_y || clip.x2 <= clip.x1 ||
+      clip.y2 <= clip.y1)
+    return;
+  uint32_t left = clip.x1 > shift_x ? clip.x1 - shift_x : 0;
+  uint32_t top = clip.y1 > shift_y ? clip.y1 - shift_y : 0;
+  struct drm_rect area = {left, top, clip.x2 - shift_x - left,
+                          clip.y2 - shift_y - top};
+  drm_present(device, &area);
+}
+
 int32_t drm_ioctl_dirty_fb(struct drm_file *file, void *data) {
   const struct drm_mode_fb_dirty_cmd *request = data;
   struct drm_device *device = file->device;
-  struct drm_framebuffer *framebuffer =
-      drm_framebuffer_find(device, request->framebuffer_id);
-  if (!framebuffer)
-    return -KERR_NOENT;
   if (request->clip_count > CLIP_COUNT_MAX)
     return -KERR_INVAL;
-  if (framebuffer != device->scanout)
-    return 0;
-  if (!request->clip_count) {
+  struct drm_clip_rect *clips = 0;
+  if (request->clip_count) {
+    const void *user = (const void *)(uintptr_t)request->clips;
+    uint64_t size = (uint64_t)request->clip_count * sizeof(*clips);
+    if (!readable(user, size))
+      return -KERR_FAULT;
+    clips = kmemdup(user, size);
+    if (!clips)
+      return -KERR_NOMEM;
+  }
+  mutex_lock(&device->lock);
+  struct drm_framebuffer *framebuffer =
+      drm_framebuffer_find(device, request->framebuffer_id);
+  bool visible = framebuffer && framebuffer == device->scanout;
+  if (visible && !clips)
     drm_present(device, 0);
-    return 0;
-  }
-  const struct drm_clip_rect *clips =
-      (const struct drm_clip_rect *)(uintptr_t)request->clips;
-  if (!readable(clips, (uint64_t)request->clip_count * sizeof(*clips)))
-    return -KERR_FAULT;
-  for (uint32_t index = 0; index < request->clip_count; index++) {
-    struct drm_clip_rect clip = clips[index];
-    uint32_t left = clip.x1 > device->scanout_x ? clip.x1 - device->scanout_x : 0;
-    uint32_t top = clip.y1 > device->scanout_y ? clip.y1 - device->scanout_y : 0;
-    if (clip.x2 <= device->scanout_x + left ||
-        clip.y2 <= device->scanout_y + top)
-      continue;
-    struct drm_rect area = {left, top, clip.x2 - device->scanout_x - left,
-                            clip.y2 - device->scanout_y - top};
-    drm_present(device, &area);
-  }
-  return 0;
+  for (uint32_t index = 0; visible && index < request->clip_count; index++)
+    present_clip(device, clips[index]);
+  mutex_unlock(&device->lock);
+  kfree(clips);
+  return framebuffer ? 0 : -KERR_NOENT;
 }

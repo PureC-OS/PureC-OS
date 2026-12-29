@@ -56,13 +56,15 @@ struct drm_file {
   uint32_t handle_capacity;
   struct drm_pending_event *events; /* уже случились, ждут read() */
   uint64_t generation;
-  struct wait_queue waiters;
   struct drm_file *next;
 };
 
 struct drm_device {
   const struct drm_driver *driver;
-  mutex_t lock; /* всё, кроме событий */
+  /* Всё, кроме событий. Под этим замком нельзя трогать память программы и
+   * таблицу дескрипторов: им нужен замок процессов, а умирающий процесс держит
+   * его, когда закрывает нас. Получится вечная обнимашка. */
+  mutex_t lock;
   struct drm_file *files;
   struct drm_file *master;
   uint32_t next_magic;
@@ -78,7 +80,8 @@ struct drm_device {
   struct drm_pending_event *flip;
   struct drm_file *flip_file;
   uint64_t flip_sequence;
-  struct wait_queue flip_queue;
+  struct wait_queue flip_queue; /* будит drm-vblank */
+  struct wait_queue readers;    /* будит программы */
   bool vblank_running;
 };
 
@@ -89,21 +92,25 @@ struct drm_buffer *drm_handle_get(struct drm_file *file, uint32_t handle);
 int32_t drm_handle_add(struct drm_file *file, struct drm_buffer *buffer,
                        uint32_t *handle);
 int32_t drm_handle_close(struct drm_file *file, uint32_t handle);
+
+/* Команды с пометкой "замок сам" зовутся без device->lock. */
 int32_t drm_ioctl_create_dumb(struct drm_file *file, void *data);
 int32_t drm_ioctl_map_dumb(struct drm_file *file, void *data);
 int32_t drm_ioctl_destroy_dumb(struct drm_file *file, void *data);
 int32_t drm_ioctl_gem_close(struct drm_file *file, void *data);
+/* замок сам */
 int32_t drm_ioctl_prime_export(struct drm_file *file, void *data);
 int32_t drm_ioctl_prime_import(struct drm_file *file, void *data);
 int32_t drm_buffer_map(void *file, uint64_t offset, uint64_t length,
                        int32_t *shm, uint64_t *page);
 
 /* drm_mode.c */
+/* замок сам */
 int32_t drm_ioctl_resources(struct drm_file *file, void *data);
-int32_t drm_ioctl_get_crtc(struct drm_file *file, void *data);
 int32_t drm_ioctl_set_crtc(struct drm_file *file, void *data);
-int32_t drm_ioctl_get_encoder(struct drm_file *file, void *data);
 int32_t drm_ioctl_get_connector(struct drm_file *file, void *data);
+int32_t drm_ioctl_get_crtc(struct drm_file *file, void *data);
+int32_t drm_ioctl_get_encoder(struct drm_file *file, void *data);
 void drm_screen_release(struct drm_device *device);
 
 /* drm_framebuffer.c */
@@ -115,6 +122,7 @@ void drm_present(struct drm_device *device, const struct drm_rect *area);
 int32_t drm_ioctl_add_fb(struct drm_file *file, void *data);
 int32_t drm_ioctl_add_fb2(struct drm_file *file, void *data);
 int32_t drm_ioctl_remove_fb(struct drm_file *file, void *data);
+/* замок сам */
 int32_t drm_ioctl_dirty_fb(struct drm_file *file, void *data);
 
 /* drm_vblank.c */

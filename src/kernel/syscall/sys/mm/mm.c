@@ -47,11 +47,10 @@ long sys_mmap(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
     int32_t object = fd_object((int32_t)request.fd);
     if (object < 0)
       return -KERR_BADF;
-    int32_t device = ofd_device_id(object);
+    int32_t device = ofd_device_hold(object);
     if (device >= 0)
     {
       uint64_t page;
-      ofd_ref(object);
       int32_t status = chardev_map(device, request.offset, request.length,
                                    &shm, &page);
       ofd_release(object);

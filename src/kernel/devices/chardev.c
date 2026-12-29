@@ -42,8 +42,8 @@ const struct chardev *chardev_find(const char *path) {
   return 0;
 }
 
-/* Файл не исчезнет под ногами: дескриптор держит на нём ссылку, пока идёт
- * системный вызов, а release зовут, только когда ссылок не осталось. */
+/* Файл не исчезнет под ногами: вызывающий держит ссылку (ofd_device_hold), а
+ * release зовут, только когда ссылок не осталось. */
 static struct open_file *file_get(int32_t id) {
   MUTEX_SCOPE(&lock);
   return id >= 0 && (uint32_t)id < capacity ? files[id] : 0;

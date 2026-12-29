@@ -17,12 +17,10 @@ long sys_ioctl(uint64_t fd, uint64_t request, uint64_t argument, uint64_t a4,
   int32_t object = fd_object((int32_t)fd);
   if (object < 0)
     return -KERR_BADF;
-  /* Пока мы внутри, соседний поток может закрыть этот fd. Держим ссылку, чтобы
-   * устройство не освободили прямо под нами. */
-  ofd_ref(object);
-  int32_t device = ofd_device_id(object);
-  long result = device < 0 ? -KERR_NOTTY
-                           : chardev_ioctl(device, (uint32_t)request, argument);
+  int32_t device = ofd_device_hold(object);
+  if (device < 0)
+    return -KERR_NOTTY;
+  long result = chardev_ioctl(device, (uint32_t)request, argument);
   ofd_release(object);
   return result;
 }

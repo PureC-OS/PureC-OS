@@ -131,15 +131,17 @@ static int32_t ioctl_drop_master(struct drm_file *file, void *data) {
 struct command {
   int32_t (*run)(struct drm_file *file, void *data);
   uint16_t size;
-  bool unlocked; /* засыпает, поэтому замок устройства не держит */
+  bool unlocked; /* спит или лезет в память программы: замок берёт само */
 };
 
 #define COMMAND(number, function, type)                                        \
   [number] = {.run = function, .size = sizeof(type)}
+#define COMMAND_UNLOCKED(number, function, type)                               \
+  [number] = {.run = function, .size = sizeof(type), .unlocked = true}
 
 static const struct command commands[256] = {
-    COMMAND(DRM_NR_VERSION, ioctl_version, struct drm_version),
-    COMMAND(DRM_NR_GET_UNIQUE, ioctl_get_unique, struct drm_unique),
+    COMMAND_UNLOCKED(DRM_NR_VERSION, ioctl_version, struct drm_version),
+    COMMAND_UNLOCKED(DRM_NR_GET_UNIQUE, ioctl_get_unique, struct drm_unique),
     COMMAND(DRM_NR_GET_MAGIC, ioctl_get_magic, struct drm_auth),
     COMMAND(DRM_NR_SET_VERSION, ioctl_set_version, struct drm_set_version),
     COMMAND(DRM_NR_GEM_CLOSE, drm_ioctl_gem_close, struct drm_gem_close),
@@ -147,20 +149,18 @@ static const struct command commands[256] = {
     COMMAND(DRM_NR_AUTH_MAGIC, ioctl_auth_magic, struct drm_auth),
     [DRM_NR_SET_MASTER] = {.run = ioctl_set_master},
     [DRM_NR_DROP_MASTER] = {.run = ioctl_drop_master},
-    COMMAND(DRM_NR_PRIME_HANDLE_TO_FD, drm_ioctl_prime_export, struct drm_prime_handle),
-    COMMAND(DRM_NR_PRIME_FD_TO_HANDLE, drm_ioctl_prime_import, struct drm_prime_handle),
-    [DRM_NR_WAIT_VBLANK] = {.run = drm_ioctl_wait_vblank,
-                            .size = sizeof(struct drm_wait_vblank),
-                            .unlocked = true},
-    COMMAND(DRM_NR_MODE_GETRESOURCES, drm_ioctl_resources, struct drm_mode_card_res),
+    COMMAND_UNLOCKED(DRM_NR_PRIME_HANDLE_TO_FD, drm_ioctl_prime_export, struct drm_prime_handle),
+    COMMAND_UNLOCKED(DRM_NR_PRIME_FD_TO_HANDLE, drm_ioctl_prime_import, struct drm_prime_handle),
+    COMMAND_UNLOCKED(DRM_NR_WAIT_VBLANK, drm_ioctl_wait_vblank, struct drm_wait_vblank),
+    COMMAND_UNLOCKED(DRM_NR_MODE_GETRESOURCES, drm_ioctl_resources, struct drm_mode_card_res),
     COMMAND(DRM_NR_MODE_GETCRTC, drm_ioctl_get_crtc, struct drm_mode_crtc),
-    COMMAND(DRM_NR_MODE_SETCRTC, drm_ioctl_set_crtc, struct drm_mode_crtc),
+    COMMAND_UNLOCKED(DRM_NR_MODE_SETCRTC, drm_ioctl_set_crtc, struct drm_mode_crtc),
     COMMAND(DRM_NR_MODE_GETENCODER, drm_ioctl_get_encoder, struct drm_mode_get_encoder),
-    COMMAND(DRM_NR_MODE_GETCONNECTOR, drm_ioctl_get_connector, struct drm_mode_get_connector),
+    COMMAND_UNLOCKED(DRM_NR_MODE_GETCONNECTOR, drm_ioctl_get_connector, struct drm_mode_get_connector),
     COMMAND(DRM_NR_MODE_ADDFB, drm_ioctl_add_fb, struct drm_mode_fb_cmd),
     COMMAND(DRM_NR_MODE_RMFB, drm_ioctl_remove_fb, uint32_t),
     COMMAND(DRM_NR_MODE_PAGE_FLIP, drm_ioctl_page_flip, struct drm_mode_crtc_page_flip),
-    COMMAND(DRM_NR_MODE_DIRTYFB, drm_ioctl_dirty_fb, struct drm_mode_fb_dirty_cmd),
+    COMMAND_UNLOCKED(DRM_NR_MODE_DIRTYFB, drm_ioctl_dirty_fb, struct drm_mode_fb_dirty_cmd),
     COMMAND(DRM_NR_MODE_CREATE_DUMB, drm_ioctl_create_dumb, struct drm_mode_create_dumb),
     COMMAND(DRM_NR_MODE_MAP_DUMB, drm_ioctl_map_dumb, struct drm_mode_map_dumb),
     COMMAND(DRM_NR_MODE_DESTROY_DUMB, drm_ioctl_destroy_dumb, struct drm_mode_destroy_dumb),
@@ -211,7 +211,6 @@ static int32_t drm_file_open(void *context, void **out) {
   if (!file)
     return -KERR_NOMEM;
   file->device = device;
-  wait_queue_init(&file->waiters);
   MUTEX_SCOPE(&device->lock);
   file->magic = ++device->next_magic;
   file->next = device->files;
@@ -271,6 +270,7 @@ bool drm_register(const struct drm_driver *driver) {
   device->driver = driver;
   device->next_framebuffer = DRM_ID_FIRST_FRAMEBUFFER;
   wait_queue_init(&device->flip_queue);
+  wait_queue_init(&device->readers);
   *node = (struct chardev){.path = "dri/card0",
                            .capability = PROCESS_CAP_DISPLAY,
                            .ops = &file_ops,

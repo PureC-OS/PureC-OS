@@ -39,7 +39,9 @@ int32_t ofd_shm_id(int32_t ofd);
 int32_t ofd_create_pty(int32_t pty_id, bool master);
 int32_t ofd_create_input(void);
 int32_t ofd_create_device(int32_t device_id, uint32_t flags);
-int32_t ofd_device_id(int32_t ofd);
+/* Номер устройства за дескриптором, заодно берёт ссылку, чтобы файл не закрыли
+ * под нами. -1, если там не устройство. Вернуть через ofd_release(). */
+int32_t ofd_device_hold(int32_t ofd);
 bool ofd_pty_info(int32_t ofd, int32_t *pty_id, bool *master);
 void ofd_ref(int32_t ofd);
 void ofd_release(int32_t ofd);

@@ -51,12 +51,11 @@ static void flip_complete(struct drm_device *device) {
     event->event.seconds = (uint32_t)(now / 1000U);
     event->event.microseconds = (uint32_t)(now % 1000U) * 1000U;
     event_append(device->flip_file, event);
-    /* Будим под замком: отпустим раньше, и файл могут закрыть до побудки. */
-    wait_queue_wake_all(&device->flip_file->waiters);
     device->flip = 0;
     device->flip_file = 0;
   }
   spin_unlock_irqrestore(&device->event_lock, flags);
+  wait_queue_wake_all(&device->readers);
 }
 
 static void vblank_thread(void *argument) {
@@ -196,7 +195,7 @@ int32_t drm_file_read(void *state, void *buffer, uint32_t count, bool nonblock) 
   for (;;) {
     struct wait_entry entry;
     wait_entry_init(&entry);
-    wait_queue_add(&file->waiters, &entry);
+    wait_queue_add(&device->readers, &entry);
     uint64_t flags = spin_lock_irqsave(&device->event_lock);
     struct drm_pending_event *event = file->events;
     if (event)
@@ -209,7 +208,7 @@ int32_t drm_file_read(void *state, void *buffer, uint32_t count, bool nonblock) 
       status = -KERR_INTR;
     else if (!event)
       (void)wait_entry_block(&entry, WAIT_FOREVER);
-    wait_queue_remove(&file->waiters, &entry);
+    wait_queue_remove(&device->readers, &entry);
     if (event) {
       memcpy(buffer, &event->event, sizeof(event->event));
       kfree(event);
@@ -229,7 +228,7 @@ int32_t drm_file_poll(void *state) {
 }
 
 void drm_file_poll_register(void *state, struct wait_set *set) {
-  wait_set_add(set, &((struct drm_file *)state)->waiters);
+  wait_set_add(set, &((struct drm_file *)state)->device->readers);
 }
 
 uint64_t drm_file_generation(void *state) {

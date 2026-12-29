@@ -136,13 +136,17 @@ int32_t drm_ioctl_gem_close(struct drm_file *file, void *data) {
 
 int32_t drm_ioctl_prime_export(struct drm_file *file, void *data) {
   struct drm_prime_handle *request = data;
-  struct drm_buffer *buffer = drm_handle_get(file, request->handle);
-  if (!buffer)
-    return -KERR_NOENT;
   if (request->flags & ~(uint32_t)(DRM_CLOEXEC | DRM_RDWR))
     return -KERR_INVAL;
-  shm_ref(buffer->shm);
-  int32_t fd = fd_install_shm(buffer->shm, request->flags & DRM_CLOEXEC);
+  mutex_lock(&file->device->lock);
+  struct drm_buffer *buffer = drm_handle_get(file, request->handle);
+  int32_t shm = buffer ? buffer->shm : -1;
+  if (buffer)
+    shm_ref(shm);
+  mutex_unlock(&file->device->lock);
+  if (!buffer)
+    return -KERR_NOENT;
+  int32_t fd = fd_install_shm(shm, request->flags & DRM_CLOEXEC);
   if (fd < 0)
     return fd;
   request->fd = fd;
@@ -155,6 +159,7 @@ int32_t drm_ioctl_prime_import(struct drm_file *file, void *data) {
   int32_t shm = object < 0 ? -1 : ofd_shm_id(object);
   if (shm < 0)
     return -KERR_BADF;
+  MUTEX_SCOPE(&file->device->lock);
   /* Один и тот же буфер обязан получить один и тот же номер, на это
    * рассчитывает Mesa. */
   for (uint32_t slot = 0; slot < file->handle_capacity; slot++)

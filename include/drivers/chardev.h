@@ -19,6 +19,8 @@ struct chardev_ops {
   int32_t (*ioctl)(void *file, uint32_t request, uint64_t argument);
   int32_t (*read)(void *file, void *buffer, uint32_t count, bool nonblock);
   int32_t (*poll)(void *file);
+  /* Очередь ожидания должна пережить файл: тот, кто в ней спит, ссылку на файл
+   * не держит. Клади её в устройство. */
   void (*poll_register)(void *file, struct wait_set *set);
   uint64_t (*generation)(void *file); /* растёт с каждым событием, для epoll */
   /* Какую общую память показать по смещению offset. Ссылку на shm берёт. */
