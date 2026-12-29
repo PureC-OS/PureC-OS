@@ -22,4 +22,3 @@ obj-$(CONFIG_WLAN_80211) += net/802.11/assoc.c \
 	net/802.11/b/b_chan.c \
 	net/802.11/b/b_plcp.c \
 	net/802.11/b/b_mgmt.c
-obj-$(CONFIG_NET_QEMU_TEST) += net/tests/qemu_network_test.c

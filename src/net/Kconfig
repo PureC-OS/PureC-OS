@@ -1,13 +1,2 @@
-menu "Networking"
-
 config WLAN_80211
 	bool
-
-config NET_QEMU_TEST
-	bool "Boot time network test for QEMU"
-	default y
-	help
-	  Runs DHCP, DNS and ping checks when the QEMU PCI test device is
-	  present. Does nothing on other machines.
-
-endmenu
