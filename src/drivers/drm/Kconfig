@@ -1,0 +1,10 @@
+menu "Graphics (DRM)"
+
+config DRM
+	bool "Direct Rendering Manager"
+	default y
+	help
+	  /dev/dri/card0 with buffers, modes and page flips, compatible
+	  with libdrm. The desktop does not need it yet.
+
+endmenu

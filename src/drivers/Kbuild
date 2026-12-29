@@ -20,6 +20,8 @@ obj-y += drivers/serial/serial.c \
 
 obj-$(CONFIG_VMSVGA) += drivers/display/svga.c
 obj-$(CONFIG_VMSVGA_3D) += drivers/display/svga3d.c
+obj-$(CONFIG_DRM) += $(addprefix drivers/drm/,drm_device.c drm_buffer.c \
+	drm_framebuffer.c drm_mode.c drm_vblank.c screen.c)
 obj-$(CONFIG_VBOX_MOUSE) += drivers/mouse/vbox_mouse.c
 obj-$(CONFIG_I2C_HID_TOUCHPAD) += drivers/input/i2c_hid_touchpad/i2c_hid_touchpad.c
 obj-$(CONFIG_IWX) += drivers/net/iwx/iwx.c

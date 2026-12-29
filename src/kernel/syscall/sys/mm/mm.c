@@ -51,8 +51,10 @@ long sys_mmap(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
     if (device >= 0)
     {
       uint64_t page;
+      ofd_ref(object);
       int32_t status = chardev_map(device, request.offset, request.length,
                                    &shm, &page);
+      ofd_release(object);
       if (status < 0)
         return status;
       request.offset = page * PMM_PAGE_SIZE;

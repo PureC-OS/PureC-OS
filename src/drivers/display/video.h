@@ -30,3 +30,5 @@ bool video_has_driver(void);
 void video_update(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 void video_retarget_front(void *address, uint32_t pitch_pixels);
 void video_log_status(void);
+/* 0 или -KERR_*. Фактический размер потом спросить у gop. */
+int32_t video_set_mode(uint32_t width, uint32_t height);

@@ -547,6 +547,15 @@ bool svga_init(uint32_t want_w, uint32_t want_h, uint8_t want_bpp) {
 }
 
 bool svga_is_available(void) { return g.ready; }
+bool svga_mode_fits(uint32_t width, uint32_t height) {
+    if (!g.ready)
+        return false;
+    uint32_t max_w = svga_reg_read(g.io_base, SVGA_REG_MAX_WIDTH);
+    uint32_t max_h = svga_reg_read(g.io_base, SVGA_REG_MAX_HEIGHT);
+    uint64_t vram = svga_reg_read(g.io_base, SVGA_REG_VRAM_SIZE);
+    return (!max_w || width <= max_w) && (!max_h || height <= max_h) &&
+           (uint64_t)width * height * 4ULL <= (vram ? vram : g.fb_size);
+}
 void *svga_fb_virt(void) { return (void *)g.fb; }
 uint32_t svga_width(void) { return g.width; }
 uint32_t svga_height(void) { return g.height; }

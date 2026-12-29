@@ -9,6 +9,7 @@ extern const struct video_driver svga_video_driver;
 bool svga_probe_only(void);
 bool svga_init(uint32_t want_w, uint32_t want_h, uint8_t want_bpp);
 bool svga_is_available(void);
+bool svga_mode_fits(uint32_t width, uint32_t height);
 void *svga_fb_virt(void);
 uint32_t svga_width(void);
 uint32_t svga_height(void);
@@ -31,6 +32,7 @@ const char *svga_status_line(void);
 static inline bool svga_probe_only(void) { return false; }
 static inline bool svga_init(uint32_t want_w, uint32_t want_h, uint8_t want_bpp) { return false; }
 static inline bool svga_is_available(void) { return false; }
+static inline bool svga_mode_fits(uint32_t width, uint32_t height) { return false; }
 static inline void *svga_fb_virt(void) { return 0; }
 static inline uint32_t svga_width(void) { return 0; }
 static inline uint32_t svga_height(void) { return 0; }
