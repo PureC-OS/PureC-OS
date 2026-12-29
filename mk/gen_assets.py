@@ -179,11 +179,19 @@ def main():
     parser.add_argument("--staged", required=True)
     parser.add_argument("--modules")
     parser.add_argument("--stage")
+    parser.add_argument("--module-list")
     args = parser.parse_args()
 
     manifest_path = os.path.join(args.root, "assets", MANIFEST_NAME)
     version = kernel_version(args.root)
     entries = parse_manifest(manifest_path, version)
+    if args.module_list:
+        with open(args.module_list, "r", encoding="utf-8") as handle:
+            enabled = set(handle.read().split())
+        module_dir = "/lib/modules/%s" % version
+        entries = [entry for entry in entries
+                   if os.path.dirname(entry["module"]) != module_dir
+                   or os.path.splitext(os.path.basename(entry["module"]))[0] in enabled]
 
     os.makedirs(args.staged, exist_ok=True)
     staged_modules = {}
