@@ -1,5 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Сетевой интерфейс, каким его видит стек.
+ * От драйвера нужны три функции: отправить кадр, забрать принятое, сказать про
+ * кабель. Имена, статистика, очередь приёма и блокировки живут в ядре.
+ */
 #pragma once
-
+#include <drivers/device.h>
+#include <kernel/sync/spinlock.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -40,11 +49,19 @@ struct net_device {
     void *driver_context;
     struct net_device_stats stats;
     bool registered;
+    bool serialize_tx; /* отправку по одной сторожит ядро, а не драйвер */
+    spinlock_t tx_lock;
     bool cached_link_up;
     bool loopback;
 };
 
 void net_device_registry_init(void);
+
+/* Для драйверов. Проверит MAC, даст имя ethN, включит блокировку отправки,
+ * зарегистрирует и напишет в лог. До вызова нужны mac, ops, driver_context. */
+bool netdev_register(struct device *parent, struct net_device *device);
+
+/* Голая регистрация без имени и проверок: lo и Wi-Fi. */
 bool net_device_register(struct net_device *device);
 uint32_t net_device_count(void);
 struct net_device *net_device_get(uint32_t index);

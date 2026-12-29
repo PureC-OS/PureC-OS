@@ -1,6 +1,6 @@
 #include "ping.h"
 #include "../config/dhcp.h"
-#include "../core/net_device.h"
+#include <net/netdev.h>
 #include "../diagnostics/icmp.h"
 #include "../name/dns.h"
 #include "../network/ipv4.h"

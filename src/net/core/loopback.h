@@ -1,6 +1,6 @@
 #pragma once
 
-#include "net_device.h"
+#include <net/netdev.h>
 #include <stdbool.h>
 
 bool loopback_init(void);

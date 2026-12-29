@@ -1,6 +1,6 @@
 #include "loopback.h"
 #include "net_service.h"
-#include "net_device.h"
+#include <net/netdev.h>
 #include "../link/ethernet.h"
 #include "../link/arp.h"
 #include "../network/ipv4.h"
@@ -9,10 +9,6 @@
 #include "../name/dns.h"
 #include "../config/dhcp.h"
 #include "../diagnostics/icmp.h"
-#include "e1000_82540em.h"
-#include "e1000_82543gc.h"
-#include "pcnet_am79c970a.h"
-#include "ar9285.h"
 #include "../wifi/wifi.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../kernel/diagnostics/klog.h"
@@ -38,11 +34,13 @@ bool net_service_init(void){
         ready=false;
         return false;
     }
-    bool em_ready=e1000_82540em_init();
-    bool gc_ready=e1000_82543gc_init();
-    bool pcnet_ready=pcnet_am79c970a_init();
-    bool wifi_ready=ar9285_init();
-    ready=em_ready||gc_ready||pcnet_ready||wifi_ready;
+    return true;
+}
+
+/* Зовётся после drivers_init(): к этому моменту драйверы уже сами
+ * зарегистрировали свои карты, а какие именно, сети знать не надо. */
+bool net_service_start(void){
+    ready=net_device_count()>0;
     (void)loopback_init();
     if(!ready) klog(KLOG_WARN,"net: no supported network adapter found");
     else {

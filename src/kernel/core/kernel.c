@@ -34,6 +34,7 @@
 #include "../smp/smp.h"
 #include <arch/arch.h>
 #include "kernel.h"
+#include <kernel/init.h>
 #include <stdint.h>
 #include "init.h"
 
@@ -121,7 +122,10 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
   smp_start_all(smp_response_ptr);
   syscall_init();
   klog(KLOG_OK, "Syscall entry ready (syscall/sysret)");
-  (void)net_service_init();
+  if (net_service_init()) {
+    drivers_init(); // Every driver built into the kernel finds its hardware here
+    (void)net_service_start();
+  }
   const char *msg = "Hello from syscall (Limine)!\n";
   klog(KLOG_INFO, "Testing syscall WRITE...");
   do_syscall(SYS_WRITE, (uint64_t)msg, strlen(msg), 1, 0, 0);

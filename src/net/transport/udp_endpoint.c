@@ -1,5 +1,5 @@
 #include "udp_endpoint.h"
-#include "../core/net_device.h"
+#include <net/netdev.h>
 #include "../network/ipv4.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../kernel/process/scheduler.h"

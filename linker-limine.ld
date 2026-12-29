@@ -25,6 +25,10 @@ SECTIONS
     . = ALIGN(4096);
     .rodata : AT(ADDR(.rodata) - 0xffffffff80000000 + 0x100000) {
         *(.rodata .rodata.*)
+        . = ALIGN(8);
+        __initcall_driver_start = .;
+        KEEP(*(.initcall.driver))
+        __initcall_driver_end = .;
     } :rodata
 
     . = ALIGN(4096);

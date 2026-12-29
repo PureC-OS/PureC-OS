@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../core/net_device.h"
+#include <net/netdev.h>
 #include <stdbool.h>
 #include <stdint.h>
 

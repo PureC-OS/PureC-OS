@@ -11,7 +11,7 @@
 #include "mm/pmm.h"
 #include "net/802.11/include/802.h"
 #include "net/802.11/b/b_mgmt.h"
-#include "net/core/net_device.h"
+#include <net/netdev.h>
 #include "net/wifi/wifi.h"
 #include <stdarg.h>
 #include <stddef.h>
