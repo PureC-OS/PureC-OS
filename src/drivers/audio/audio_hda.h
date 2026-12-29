@@ -31,6 +31,7 @@ struct hda_output_device_info {
     uint8_t route_connections[HDA_MAX_ROUTE_NODES];
 };
 
+#ifdef CONFIG_SND_HDA
 void hda_init(void);
 void hda_set_address_mapping(uint64_t kernel_physical_base,
                              uint64_t kernel_virtual_base);
@@ -55,3 +56,22 @@ bool hda_pcm_start(void);
 void hda_pcm_stop(void);
 uint32_t hda_pcm_position(void);
 bool hda_get_controller_info(struct hda_controller_info *out);
+#else
+static inline void hda_init(void) {}
+static inline void hda_set_address_mapping(uint64_t kernel_physical_base, uint64_t kernel_virtual_base) {}
+static inline bool hda_is_present(void) { return false; }
+static inline bool hda_pcm_output_ready(void) { return false; }
+static inline uint32_t hda_output_device_count(void) { return 0; }
+static inline uint32_t hda_selected_output_device(void) { return 0; }
+static inline bool hda_get_output_device(uint32_t index, struct hda_output_device_info *out) { return false; }
+static inline bool hda_select_output_device(uint32_t index) { return false; }
+static inline bool hda_set_master_volume(uint8_t volume, bool muted) { return false; }
+static inline bool hda_play_tone(uint16_t frequency_hz, uint8_t volume) { return false; }
+static inline void hda_stop_tone(void) {}
+static inline int16_t *hda_pcm_ring(void) { return 0; }
+static inline bool hda_pcm_prepare(void) { return false; }
+static inline bool hda_pcm_start(void) { return false; }
+static inline void hda_pcm_stop(void) {}
+static inline uint32_t hda_pcm_position(void) { return 0; }
+static inline bool hda_get_controller_info(struct hda_controller_info *out) { return false; }
+#endif

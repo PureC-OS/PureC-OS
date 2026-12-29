@@ -1,3 +1,2 @@
-# devfs: /dev, device nodes.
-# y = built into the kernel (vfs.c needs it, n is not supported yet).
-CONFIG_DEVFS=y
+config DEVFS
+	def_bool y

@@ -19,7 +19,8 @@ kernel-package: iso
 		--file $(KERNEL_PKG_DIR)/kconfig="$(KCONFIG)" \
 		--file $(KERNEL_PKG_DIR)/manifest.conf="$(ROOT_DIR)/rootfs/etc/kernel/manifest.conf" \
 		--file $(KERNEL_PKG_DIR)/mkinitcpio="$(PROGRAM_DIR)/mkinitcpio" \
-		--tree $(KERNEL_PKG_DIR)/modules="$(BIN_DIR)/modules" \
+		$$(for m in $$(cat "$(BIN_DIR)/config/modules.list"); do echo --file "$(KERNEL_PKG_DIR)/modules/$$m.so=$(BIN_DIR)/modules/$$m.so"; done) \
+		$(foreach f,crypt.elf crypt.ko acpi.elf acpi.ko,--file $(KERNEL_PKG_DIR)/modules/$(f)="$(BIN_DIR)/modules/$(f)") \
 		--hook post-install="$(ROOT_DIR)/mk/kernel/kernel.hook" \
 		--hook post-upgrade="$(ROOT_DIR)/mk/kernel/kernel.hook"
 	if [ -f "$(KERNEL_PKG_SIGN_KEY)" ]; then python3 "$(ROOT_DIR)/mk/pkg/pkgsign.py" sign "$(KERNEL_PKG_SIGN_KEY)" "$(KERNEL_PKG_FILE)" "$(KERNEL_PKG_FILE).sig"; fi

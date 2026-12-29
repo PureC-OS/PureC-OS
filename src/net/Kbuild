@@ -1,0 +1,25 @@
+obj-y += net/wifi/wifi.c \
+	net/wifi/wpa.c \
+	net/core/net_device.c \
+	net/link/ethernet.c \
+	net/link/arp.c \
+	net/network/ipv4.c \
+	net/transport/udp.c \
+	net/transport/udp_endpoint.c \
+	net/core/loopback.c \
+	net/transport/tcp.c \
+	net/name/dns.c \
+	net/config/dhcp.c \
+	net/diagnostics/icmp.c \
+	net/api/ping.c \
+	net/api/socket.c \
+	net/api/sockstat.c \
+	net/core/net_service.c
+
+obj-$(CONFIG_WLAN_80211) += net/802.11/assoc.c \
+	net/802.11/data.c \
+	net/802.11/b/b_rates.c \
+	net/802.11/b/b_chan.c \
+	net/802.11/b/b_plcp.c \
+	net/802.11/b/b_mgmt.c
+obj-$(CONFIG_NET_QEMU_TEST) += net/tests/qemu_network_test.c

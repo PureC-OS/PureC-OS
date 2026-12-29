@@ -1,0 +1,11 @@
+mainmenu "PureC OS kernel configuration"
+
+config MODULES
+	def_bool y
+	option modules
+
+source "$(srctree)/src/fs/Kconfig"
+source "$(srctree)/src/io/storage/Kconfig"
+source "$(srctree)/src/net/Kconfig"
+source "$(srctree)/src/drivers/Kconfig"
+source "$(srctree)/src/kernel/Kconfig.debug"

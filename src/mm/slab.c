@@ -1,12 +1,11 @@
 #include "slab.h"
 #include "../kernel/diagnostics/klog.h"
 #include "../kernel/sync/spinlock.h"
+#include "../lib/kconfig.h"
 #include "../lib/string.h"
 #include "pmm.h"
 
-#ifndef KMEM_DEBUG
-#define KMEM_DEBUG 0
-#endif
+#define KMEM_DEBUG IS_ENABLED(CONFIG_KMEM_DEBUG)
 
 #define KMEM_MIN_OBJECT 16ULL
 #define KMEM_MIN_ALIGN 8ULL

@@ -1,0 +1,9 @@
+menu "Sound"
+
+config SND_HDA
+	bool "Intel High Definition Audio"
+	default y
+	help
+	  Without it only the PC speaker is left.
+
+endmenu

@@ -1,8 +1,7 @@
 ROOT_DIR ?= $(abspath ../../../..)
 include $(ROOT_DIR)/mk/toolchain.mk
-include $(ROOT_DIR)/src/kernel/kconfig
+include $(ROOT_DIR)/mk/kconfig.mk
 
-PM_REGION_BASE ?= 0x4000000
 SRC_DIR := $(ROOT_DIR)/src/kernel/postmortem/kernel
 OUT_DIR := $(BIN_DIR)/obj/kernel/postmortem/mini
 ELF := $(OUT_DIR)/bugcheck.elf
@@ -26,8 +25,8 @@ $(OUT_DIR)/mini_kernel.o: $(SRC_DIR)/mini_kernel.c $(SRC_DIR)/../pm_abi.h
 	@mkdir -p $(@D)
 	$(CC) $(MINI_CFLAGS) -c $< -o $@
 
-$(ELF): $(OBJECTS) $(SRC_DIR)/mini.ld $(ROOT_DIR)/src/kernel/kconfig
-	$(LD) -nostdlib -T $(SRC_DIR)/mini.ld --defsym=PM_LOAD_ADDR=$(PM_REGION_BASE)+0x1000 -o $@ $(OBJECTS)
+$(ELF): $(OBJECTS) $(SRC_DIR)/mini.ld $(KCONFIG_AUTO)
+	$(LD) -nostdlib -T $(SRC_DIR)/mini.ld --defsym=PM_LOAD_ADDR=$(CONFIG_PM_REGION_BASE)+0x1000 -o $@ $(OBJECTS)
 
 $(BIN): $(ELF)
 	$(OBJCOPY) -O binary $< $@

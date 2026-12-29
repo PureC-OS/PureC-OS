@@ -1,3 +1,8 @@
-# ext2: second extended filesystem (installed root).
-# m = module ext2.so, n = not built. y (built in) is not supported yet.
-CONFIG_EXT2_FS=m
+config EXT2_FS
+	tristate "ext2 file system"
+	depends on m
+	default m
+	help
+	  Second extended file system, the installed root file system.
+	  Built as ext2.so. Without it the kernel cannot mount an
+	  installed system.

@@ -1,11 +1,8 @@
 #include "sysrq.h"
 #include "bugcheck.h"
 #include "../../fs/vfs/fs_types.h"
+#include "../../lib/kconfig.h"
 #include "../process/process.h"
-
-#ifndef BUGCHECK_SYSRQ
-#define BUGCHECK_SYSRQ 1
-#endif
 
 static void sysrq_null_deref(void)
 {
@@ -21,7 +18,7 @@ static __attribute__((noreturn)) void sysrq_double_fault(void)
 
 int32_t sysrq_trigger(const char *data, uint32_t length)
 {
-  if (!BUGCHECK_SYSRQ)
+  if (!IS_ENABLED(CONFIG_BUGCHECK_SYSRQ))
     return FS_ERROR_UNSUPPORTED;
   if (process_current_uid() != 0)
     return FS_ERROR_DENIED;

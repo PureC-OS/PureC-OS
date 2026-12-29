@@ -1,0 +1,19 @@
+menu "Storage controllers"
+
+config SATA_AHCI
+	tristate "AHCI SATA controllers"
+	depends on m
+	default m
+	help
+	  SATA disks on almost every PC and in most virtual machines.
+	  Built as ahci.so.
+
+config ATA_PIO
+	tristate "Legacy ATA (IDE) disks"
+	depends on m
+	default m
+	help
+	  Old IDE controllers and IDE disks in virtual machines.
+	  Built as ata.so.
+
+endmenu

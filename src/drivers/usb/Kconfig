@@ -1,0 +1,18 @@
+menu "USB"
+
+config USB_XHCI
+	tristate "xHCI (USB 3) controllers"
+	depends on m
+	default m
+	help
+	  USB on all modern machines: keyboards, mice, sticks.
+	  Built as xhci.so.
+
+config USB_EHCI
+	tristate "EHCI (USB 2) controllers"
+	depends on m
+	default m
+	help
+	  USB on older machines. Built as ehci.so.
+
+endmenu

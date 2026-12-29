@@ -228,7 +228,8 @@ def main():
     with open(modules_list, "w", encoding="utf-8") as handle:
         handle.write("# loaded in order from /lib/modules/%s/<name>.so before the root mount\n" % version)
         for name in INITRAMFS_MODULES:
-            handle.write(name + "\n")
+            if "/lib/modules/%s/%s.so" % (version, name) in initramfs_files:
+                handle.write(name + "\n")
     if "/etc/initramfs.modules" not in initramfs_files:
         initramfs_files["/etc/initramfs.modules"] = modules_list
         dst = os.path.join(args.iso, "etc", "initramfs.modules")

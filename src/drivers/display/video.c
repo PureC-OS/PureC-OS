@@ -8,7 +8,9 @@
 extern int boot_video_pref_get(void);
 
 static const struct video_driver *const drivers[] = {
+#ifdef CONFIG_VMSVGA
     &svga_video_driver,
+#endif
 };
 
 static const struct video_driver *active;

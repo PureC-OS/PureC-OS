@@ -4,6 +4,7 @@
 #include "../../drivers/pci/pci.h"
 #include "../../fs/initramfs/initramfs.h"
 #include "../../fs/vfs/vfs.h"
+#include "../../lib/kconfig.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"
@@ -728,7 +729,7 @@ static struct device_driver g_drv_e1000 = {
     NULL,
     DEVMAN_ID_E1000_82540EM,
     sizeof(DEVMAN_ID_E1000_82540EM) / sizeof(DEVMAN_ID_E1000_82540EM[0]),
-    "/lib/modules/e1000.elf",
+    NULL,
     NULL,
 };
 
@@ -741,7 +742,7 @@ static struct device_driver g_drv_e1000_gc = {
     NULL,
     DEVMAN_ID_E1000_82543GC,
     sizeof(DEVMAN_ID_E1000_82543GC) / sizeof(DEVMAN_ID_E1000_82543GC[0]),
-    "/lib/modules/e1000_82543gc.elf",
+    NULL,
     NULL,
 };
 
@@ -754,7 +755,7 @@ static struct device_driver g_drv_pcnet = {
     NULL,
     DEVMAN_ID_PCNET,
     sizeof(DEVMAN_ID_PCNET) / sizeof(DEVMAN_ID_PCNET[0]),
-    "/lib/modules/pcnet_am79c970a.elf",
+    NULL,
     NULL,
 };
 
@@ -767,7 +768,7 @@ static struct device_driver g_drv_ar9285 = {
     NULL,
     DEVMAN_ID_AR9285,
     sizeof(DEVMAN_ID_AR9285) / sizeof(DEVMAN_ID_AR9285[0]),
-    "/lib/modules/ar9285.elf",
+    NULL,
     NULL,
 };
 
@@ -854,16 +855,25 @@ void devman_register_builtin_drivers(void)
   if (g_builtin_registered)
     return;
   g_builtin_registered = true;
-  devman_register_driver(&g_drv_e1000);
-  devman_register_driver(&g_drv_e1000_gc);
-  devman_register_driver(&g_drv_pcnet);
-  devman_register_driver(&g_drv_ar9285);
-  devman_register_driver(&g_drv_ahci);
+  if (IS_ENABLED(CONFIG_E1000))
+    devman_register_driver(&g_drv_e1000);
+  if (IS_ENABLED(CONFIG_E1000_82543GC))
+    devman_register_driver(&g_drv_e1000_gc);
+  if (IS_ENABLED(CONFIG_PCNET))
+    devman_register_driver(&g_drv_pcnet);
+  if (IS_ENABLED(CONFIG_ATH9K))
+    devman_register_driver(&g_drv_ar9285);
+  if (IS_ENABLED(CONFIG_SATA_AHCI))
+    devman_register_driver(&g_drv_ahci);
   devman_register_driver(&g_drv_nvme);
-  devman_register_driver(&g_drv_xhci);
-  devman_register_driver(&g_drv_ehci);
-  devman_register_driver(&g_drv_hda);
-  devman_register_driver(&g_drv_svga);
+  if (IS_ENABLED(CONFIG_USB_XHCI))
+    devman_register_driver(&g_drv_xhci);
+  if (IS_ENABLED(CONFIG_USB_EHCI))
+    devman_register_driver(&g_drv_ehci);
+  if (IS_ENABLED(CONFIG_SND_HDA))
+    devman_register_driver(&g_drv_hda);
+  if (IS_ENABLED(CONFIG_VMSVGA))
+    devman_register_driver(&g_drv_svga);
   klog(KLOG_INFO, "devman: builtin drivers registered");
 }
 

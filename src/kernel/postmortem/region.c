@@ -9,12 +9,8 @@
 #include "../../mm/vmm.h"
 #include "../diagnostics/klog.h"
 
-#ifndef PM_REGION_BASE
-#define PM_REGION_BASE 0x4000000ULL
-#endif
-#ifndef PM_REGION_SIZE
-#define PM_REGION_SIZE 0x2000000ULL
-#endif
+#define PM_REGION_BASE ((uint64_t)CONFIG_PM_REGION_BASE)
+#define PM_REGION_SIZE ((uint64_t)CONFIG_PM_REGION_SIZE)
 
 #define GIB (1ULL << 30)
 #define PM_RESET_NONE 0xFFFFFFFFU

@@ -1,0 +1,15 @@
+menu "Display"
+
+config VMSVGA
+	bool "VMware SVGA II"
+	default y
+	help
+	  Video adapter in VirtualBox (VMSVGA) and VMware: resolution
+	  changes at run time. Without it the boot framebuffer is used.
+
+config VMSVGA_3D
+	bool "VMware SVGA 3D acceleration"
+	depends on VMSVGA
+	default y
+
+endmenu

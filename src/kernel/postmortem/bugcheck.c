@@ -22,9 +22,7 @@
 #include "../smp/cpu.h"
 #include "../smp/smp.h"
 
-#ifndef BUGCHECK_REBOOT_SECONDS
-#define BUGCHECK_REBOOT_SECONDS 15
-#endif
+#define BUGCHECK_REBOOT_SECONDS CONFIG_BUGCHECK_REBOOT_SECONDS
 
 #define BC_NO_OWNER 0xFFFFFFFFU
 #define PM_STORAGE_SIZE (sizeof(struct pm_info) + CPU_MAX_COUNT * sizeof(struct pm_cpu))

@@ -1,0 +1,30 @@
+menu "Debugging and crash handling"
+
+config KMEM_DEBUG
+	bool "Check kernel heap objects"
+	default n
+	help
+	  Poisons freed objects and checks them on allocation. Slow.
+
+config BUGCHECK_SYSRQ
+	bool "/proc/sysrq-trigger"
+	default y
+	help
+	  Lets root crash the machine on purpose to test the crash screen.
+
+config BUGCHECK_REBOOT_SECONDS
+	int "Seconds before reboot after a crash"
+	range 0 3600
+	default 15
+	help
+	  0 leaves the crash screen on until a manual reset.
+
+config PM_REGION_BASE
+	hex "Crash kernel region: physical address"
+	default 0x4000000
+
+config PM_REGION_SIZE
+	hex "Crash kernel region: size"
+	default 0x2000000
+
+endmenu
