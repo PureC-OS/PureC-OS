@@ -29,6 +29,7 @@ def main():
     os.environ["srctree"] = args.root
     os.environ["KCONFIG_CONFIG"] = args.config
     kconf = Kconfig(os.path.join(args.root, "Kconfig"))
+    kconf.warn_assign_undef = True
 
     if args.command == "menuconfig":
         from menuconfig import menuconfig

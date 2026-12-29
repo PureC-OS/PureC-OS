@@ -31,6 +31,8 @@ struct hda_output_device_info {
     uint8_t route_connections[HDA_MAX_ROUTE_NODES];
 };
 
+#define HDA_RING_FRAMES 8192U
+
 #ifdef CONFIG_SND_HDA
 void hda_init(void);
 void hda_set_address_mapping(uint64_t kernel_physical_base,
@@ -49,7 +51,6 @@ void hda_stop_tone(void);
 // interleaved LRLR...) into the DMA buffer and pads the rest with
 // silence. start/stop control the stream RUN bit. position returns
 // the LPIB byte offset within the cyclic buffer (0 on error).
-#define HDA_RING_FRAMES 8192U
 int16_t *hda_pcm_ring(void);
 bool hda_pcm_prepare(void);
 bool hda_pcm_start(void);
