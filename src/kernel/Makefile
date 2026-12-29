@@ -32,8 +32,6 @@ CPPFLAGS += -I$(CRYPT_DIR)/include
 CRYPT_OBJECTS := $(OBJ_DIR)/xcrypt/sha512.o $(OBJ_DIR)/xcrypt/sha1.o $(OBJ_DIR)/xcrypt/aes.o
 ATH9K_DIR := $(ROOT_DIR)/src/drivers/net/ath9k
 CPPFLAGS += -I$(ATH9K_DIR)/include
-DOT11_DIR := $(ROOT_DIR)/src/net/802.11
-CPPFLAGS += -I$(DOT11_DIR)/include -I$(ROOT_DIR)/src
 
 C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/core/kernel.c \

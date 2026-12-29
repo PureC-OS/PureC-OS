@@ -1,3 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Общий слой 802.11 для драйверов Wi-Fi: разбор маяков, подключение к точке,
+ * перевод кадров данных. Драйвер отдаёт сюда принятые кадры и даёт функцию
+ * отправки, остальное не его забота.
+ */
 #pragma once
 
 #include <stdbool.h>
@@ -85,15 +93,6 @@
 #define DOT11_RETRY_TIMEOUT_MS 500
 #endif
 
-struct dot11_mgmt_hdr {
-    uint16_t frame_control;
-    uint16_t duration;
-    uint8_t da[DOT11_ADDR_LEN];
-    uint8_t sa[DOT11_ADDR_LEN];
-    uint8_t bssid[DOT11_ADDR_LEN];
-    uint16_t seq_ctrl;
-} __attribute__((packed));
-
 struct dot11_mlme;
 
 struct dot11_bss {
@@ -161,33 +160,13 @@ bool dot11_mlme_input(struct dot11_mlme *m, const uint8_t *frame, uint16_t len,
 const char *dot11_mlme_state_name(uint8_t state);
 const char *dot11_mlme_fail_name(uint8_t reason);
 
-uint16_t dot11_build_auth_req(const uint8_t sa[DOT11_ADDR_LEN],
-                              const uint8_t bssid[DOT11_ADDR_LEN],
-                              uint16_t seq_num, uint8_t *out, uint16_t out_cap);
-uint16_t dot11_build_assoc_req(struct dot11_mlme *m, uint8_t *out, uint16_t out_cap);
-uint16_t dot11_build_reassoc_req(struct dot11_mlme *m, uint8_t *out, uint16_t out_cap);
-uint16_t dot11_build_disassoc(struct dot11_mlme *m, uint16_t reason,
-                              uint8_t *out, uint16_t out_cap);
-bool dot11_parse_auth_resp(const uint8_t *frame, uint16_t len,
-                           const uint8_t self[DOT11_ADDR_LEN],
-                           uint16_t *status_out);
-bool dot11_parse_assoc_resp(const uint8_t *frame, uint16_t len,
-                            const uint8_t self[DOT11_ADDR_LEN],
-                            uint16_t *status_out, uint16_t *aid_out);
-
-bool dot11_parse_beacon(const uint8_t *frame, uint16_t len,
-                        uint8_t bssid_out[DOT11_ADDR_LEN],
-                        char ssid_out[DOT11_SSID_MAX + 1],
-                        uint8_t *channel_out);
+uint16_t dot11_build_probe_req(const uint8_t sa[DOT11_ADDR_LEN], uint8_t *out,
+                               uint16_t out_cap);
 bool dot11_parse_bss(const uint8_t *frame, uint16_t len, struct dot11_bss *bss_out);
 
-bool dot11_addr_is_zero(const uint8_t a[DOT11_ADDR_LEN]);
-
-uint16_t dot11_data_header_len(uint16_t frame_control);
 uint16_t dot11_data_to_ethernet(const uint8_t *frame, uint16_t len,
                                 const uint8_t bssid[DOT11_ADDR_LEN],
                                 uint8_t *eth_out, uint16_t eth_cap);
 uint16_t dot11_ethernet_to_data(const uint8_t *eth, uint16_t eth_len,
                                 const uint8_t bssid[DOT11_ADDR_LEN],
                                 uint16_t seq_ctrl, uint8_t *out, uint16_t out_cap);
-bool dot11_addr_eq(const uint8_t a[DOT11_ADDR_LEN], const uint8_t b[DOT11_ADDR_LEN]);

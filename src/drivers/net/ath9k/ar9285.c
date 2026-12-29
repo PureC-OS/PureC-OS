@@ -8,8 +8,7 @@
 #include "kernel/diagnostics/klog.h"
 #include "lib/string.h"
 #include "mm/pmm.h"
-#include "net/802.11/include/802.h"
-#include "net/802.11/b/b_mgmt.h"
+#include <net/ieee80211.h>
 #include <net/netdev.h>
 #include "net/wifi/wifi.h"
 #include <stdarg.h>
@@ -353,10 +352,8 @@ static const struct net_device_ops ar9285_net_ops = {
 
 static void scan_send_probe(struct ar9285_device *dev)
 {
-    static const uint8_t b_rates[] = {0x82, 0x84, 0x8B, 0x96};
     uint8_t probe[DOT11_MGMT_MAX];
-    uint16_t plen = dot11b_build_probe_req(dev->net.mac, NULL, 0, b_rates,
-                                           sizeof(b_rates), probe, sizeof(probe));
+    uint16_t plen = dot11_build_probe_req(dev->net.mac, probe, sizeof(probe));
 
     if (plen)
         (void)hw_send(dev, probe, plen, ATH9K_HWRATE_1M, true);
