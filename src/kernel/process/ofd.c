@@ -1,5 +1,6 @@
 #include "../ipc/inputdev.h"
 #include "../ipc/pty.h"
+#include <drivers/chardev.h>
 #include "ofd.h"
 #include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/serial/serial.h"
@@ -116,6 +117,19 @@ int32_t ofd_create_input(void)
   return allocate(OFD_INPUT, 0U, 0, false);
 }
 
+int32_t ofd_create_device(int32_t device_id, uint32_t flags)
+{
+  return allocate(OFD_DEVICE, flags & OFD_STATUS_MASK, device_id, false);
+}
+
+int32_t ofd_device_id(int32_t index)
+{
+  struct ofd o;
+  if (!snapshot(index, &o) || o.kind != OFD_DEVICE)
+    return -1;
+  return o.object;
+}
+
 int32_t ofd_create_pty(int32_t pty_id, bool master)
 {
   return allocate(OFD_PTY, 02U, pty_id, master);
@@ -195,6 +209,8 @@ void ofd_release(int32_t index)
     pty_release(dropped.object, dropped.write_end);
   else if (dropped.kind == OFD_INPUT)
     inputdev_release();
+  else if (dropped.kind == OFD_DEVICE)
+    chardev_release(dropped.object);
 }
 
 static bool snapshot(int32_t index, struct ofd *out)
@@ -230,6 +246,8 @@ int32_t ofd_kind_of(int32_t index)
     return FD_KIND_PTY;
   if (o.kind == OFD_INPUT)
     return FD_KIND_INPUT;
+  if (o.kind == OFD_DEVICE)
+    return FD_KIND_DEVICE;
   return o.kind == OFD_PIPE ? FD_KIND_PIPE : FD_KIND_FILE;
 }
 
@@ -298,6 +316,8 @@ int32_t ofd_read(int32_t index, void *buffer, uint32_t count)
     return pty_read(o.object, o.write_end, buffer, count, (o.flags & OFD_O_NONBLOCK) != 0);
   case OFD_INPUT:
     return inputdev_read(buffer, count, (o.flags & OFD_O_NONBLOCK) != 0);
+  case OFD_DEVICE:
+    return chardev_read(o.object, buffer, count, (o.flags & OFD_O_NONBLOCK) != 0);
   case OFD_PIPE:
     if (o.write_end)
       return -KERR_BADF;
@@ -463,6 +483,8 @@ int32_t ofd_poll(int32_t index)
     return pty_poll(o.object, o.write_end);
   case OFD_INPUT:
     return inputdev_poll();
+  case OFD_DEVICE:
+    return chardev_poll(o.object);
   case OFD_PIPE:
     return pipe_poll(o.object, o.write_end);
   case OFD_SOCKET:
@@ -495,6 +517,9 @@ void ofd_poll_register(int32_t index, struct wait_set *set)
   case OFD_INPUT:
     inputdev_poll_register(set);
     break;
+  case OFD_DEVICE:
+    chardev_poll_register(o.object, set);
+    break;
   case OFD_PIPE:
     pipe_poll_register(o.object, set);
     break;
@@ -525,6 +550,8 @@ uint64_t ofd_poll_generation(int32_t index)
     return pty_generation(o.object);
   case OFD_INPUT:
     return inputdev_generation();
+  case OFD_DEVICE:
+    return chardev_generation(o.object);
   case OFD_UNIX:
     return unix_generation(o.object);
   case OFD_SOCKET:

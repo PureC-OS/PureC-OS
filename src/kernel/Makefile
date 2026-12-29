@@ -79,6 +79,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/syscall/sys/common.c \
 	kernel/syscall/sys/fs/fs.c \
 	kernel/syscall/sys/fs/mount.c \
+	kernel/syscall/sys/fs/ioctl.c \
 	kernel/syscall/sys/process/process.c \
 	kernel/syscall/sys/signal/signal.c \
 	kernel/syscall/sys/thread/thread.c \
@@ -119,7 +120,8 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/sched/balance.c \
 	kernel/sched/thread.c \
 	lib/rbtree.c \
-	kernel/devices/device_manager.c
+	kernel/devices/device_manager.c \
+	kernel/devices/chardev.c
 
 obj-y :=
 include $(ROOT_DIR)/src/fs/Kbuild

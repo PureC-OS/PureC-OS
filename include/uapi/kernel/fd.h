@@ -36,6 +36,7 @@
 #define FD_KIND_EVENT 4
 #define FD_KIND_PTY 5
 #define FD_KIND_INPUT 6
+#define FD_KIND_DEVICE 7
 
 #define KPOLLIN 0x001
 

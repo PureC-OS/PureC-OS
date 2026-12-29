@@ -1,4 +1,5 @@
 #include "../ipc/pty.h"
+#include <drivers/chardev.h>
 #include "../tty/vtcon.h"
 #include "fdtable.h"
 #include "../../fs/vfs/vfs.h"
@@ -211,6 +212,20 @@ static bool open_tty(const char *path, uint32_t flags, int32_t *result)
   return true;
 }
 
+static int32_t open_device(const struct chardev *device, uint32_t flags)
+{
+  int32_t id = chardev_open(device);
+  if (id < 0)
+    return id;
+  int32_t object = ofd_create_device(id, flags);
+  if (object < 0)
+  {
+    chardev_release(id);
+    return object;
+  }
+  return fd_install_ofd(object, flags & O_CLOEXEC_FLAG);
+}
+
 int32_t fd_open(const char *path, uint32_t flags, uint32_t mode)
 {
   struct process *process = process_current();
@@ -219,6 +234,12 @@ int32_t fd_open(const char *path, uint32_t flags, uint32_t mode)
   int32_t tty;
   if (path && strncmp(path, "/dev/", 5) == 0 && open_tty(path, flags, &tty))
     return tty;
+  if (path && strncmp(path, "/dev/", 5) == 0)
+  {
+    const struct chardev *device = chardev_find(path + 5);
+    if (device)
+      return open_device(device, flags);
+  }
   if (!filesystem_syscall_acquire())
     return -KERR_AGAIN;
   /* O_CREAT с заданным mode: права ставим только если файл создали мы. */
