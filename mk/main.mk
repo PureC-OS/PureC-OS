@@ -28,15 +28,17 @@ SYSCALL_TBL := $(ROOT_DIR)/src/arch/$(ARCH)/entry/syscalls/syscall_64.tbl
 
 syscalls:
 	python3 mk/syscalltbl.py $(SYSCALL_TBL) \
-		--nr src/kernel/syscall/syscall_nr.h \
-		--nr $(LIBC_DIR)/include/purec/abi/syscall_nr.h \
+		--nr include/uapi/syscall_nr.h \
 		--proto src/kernel/syscall/syscall_table.h \
 		--table src/arch/$(ARCH)/entry/syscall_table.c
 
-check-abi: syscalls
-	@sh mk/check-abi.sh
+headers: syscalls
+	@sh mk/headers.sh install include/uapi $(LIBC_DIR)/include/purec/abi
 
-.PHONY: check-abi syscalls
+check-abi: syscalls
+	@sh mk/headers.sh check include/uapi $(LIBC_DIR)/include/purec/abi
+
+.PHONY: headers check-abi syscalls
 
 KCONFIG_CONFIG ?= $(ROOT_DIR)/.config
 
@@ -45,7 +47,7 @@ menuconfig defconfig olddefconfig:
 
 .PHONY: menuconfig defconfig olddefconfig
 
-libraries:
+libraries: headers
 	$(MAKE) -C $(LIBC_DIR)
 	$(MAKE) -C src/libfs
 
@@ -155,6 +157,7 @@ help:
 	@echo "  make stage          lay out the core root file system in bin/stage"
 	@echo "  make iso            assemble the ISO image"
 	@echo "  make syscalls       regenerate the system call tables"
-	@echo "  make check-abi      check the system call ABI"
+	@echo "  make headers        copy the ABI headers (include/uapi) into libc"
+	@echo "  make check-abi      check that libc has the same ABI headers"
 	@echo "  make clean          remove build artefacts"
 	@echo ""

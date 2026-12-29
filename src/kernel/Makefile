@@ -168,8 +168,7 @@ SYSCALL_STAMP := $(OBJ_DIR)/syscalls.stamp
 $(SYSCALL_STAMP): $(SYSCALL_TBL) $(SYSCALL_GEN)
 	@mkdir -p $(@D)
 	python3 $(SYSCALL_GEN) $(SYSCALL_TBL) \
-		--nr $(ROOT_DIR)/src/kernel/syscall/syscall_nr.h \
-		--nr $(LIBC_DIR)/include/purec/abi/syscall_nr.h \
+		--nr $(ROOT_DIR)/include/uapi/syscall_nr.h \
 		--proto $(ROOT_DIR)/src/kernel/syscall/syscall_table.h \
 		--table $(ROOT_DIR)/src/arch/$(ARCH)/entry/syscall_table.c
 	@touch $@

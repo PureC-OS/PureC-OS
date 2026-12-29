@@ -8,7 +8,10 @@
 #include "../process/signal.h"
 #include "../sync/mutex.h"
 #include "../sync/waitqueue.h"
-#include "../syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/fd.h>
+#include <uapi/stat.h>
+#include <kernel/syscall/syscall.h>
 
 #define UNIX_MAX 1024
 #define UNIX_PAGES 4

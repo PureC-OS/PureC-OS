@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "storage_types.h"
+#include <uapi/storage_types.h>
 
 bool ata_pio_init(void);
 uint32_t ata_pio_device_count(void);

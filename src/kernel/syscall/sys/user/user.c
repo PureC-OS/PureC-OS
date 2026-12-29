@@ -1,4 +1,8 @@
 #include <fs/vfs/vfs.h>
+#include <kernel/syscall/syscall.h>
+#include <uapi/errno.h>
+#include <uapi/stat.h>
+#include <uapi/user.h>
 #include <kernel/process/process.h>
 #include "../common.h"
 

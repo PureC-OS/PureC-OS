@@ -5,7 +5,12 @@ static mutex_t vfs_mutex;
 #include "../../kernel/ns/mnt.h"
 #include "../../kernel/process/process.h"
 #include "../../kernel/process/scheduler.h"
-#include "../../kernel/syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/ext2.h>
+#include <uapi/fs_types.h>
+#include <uapi/stat.h>
+#include <uapi/storage_types.h>
+#include <uapi/user.h>
 #include "../../kernel/time/wallclock.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
@@ -18,6 +23,8 @@ static mutex_t vfs_mutex;
 #include "vfs_mount.h"
 #include "vfs_path.h"
 #include "vfs_perm.h"
+
+#define FS_SYMLINK_HOPS_MAX 40
 
 #define VFS_HANDLE_INITIAL 32
 #define VFS_KLOG_WINDOW (8 * 1024 * 1024)

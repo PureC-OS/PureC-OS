@@ -1,4 +1,6 @@
 #include "block_device.h"
+#include <uapi/disk.h>
+#include <uapi/storage_types.h>
 #include "../io_sched.h"
 #include "../../lib/string.h"
 #include "../../kernel/diagnostics/klog.h"

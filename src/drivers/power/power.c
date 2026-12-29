@@ -1,4 +1,5 @@
 #include <arch/arch.h>
+#include <uapi/power.h>
 #include "power.h"
 #include <arch/x86_64/boot/limine.h>
 #include "../../kernel/diagnostics/journal.h"

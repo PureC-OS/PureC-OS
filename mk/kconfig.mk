@@ -13,5 +13,5 @@ $(KCONFIG_AUTO): kconfig-force
 
 include $(KCONFIG_AUTO)
 
-KERNEL_CFLAGS  += -include $(KCONFIG_HEADER)
-KMOD_SO_CFLAGS += -include $(KCONFIG_HEADER)
+KERNEL_CFLAGS  += -I$(ROOT_DIR)/include -include $(KCONFIG_HEADER)
+KMOD_SO_CFLAGS += -I$(ROOT_DIR)/include -include $(KCONFIG_HEADER)

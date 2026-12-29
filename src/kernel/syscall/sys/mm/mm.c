@@ -1,4 +1,7 @@
 #include <lib/string.h>
+#include <uapi/errno.h>
+#include <uapi/fd.h>
+#include <uapi/mman.h>
 #include <mm/pmm.h>
 #include <mm/shm.h>
 #include <kernel/process/process.h>

@@ -1,4 +1,5 @@
 #include "../../fs/vfs/vfs.h"
+#include <uapi/stat.h>
 #include "../../fs/vfs/rootfs.h"
 #include <acpi/acpi.h>
 #include "../../drivers/net/iwx/iwx.h"

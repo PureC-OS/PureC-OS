@@ -1,8 +1,10 @@
 #pragma once
 
-#include "../../kernel/syscall/syscall.h"
+#include <uapi/ext2.h>
+#include <uapi/fs_types.h>
+#include <uapi/stat.h>
+#include <uapi/user.h>
 #include "../../kernel/install/install.h"
-#include "fs_types.h"
 #include <stdbool.h>
 #include <stdint.h>
 

@@ -1,4 +1,5 @@
 #include "trace.h"
+#include <uapi/trace.h>
 #include <arch/arch.h>
 #include "../process/process.h"
 #include "../process/scheduler.h"

@@ -1,4 +1,5 @@
 #include "include/ext2_types.h"
+#include <uapi/fs_types.h>
 #include "include/ext2_time.h"
 #include "include/ext2_block.h"
 #include "include/ext2_inode.h"

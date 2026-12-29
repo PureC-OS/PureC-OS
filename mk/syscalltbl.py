@@ -60,7 +60,7 @@ def proto_header(entries):
 
 
 def table_source(entries):
-    out = ['#include <kernel/syscall/syscall_nr.h>', '#include <kernel/syscall/syscall_table.h>', "",
+    out = ['#include <uapi/syscall_nr.h>', '#include <kernel/syscall/syscall_table.h>', "",
            "const sys_call_ptr_t sys_call_table[SYS_NR] = {"]
     for e in entries:
         if e.entry != "sys_ni_syscall":

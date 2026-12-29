@@ -6,7 +6,8 @@
 #include "../../kernel/process/signal.h"
 #include "../../kernel/sync/spinlock.h"
 #include "../../kernel/sync/waitqueue.h"
-#include "../../kernel/syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/fd.h>
 #include "../../lib/string.h"
 #include "../../mm/pmm.h"
 

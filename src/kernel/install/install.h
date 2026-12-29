@@ -1,7 +1,6 @@
 #pragma once
 
-#include "../syscall/syscall.h"
-#include "../../fs/vfs/fs_types.h"
+#include <uapi/install.h>
 #include <stdint.h>
 
 typedef void (*install_progress_callback)(uint32_t progress, const char *stage);

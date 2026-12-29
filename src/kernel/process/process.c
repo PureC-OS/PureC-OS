@@ -19,7 +19,12 @@ static mutex_t process_mutex;
 #include "../../net/transport/tcp.h"
 #include "../diagnostics/klog.h"
 #include "../postmortem/bugcheck.h"
-#include "../syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/fs_types.h>
+#include <uapi/mman.h>
+#include <uapi/monitor.h>
+#include <uapi/stat.h>
+#include <kernel/syscall/syscall.h>
 #include "../tty/tty.h"
 #include "../ipc/ipc.h"
 #include "../random/krandom.h"

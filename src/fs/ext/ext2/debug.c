@@ -1,4 +1,5 @@
 #include "include/ext2_types.h"
+#include <uapi/ext2.h>
 #include "include/ext2_block.h"
 #include "include/ext2_inode.h"
 #include "include/ext2_debug.h"

@@ -7,7 +7,10 @@
 #include "../ipc/pipe.h"
 #include "../ipc/unix.h"
 #include "../../mm/shm.h"
-#include "../syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/fd.h>
+#include <uapi/stat.h>
+#include <kernel/syscall/syscall.h>
 #include "ofd.h"
 #include "process.h"
 

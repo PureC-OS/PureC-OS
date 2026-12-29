@@ -1,6 +1,7 @@
 #include "shm.h"
 #include "../kernel/sync/spinlock.h"
-#include "../kernel/syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/fd.h>
 #include "../lib/string.h"
 #include "pmm.h"
 

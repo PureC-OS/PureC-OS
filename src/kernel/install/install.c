@@ -1,4 +1,8 @@
 #include "../time/tz.h"
+#include <uapi/fs_types.h>
+#include <uapi/install.h>
+#include <uapi/stat.h>
+#include <uapi/storage_types.h>
 #include "../time/wallclock.h"
 #include "install.h"
 #include "../../fs/vfs/fs_registry.h"

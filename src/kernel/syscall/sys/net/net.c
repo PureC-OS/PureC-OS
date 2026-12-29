@@ -1,4 +1,8 @@
 #include <lib/string.h>
+#include <uapi/errno.h>
+#include <uapi/fd.h>
+#include <uapi/net.h>
+#include <uapi/socket.h>
 #include <net/api/ping.h>
 #include <net/api/socket.h>
 #include <net/api/sockstat.h>

@@ -1,7 +1,7 @@
 #include <kernel/ns/nsproxy.h>
 #include <kernel/ns/mnt.h>
 #include <kernel/ns/uts.h>
-#include <kernel/syscall/syscall.h>
+#include <uapi/errno.h>
 #include <lib/string.h>
 #include <mm/kmalloc.h>
 

@@ -1,4 +1,6 @@
 #include "fs_registry.h"
+#include <uapi/fs_types.h>
+#include <uapi/storage_types.h>
 #include "../../kernel/devices/device_manager.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../io/storage/block_device.h"

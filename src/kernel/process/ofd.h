@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <uapi/stat.h>
 #include <stdint.h>
 
 struct file_stat_info;

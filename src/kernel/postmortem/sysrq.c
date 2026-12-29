@@ -1,6 +1,6 @@
 #include "sysrq.h"
 #include "bugcheck.h"
-#include "../../fs/vfs/fs_types.h"
+#include <uapi/fs_types.h>
 #include "../../lib/kconfig.h"
 #include "../process/process.h"
 

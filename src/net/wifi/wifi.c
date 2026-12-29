@@ -1,4 +1,5 @@
 #include "wifi.h"
+#include <uapi/wifi.h>
 #include "../../kernel/diagnostics/klog.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"

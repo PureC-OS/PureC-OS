@@ -6,7 +6,9 @@
 #include "../process/signal.h"
 #include "../sync/mutex.h"
 #include "../sync/waitqueue.h"
-#include "../syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/fd.h>
+#include <uapi/tty.h>
 #include "../tty/tty.h"
 #include "../process/ofd.h"
 

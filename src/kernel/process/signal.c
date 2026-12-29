@@ -5,7 +5,9 @@
 #include "../../mm/kmalloc.h"
 #include "../../mm/vmm.h"
 #include "../diagnostics/klog.h"
-#include "../syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/signal.h>
+#include <kernel/syscall/syscall.h>
 #include "process.h"
 #include "scheduler.h"
 #include "../sync/waitqueue.h"

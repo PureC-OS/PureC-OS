@@ -1,4 +1,6 @@
 #include <drivers/interrupts/timer.h>
+#include <uapi/errno.h>
+#include <uapi/fd.h>
 #include <lib/string.h>
 #include <kernel/diagnostics/klog.h>
 #include <kernel/ipc/evfd.h>

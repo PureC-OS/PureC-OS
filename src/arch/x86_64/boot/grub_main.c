@@ -5,6 +5,7 @@
 #include <drivers/mouse/ps2_mouse.h>
 #include "../arch/x86_64/gdt.h"
 #include "../arch/x86_64/idt.h"
+#include <uapi/syscall_nr.h>
 #include <kernel/syscall/syscall.h>
 #include <stdint.h>
 

@@ -1,7 +1,9 @@
 #include "../vfs/vfs_backends.h"
 #include "../vfs/vfs_perm.h"
 #include "../../io/storage/block_device.h"
-#include "../../io/storage/storage_types.h"
+#include <uapi/fs_types.h>
+#include <uapi/stat.h>
+#include <uapi/storage_types.h>
 #include "../../kernel/diagnostics/klog.h"
 #include "../../kernel/random/krandom.h"
 #include "../../lib/string.h"

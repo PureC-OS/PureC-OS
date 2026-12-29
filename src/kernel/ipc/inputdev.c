@@ -4,7 +4,9 @@
 #include "../process/signal.h"
 #include "../sync/spinlock.h"
 #include "../sync/waitqueue.h"
-#include "../syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/fd.h>
+#include <uapi/input.h>
 
 #define INPUT_RING 512
 

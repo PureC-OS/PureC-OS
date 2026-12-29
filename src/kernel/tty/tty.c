@@ -6,7 +6,8 @@
 #include "../process/signal.h"
 #include "../sync/spinlock.h"
 #include "../sync/waitqueue.h"
-#include "../syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/keyboard.h>
 #include "../../lib/string.h"
 
 #define TTY_BUFFER 512

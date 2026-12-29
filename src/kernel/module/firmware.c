@@ -1,4 +1,5 @@
 #include "firmware.h"
+#include <uapi/stat.h>
 #include <arch/x86_64/boot/install_source.h>
 #include "../../fs/initramfs/initramfs.h"
 #include "../../fs/vfs/vfs.h"

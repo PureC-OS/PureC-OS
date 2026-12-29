@@ -4,7 +4,7 @@
 #include "../transport/udp.h"
 #include "../transport/udp_endpoint.h"
 #include "../../kernel/process/process.h"
-#include "../../kernel/syscall/syscall.h"
+#include <uapi/net.h>
 #include "../../lib/string.h"
 
 struct cursor {

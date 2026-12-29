@@ -15,7 +15,11 @@
 #include "../../mm/shm.h"
 #include "../../net/api/socket.h"
 #include "../sync/mutex.h"
-#include "../syscall/syscall.h"
+#include <uapi/errno.h>
+#include <uapi/fd.h>
+#include <uapi/fs_types.h>
+#include <uapi/stat.h>
+#include <kernel/syscall/syscall.h>
 
 #define OFD_MAX 16384
 #define OFD_CONSOLE_COUNT 3

@@ -2,7 +2,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "../core/net_device.h"
-#include "../../kernel/syscall/syscall.h"
 
 #ifndef WIFI_SSID_MAX
 #define WIFI_SSID_MAX 32

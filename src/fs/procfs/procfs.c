@@ -6,7 +6,10 @@
 #include <arch/x86_64/boot/boot_options.h>
 #include <drivers/interrupts/timer.h>
 #include <io/storage/block_device.h>
-#include <io/storage/storage_types.h>
+#include <uapi/fs_types.h>
+#include <uapi/monitor.h>
+#include <uapi/stat.h>
+#include <uapi/storage_types.h>
 #include <io/swap.h>
 #include <kernel/diagnostics/build_stamp.h>
 #include <kernel/ns/nsproxy.h>
@@ -16,7 +19,6 @@
 #include <kernel/process/scheduler.h>
 #include <kernel/process/process.h>
 #include <kernel/smp/cpu.h>
-#include <kernel/syscall/syscall.h>
 #include <lib/format.h>
 #include <lib/string.h>
 #include <mm/kmalloc.h>

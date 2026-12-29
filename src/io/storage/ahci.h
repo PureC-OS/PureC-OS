@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "storage_types.h"
+#include <uapi/storage_types.h>
 
 struct ahci_probe_stats
 {

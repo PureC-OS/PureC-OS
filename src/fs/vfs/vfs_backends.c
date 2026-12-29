@@ -1,4 +1,6 @@
 #include "vfs_backends.h"
+#include <uapi/fs_types.h>
+#include <uapi/stat.h>
 #include "../../io/storage/block_device.h"
 #include "../../kernel/diagnostics/build_stamp.h"
 #include "../../lib/string.h"

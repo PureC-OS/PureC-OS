@@ -25,6 +25,7 @@
  */
 
 #include <arch/arch.h>
+#include <uapi/wifi.h>
 #include "iwx_compat.h"
 #include "iwx.h"
 

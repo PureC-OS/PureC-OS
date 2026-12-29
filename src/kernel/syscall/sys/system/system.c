@@ -1,4 +1,10 @@
 #include <drivers/display/gop/include/gop.h>
+#include <kernel/syscall/syscall.h>
+#include <uapi/disk.h>
+#include <uapi/errno.h>
+#include <uapi/monitor.h>
+#include <uapi/power.h>
+#include <uapi/time.h>
 #include <drivers/power/power.h>
 #include <io/storage/block_device.h>
 #include <fs/vfs/vfs.h>

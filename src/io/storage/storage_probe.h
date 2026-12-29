@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "storage_types.h"
+#include <uapi/storage_types.h>
 
 void storage_probe_init(void);
 uint32_t storage_controller_count(void);
