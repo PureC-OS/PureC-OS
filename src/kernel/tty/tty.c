@@ -1,6 +1,6 @@
 #include "tty.h"
 #include "../../drivers/display/gop/include/gop.h"
-#include "../../drivers/input/keyboard.h"
+#include <drivers/keyboard.h>
 #include "../../drivers/interrupts/timer.h"
 #include <kernel/klog.h>
 #include "../process/signal.h"

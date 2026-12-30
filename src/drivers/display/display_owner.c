@@ -1,6 +1,6 @@
 #include "display_owner.h"
 #include "gop/include/gop.h"
-#include "../input/keyboard.h"
+#include <drivers/keyboard.h>
 #include "../mouse/ps2_mouse.h"
 #include <kernel/klog.h>
 #include "../../kernel/ipc/inputdev.h"

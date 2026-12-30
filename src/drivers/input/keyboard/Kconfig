@@ -1,0 +1,10 @@
+menu "Keyboards"
+
+config KEYBOARD_ATKBD
+	bool "PS/2 keyboard"
+	default y
+	help
+	  Built-in keyboards of most laptops, VirtualBox and QEMU.
+	  Without it there is no keyboard input at all.
+
+endmenu

@@ -1,5 +1,6 @@
 #include <arch/x86_64/include/portio.h>
 #include <arch/arch.h>
+#include <drivers/input/serio/i8042.h>
 #include <drivers/mouse/vbox_mouse.h>
 #include <drivers/mouse/ps2_mouse.h>
 #include <drivers/mouse/usb_mouse.h>
@@ -7,74 +8,16 @@
 #include <kernel/klog.h>
 #include <stdint.h>
 
-#define PS2_DATA 0x60
-#define PS2_STATUS 0x64
-#define PS2_CMD 0x64
-#define PS2_STATUS_OUTPUT_FULL 0x01
-#define PS2_STATUS_AUX_DATA 0x20
-
-static bool ps2_wait_input(void)
-{
-    for (int i = 0; i < 100000; i++)
-    {
-        if (!(inb(PS2_STATUS) & 2))
-            return true;
-        arch_cpu_relax();
-    }
-    return false;
-}
-static bool ps2_wait_output(void)
-{
-    for (int i = 0; i < 100000; i++)
-    {
-        if (inb(PS2_STATUS) & 1)
-            return true;
-        arch_cpu_relax();
-    }
-    return false;
-}
-
-static bool ps2_write_cmd(uint8_t cmd)
-{
-    if (!ps2_wait_input())
-        return false;
-    outb(PS2_CMD, cmd);
-    return true;
-}
-static bool ps2_write_data(uint8_t data)
-{
-    if (!ps2_wait_input())
-        return false;
-    outb(PS2_DATA, data);
-    return true;
-}
-static bool ps2_read_data_timeout(uint8_t *out)
-{
-    if (!ps2_wait_output())
-        return false;
-    *out = inb(PS2_DATA);
-    return true;
-}
-static uint8_t ps2_read_data(void)
-{
-    uint8_t v = 0;
-    (void)ps2_read_data_timeout(&v);
-    return v;
-}
 static bool mouse_write(uint8_t data)
 {
-    if (!ps2_write_cmd(0xD4))
-        return false;
-    if (!ps2_write_data(data))
-        return false;
-    return true;
+    return i8042_command(I8042_CMD_WRITE_AUX) && i8042_write(data);
 }
 static uint8_t mouse_read_ack(void)
 {
     uint8_t c = 0xFF;
     for (int tries = 0; tries < 10; tries++)
     {
-        if (ps2_read_data_timeout(&c))
+        if (i8042_read(&c, 0))
             break;
         for (volatile int d = 0; d < 10000; d++)
             arch_cpu_relax();
@@ -264,12 +207,13 @@ void mouse_handle_relative(uint8_t buttons, int8_t dx, int8_t dy)
 
 void ps2_mouse_handler(void)
 {
-    uint8_t status = inb(PS2_STATUS);
+    uint8_t status = i8042_status();
     debug_state.controller_status = status;
     debug_state.irq_count++;
-    if ((status & (PS2_STATUS_OUTPUT_FULL | PS2_STATUS_AUX_DATA)) == (PS2_STATUS_OUTPUT_FULL | PS2_STATUS_AUX_DATA))
+    uint8_t data;
+    if (i8042_try_read(I8042_AUX, &data))
     {
-        (void)process_mouse_byte(inb(PS2_DATA));
+        (void)process_mouse_byte(data);
     }
 }
 
@@ -278,12 +222,13 @@ void ps2_mouse_poll(void)
     uint64_t flags;
     flags = arch_irq_save();
     debug_state.interrupts_enabled = (flags & (1ULL << 9)) != 0;
-    uint8_t status = inb(PS2_STATUS);
+    uint8_t status = i8042_status();
     debug_state.controller_status = status;
-    if ((status & (PS2_STATUS_OUTPUT_FULL | PS2_STATUS_AUX_DATA)) == (PS2_STATUS_OUTPUT_FULL | PS2_STATUS_AUX_DATA))
+    uint8_t data;
+    if (i8042_try_read(I8042_AUX, &data))
     {
         debug_state.poll_count++;
-        (void)process_mouse_byte(inb(PS2_DATA));
+        (void)process_mouse_byte(data);
     }
     if (flags & (1ULL << 9))
         arch_irq_enable();
@@ -294,7 +239,7 @@ void ps2_mouse_init(void)
 {
     klog(KLOG_INFO, "psmouse: initializing PS/2 mouse (Linux psmouse style)");
 
-    uint8_t probe_status = inb(PS2_STATUS);
+    uint8_t probe_status = i8042_status();
     if (probe_status == 0xFF)
     {
         klog(KLOG_WARN, "psmouse: no 8042 controller (status 0xFF) – PS/2 disabled, using USB mouse only");
@@ -303,19 +248,19 @@ void ps2_mouse_init(void)
         goto ps2_init_done;
     }
 
-    if (!ps2_write_cmd(0xA8))
+    if (!i8042_command(I8042_CMD_ENABLE_AUX))
     {
         klog(KLOG_WARN, "psmouse: 8042 not responding to 0xA8");
         goto ps2_init_no_mouse;
     }
     io_wait();
-    if (!ps2_write_cmd(0x20))
+    if (!i8042_command(I8042_CMD_READ_CONFIG))
     {
         klog(KLOG_WARN, "psmouse: 8042 not responding to read cmd byte");
         goto ps2_init_no_mouse;
     }
     uint8_t status;
-    if (!ps2_read_data_timeout(&status))
+    if (!i8042_read(&status, 0))
     {
         klog(KLOG_WARN, "psmouse: 8042 no command byte reply – PS/2 disabled");
         goto ps2_init_no_mouse;
@@ -323,7 +268,7 @@ void ps2_mouse_init(void)
     klogf(KLOG_DEBUG, "psmouse: command byte=0x%x", status);
     status |= 0x02;
     status &= ~0x20;
-    if (!ps2_write_cmd(0x60) || !ps2_write_data(status))
+    if (!i8042_command(I8042_CMD_WRITE_CONFIG) || !i8042_write(status))
     {
         klog(KLOG_WARN, "psmouse: 8042 failed to write command byte");
         goto ps2_init_no_mouse;
@@ -340,8 +285,8 @@ void ps2_mouse_init(void)
     if (ack == 0xFA)
     {
         uint8_t bat = 0xFF, id = 0xFF;
-        bool has_bat = ps2_read_data_timeout(&bat);
-        bool has_id = ps2_read_data_timeout(&id);
+        bool has_bat = i8042_read(&bat, 0);
+        bool has_id = i8042_read(&id, 0);
         (void)has_bat;
         (void)has_id;
         klog(KLOG_OK, "psmouse: reset OK (BAT 0xAA)");
@@ -362,7 +307,7 @@ void ps2_mouse_init(void)
         if (magic_ok && mouse_write(0xF2) && mouse_read_ack() == 0xFA)
         {
             uint8_t id = 0xFF;
-            if (ps2_read_data_timeout(&id) && id == 3)
+            if (i8042_read(&id, 0) && id == 3)
             {
                 pkt_size = 4;
                 klog(KLOG_OK, "psmouse: IntelliMouse wheel detected");

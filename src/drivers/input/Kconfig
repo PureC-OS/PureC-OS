@@ -1,5 +1,7 @@
 menu "Input devices"
 
+source "$(srctree)/src/drivers/input/keyboard/Kconfig"
+
 config I2C_HID_TOUCHPAD
 	bool "I2C HID touchpad"
 	default y

@@ -9,8 +9,7 @@ obj-y += drivers/serial/serial.c \
 	drivers/display/video.c \
 	drivers/mouse/ps2_mouse.c \
 	drivers/mouse/usb_mouse.c \
-	drivers/input/keyboard.c \
-	drivers/input/hid_keymap.c \
+	drivers/input/serio/i8042.c \
 	drivers/base/device.c \
 	drivers/base/init.c \
 	drivers/pci/pci.c \
@@ -19,6 +18,7 @@ obj-y += drivers/serial/serial.c \
 	drivers/audio/audio.c
 
 include $(ROOT_DIR)/src/drivers/gpu/virtual/Makefile
+include $(ROOT_DIR)/src/drivers/input/keyboard/Makefile
 
 obj-$(CONFIG_DRM) += $(addprefix drivers/drm/,drm_device.c drm_buffer.c \
 	drm_framebuffer.c drm_mode.c drm_vblank.c screen.c)

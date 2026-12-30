@@ -1,4 +1,10 @@
-#include "hid_keymap.h"
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Скан-коды PS/2 (наборы 1 и 2) в HID usage. Только таблицы.
+ */
+#include "atkbd_keymap.h"
 #include <uapi/drivers/key_event.h>
 
 static const uint8_t set1_plain[0x59] = {

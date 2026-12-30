@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Скан-коды PS/2 в HID usage. 0 значит, что такой клавиши не знаем.
+ */
 #pragma once
 #include <stdint.h>
 
