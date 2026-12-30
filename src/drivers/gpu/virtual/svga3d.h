@@ -1,3 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * VMware SVGA 3D: то, что видно снаружи.
+ * Без CONFIG_VMSVGA_3D остаются заглушки, и карта работает как обычный экран.
+ */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
