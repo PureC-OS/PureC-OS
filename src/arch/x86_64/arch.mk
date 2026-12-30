@@ -4,7 +4,7 @@ ARCH_CROSS := x86_64-elf-
 ARCH_COMMON_CFLAGS := -m64 -mno-red-zone
 ARCH_KERNEL_CFLAGS := -mcmodel=kernel -mgeneral-regs-only
 ARCH_USER_CFLAGS := -mcmodel=small
-ARCH_LINKER_SCRIPT := $(ROOT_DIR)/linker-limine.ld
+ARCH_LINKER_SCRIPT := $(ROOT_DIR)/purec-os-linker.ld
 ARCH_EFI_NAME := BOOTX64.EFI
 ARCH_C_SOURCES := \
 	arch/x86_64/boot/boot.c \
