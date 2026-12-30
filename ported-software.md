@@ -60,7 +60,7 @@ done and works in the VM; "Partial" lists what is still missing.
 | libvpx | 1.16.0 | BSD-3-Clause | Ported (shared library, inside the `ladybird` package) |
 | Skia | 148 | BSD-3-Clause | Partial: CPU rendering only, no GL or Vulkan (shared library, inside the `ladybird` package) |
 | LLVM libc | e5416942 | Apache-2.0 WITH LLVM-exception | Partial: math headers only, not packaged |
-| pdf.js | 6.5.438 | Apache-2.0 | Partial: shipped with Ladybird, not tested in the guest |
+| pdf.js | 6.5.438 | Apache-2.0 | Partial: shipped with Ladybird |
 | FFmpeg | 9.1 | GPL-2.0-or-later (as built) | Ported: `ffmpeg`, `ffprobe`, `ffplay` and shared libav*, not published; no HTTPS, no external encoders (x264, x265), no AVX. A cut-down build without H.264 and AAC is inside the `ladybird` package |
 | Chocolate Doom | 3.1.1 | GPL-2.0 | Partial: no netplay |
 | Freedoom | 0.13.0 | BSD-3-Clause | Ported (data) |
