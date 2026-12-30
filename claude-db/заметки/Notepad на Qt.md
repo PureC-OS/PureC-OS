@@ -11,7 +11,7 @@
 
 Старый код и CI остались в истории (`b4ad4ca`, совпадает с GitHub).
 
-Сборка: `make` (тулчейн `toolchain-dyn.cmake`, Qt из `bin/sysroot-dyn`), `make host` для Linux.
+Сборка: `make` (тулчейн `toolchain-dyn.cmake`, Qt из `bin/sysroot-dyn`). Только под PureC OS: `make host` убран 2026-12-30 по его решению, `CMakeLists.txt` под Linux отказывает.
 
 Этапы:
 1. Редактор: написан.
