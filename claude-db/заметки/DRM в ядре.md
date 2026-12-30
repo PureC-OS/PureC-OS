@@ -2,7 +2,7 @@
 тип: заметка
 тема: графика
 статус: в работе
-обновлено: 2026-12-29
+обновлено: 2026-12-30
 суть: '/dev/dri/card0 собран: буферы, режимы, page flip, PRIME, ABI как в Linux. Проверено в VirtualBox 2026-12-29. Дальше свойства, atomic, курсор, libdrm, Mesa'
 ---
 # DRM в ядре
@@ -12,6 +12,7 @@
 ## Устройство
 - `include/drivers/chardev.h`, `src/kernel/devices/chardev.c`: общий слой для `/dev/...` с `ioctl`, `mmap`, `poll`. Новый вызов `ioctl` (243), вид дескриптора `FD_KIND_DEVICE`.
 - `src/drivers/drm/`: `drm_device.c` (открытие, права, раздача команд), `drm_buffer.c` (буферы, PRIME), `drm_framebuffer.c` (показ), `drm_mode.c` (режимы), `drm_vblank.c` (перелистывание и события), `screen.c` (драйвер поверх `video.c` и `gop`).
+- `src/drivers/gpu/virtual/`: VMware SVGA (`svga.c`, `svga3d.c`), свои `Kconfig` и `Makefile`, перенесён из `display/` 2026-12-30. Собрано с 3D, без 3D и без SVGA, в ВМ не запускалось. `Makefile` подключается через `include` из `src/drivers/Kbuild`, отдельно не запускается, пути в нём от `src/`.
 - `include/drivers/drm.h`: что нужно от драйвера экрана. `include/uapi/drivers/drm.h`: ABI, сверен с `/usr/include/drm` (141 проверка).
 - Буфер это shm-объект, PRIME отдаёт его fd.
 - Vblank программный, 60 Гц. Показ это копия в экран.

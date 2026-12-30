@@ -1,9 +1,9 @@
 #include <arch/x86_64/include/portio.h>
 #include "svga.h"
-#include "../pci/pci.h"
-#include "../../arch/x86_64/mmio.h"
-#include "../../kernel/diagnostics/klog.h"
-#include "../../lib/string.h"
+#include "../../pci/pci.h"
+#include "../../../arch/x86_64/mmio.h"
+#include "../../../kernel/diagnostics/klog.h"
+#include "../../../lib/string.h"
 #include "svga3d.h"
 #include <stdbool.h>
 

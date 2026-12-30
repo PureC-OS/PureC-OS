@@ -6,8 +6,8 @@
 
 | Файл | Назначение |
 |------|------------|
-| `src/drivers/display/svga.h` | Публичный API |
-| `src/drivers/display/svga.c` | Реализация (около 520 строк) |
+| `src/drivers/gpu/virtual/svga.h` | Публичный API |
+| `src/drivers/gpu/virtual/svga.c` | Реализация (около 520 строк) |
 
 ## Публичный API
 
@@ -52,7 +52,7 @@
 ## Где используется
 
 - `src/drivers/display/video.c` — `video_init()` выбирает драйвер (`svga_video_driver`) при `pref != VIDEO_PREF_GOP` (не задан `video=gop`/`nogpu`/`video=safe`); `svga_init` вызывается из `start` этого драйвера (`svga.c`), затем `gop_apply_live` переводит GOP на framebuffer SVGA. Ранее здесь стоял прямой вызов из `kernel.c`; номера строк в этом списке устарели.
-- `src/drivers/display/gop/gop.c:58, 63, 203, 297, 331` — передаёт грязные области через `svga_update`; `src/drivers/display/svga3d.c:698` — полное обновление экрана при откате 3D в legacy-framebuffer (`fail_to_legacy`).
+- `src/drivers/display/gop/gop.c:58, 63, 203, 297, 331` — передаёт грязные области через `svga_update`; `src/drivers/gpu/virtual/svga3d.c:698` — полное обновление экрана при откате 3D в legacy-framebuffer (`fail_to_legacy`).
 - `src/arch/x86_64/boot/boot.c:118–122` — параметры загрузки `video=gop` / `nogpu` / `video=safe` запрещают SVGA, `video=svga` / `video=gpu` требуют его.
 
 ## Ограничения

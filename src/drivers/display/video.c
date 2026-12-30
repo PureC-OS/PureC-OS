@@ -1,7 +1,7 @@
 #include "video.h"
 #include "gop/include/gop.h"
-#include "svga.h"
-#include "svga3d.h"
+#include "../gpu/virtual/svga.h"
+#include "../gpu/virtual/svga3d.h"
 #include <uapi/kernel/errno.h>
 #include "vbe.h"
 #include "../mouse/ps2_mouse.h"

@@ -1,7 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-#include "video.h"
+#include "../../display/video.h"
 
 extern const struct video_driver svga_video_driver;
 

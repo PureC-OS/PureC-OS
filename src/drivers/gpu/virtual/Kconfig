@@ -1,4 +1,4 @@
-menu "Display"
+menu "Virtual GPUs"
 
 config VMSVGA
 	bool "VMware SVGA II"

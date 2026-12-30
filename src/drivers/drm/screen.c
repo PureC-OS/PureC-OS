@@ -7,7 +7,7 @@
  */
 #include <drivers/display/display_owner.h>
 #include <drivers/display/gop/include/gop.h>
-#include <drivers/display/svga.h>
+#include <drivers/gpu/virtual/svga.h>
 #include <drivers/display/video.h>
 #include <drivers/drm.h>
 #include <kernel/init.h>

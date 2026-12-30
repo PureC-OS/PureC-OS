@@ -1,11 +1,11 @@
 #include <arch/arch.h>
 #include "svga3d.h"
 #include "svga.h"
-#include "video.h"
-#include "../../kernel/diagnostics/klog.h"
-#include "../../kernel/sync/spinlock.h"
-#include "../../lib/string.h"
-#include "../../mm/pmm.h"
+#include "../../display/video.h"
+#include "../../../kernel/diagnostics/klog.h"
+#include "../../../kernel/sync/spinlock.h"
+#include "../../../lib/string.h"
+#include "../../../mm/pmm.h"
 
 #define PACKED __attribute__((packed))
 

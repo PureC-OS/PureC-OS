@@ -18,8 +18,8 @@ obj-y += drivers/serial/serial.c \
 	drivers/power/power.c \
 	drivers/audio/audio.c
 
-obj-$(CONFIG_VMSVGA) += drivers/display/svga.c
-obj-$(CONFIG_VMSVGA_3D) += drivers/display/svga3d.c
+include $(ROOT_DIR)/src/drivers/gpu/virtual/Makefile
+
 obj-$(CONFIG_DRM) += $(addprefix drivers/drm/,drm_device.c drm_buffer.c \
 	drm_framebuffer.c drm_mode.c drm_vblank.c screen.c)
 obj-$(CONFIG_VBOX_MOUSE) += drivers/mouse/vbox_mouse.c
