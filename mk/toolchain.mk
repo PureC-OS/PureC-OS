@@ -11,8 +11,8 @@ AR := $(CROSS)ar
 LD := $(CROSS)ld
 NASM ?= nasm
 
-LIBC_DIR := $(ROOT_DIR)/programs/PureC-OS-Core-Programs/libc
-CPPFLAGS := -I$(ROOT_DIR)/src -I$(ROOT_DIR)/programs/PureC-OS-Core-Programs
+LIBC_DIR := $(ROOT_DIR)/PureC-LibC
+CPPFLAGS := -I$(ROOT_DIR)/src -I$(ROOT_DIR)/programs/PureC-OS-Core-Programs -I$(LIBC_DIR)/include
 DEPFLAGS := -MMD -MP
 COMMON_CFLAGS := -g -O1 -ffreestanding -fno-stack-protector -fno-pic \
 	$(ARCH_COMMON_CFLAGS)

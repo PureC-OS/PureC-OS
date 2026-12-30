@@ -10,7 +10,8 @@
 #include "../../lib/string.h"
 #include "../mouse/usb_mouse.h"
 #include "../../io/storage/block_device.h"
-#include "../../kernel/syscall/syscall.h"
+#include <uapi/drivers/disk.h>
+#include <uapi/drivers/storage_types.h>
 
 #define XHCI_DEVICE_LIMIT 64
 #define XHCI_RING_ENTRIES 64

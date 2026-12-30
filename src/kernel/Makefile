@@ -1,9 +1,7 @@
 ROOT_DIR ?= $(abspath ../..)
 include $(ROOT_DIR)/mk/toolchain.mk
+include $(ROOT_DIR)/mk/kconfig.mk
 include $(ROOT_DIR)/src/kernel/kconfig
-KMEM_DEBUG ?= 0
-BUGCHECK_REBOOT_SECONDS ?= 15
-BUGCHECK_SYSRQ ?= 1
 ifneq ($(KERNEL_ARCH),$(ARCH))
 $(error KERNEL_ARCH=$(KERNEL_ARCH) does not match ARCH=$(ARCH))
 endif
@@ -32,19 +30,8 @@ CPPFLAGS += -I$(ACPI_DIR)/include -I$(ACPI_DIR)/AML/uACPI/include
 CRYPT_DIR := $(ROOT_DIR)/libxcrypt
 CPPFLAGS += -I$(CRYPT_DIR)/include
 CRYPT_OBJECTS := $(OBJ_DIR)/xcrypt/sha512.o $(OBJ_DIR)/xcrypt/sha1.o $(OBJ_DIR)/xcrypt/aes.o
-E1000_DIR := $(ROOT_DIR)/src/drivers/net/e1000
-CPPFLAGS += -I$(E1000_DIR)/include
-E1000_GC_DIR := $(ROOT_DIR)/src/drivers/net/82543gc
-CPPFLAGS += -I$(E1000_GC_DIR)/include
-PCNET_DIR := $(ROOT_DIR)/src/drivers/net/pcnet
-CPPFLAGS += -I$(PCNET_DIR)/include
 ATH9K_DIR := $(ROOT_DIR)/src/drivers/net/ath9k
 CPPFLAGS += -I$(ATH9K_DIR)/include
-DOT11_DIR := $(ROOT_DIR)/src/net/802.11
-CPPFLAGS += -I$(DOT11_DIR)/include -I$(ROOT_DIR)/src
-CPPFLAGS += -DKMEM_DEBUG=$(KMEM_DEBUG)
-CPPFLAGS += -DBUGCHECK_REBOOT_SECONDS=$(BUGCHECK_REBOOT_SECONDS) -DBUGCHECK_SYSRQ=$(BUGCHECK_SYSRQ)
-CPPFLAGS += -DPM_REGION_BASE=$(PM_REGION_BASE)ULL -DPM_REGION_SIZE=$(PM_REGION_SIZE)ULL
 
 C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/core/kernel.c \
@@ -92,6 +79,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/syscall/sys/common.c \
 	kernel/syscall/sys/fs/fs.c \
 	kernel/syscall/sys/fs/mount.c \
+	kernel/syscall/sys/fs/ioctl.c \
 	kernel/syscall/sys/process/process.c \
 	kernel/syscall/sys/signal/signal.c \
 	kernel/syscall/sys/thread/thread.c \
@@ -110,22 +98,6 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/syscall/sys/disk/disk.c \
 	kernel/syscall/sys/system/system.c \
 	kernel/trace/trace.c \
-	drivers/serial/serial.c \
-	drivers/display/vga.c \
-	drivers/display/gop/fb.c \
-	drivers/display/gop/gop.c \
-	drivers/display/display_owner.c \
-	drivers/display/console_vt.c \
-	drivers/display/vt_font.c \
-	drivers/display/vbe.c \
-	drivers/display/svga.c \
-	drivers/display/svga3d.c \
-	drivers/display/video.c \
-	drivers/mouse/ps2_mouse.c \
-	drivers/mouse/usb_mouse.c \
-	drivers/mouse/vbox_mouse.c \
-	drivers/input/i2c_hid_touchpad/i2c_hid_touchpad.c \
-	drivers/net/iwx/iwx.c \
 	lib/string.c \
 	kernel/diagnostics/klog.c \
 	kernel/diagnostics/klog_disk.c \
@@ -138,39 +110,6 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/postmortem/bugcheck.c \
 	kernel/postmortem/sysrq.c \
 	kernel/postmortem/region.c \
-	drivers/input/keyboard.c \
-	drivers/input/hid_keymap.c \
-	drivers/pci/pci.c \
-	drivers/net/e1000/e1000_82540em.c \
-	drivers/net/82543gc/e1000_82543gc.c \
-	drivers/net/pcnet/pcnet_am79c970a.c \
-	net/wifi/wifi.c \
-	net/wifi/wpa.c \
-	net/802.11/assoc.c \
-	net/802.11/data.c \
-	net/802.11/b/b_rates.c \
-	net/802.11/b/b_chan.c \
-	net/802.11/b/b_plcp.c \
-	net/802.11/b/b_mgmt.c \
-	drivers/net/ath9k/ar9285.c \
-	drivers/net/ath9k/ath9k_hw.c \
-	drivers/net/ath9k/ath9k_eeprom.c \
-	net/core/net_device.c \
-	net/link/ethernet.c \
-	net/link/arp.c \
-	net/network/ipv4.c \
-	net/transport/udp.c \
-	net/transport/udp_endpoint.c \
-	net/core/loopback.c \
-	net/transport/tcp.c \
-	net/name/dns.c \
-	net/config/dhcp.c \
-	net/diagnostics/icmp.c \
-	net/api/ping.c \
-	net/api/socket.c \
-	net/api/sockstat.c \
-	net/tests/qemu_network_test.c \
-	net/core/net_service.c \
 	kernel/install/install.c \
 	kernel/install/install_accounts.c \
 	kernel/diagnostics/journal.c \
@@ -181,21 +120,21 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/sched/balance.c \
 	kernel/sched/thread.c \
 	lib/rbtree.c \
-	drivers/power/power.c \
-	drivers/audio/audio_hda.c \
-	drivers/audio/audio.c \
-	kernel/devices/device_manager.c
+	kernel/devices/device_manager.c \
+	kernel/devices/chardev.c
 
-FS_KBUILD := 1
-include $(ROOT_DIR)/src/fs/Makefile
-C_SOURCES += $(fs-y)
+obj-y :=
+include $(ROOT_DIR)/src/fs/Kbuild
+include $(ROOT_DIR)/src/net/Kbuild
+include $(ROOT_DIR)/src/drivers/Kbuild
+C_SOURCES += $(obj-y)
 
 CPP_SOURCES :=
 ASM_SOURCES := $(ARCH_ASM_SOURCES) kernel/postmortem/pm_image.asm
 C_OBJECTS := $(C_SOURCES:%.c=$(OBJ_DIR)/%.o)
 CPP_OBJECTS := $(CPP_SOURCES:%.cpp=$(OBJ_DIR)/%.o)
 ASM_OBJECTS := $(ASM_SOURCES:%.asm=$(OBJ_DIR)/%.asm.o)
-LIBC_DIR := $(ROOT_DIR)/programs/PureC-OS-Core-Programs/libc
+LIBC_DIR := $(ROOT_DIR)/PureC-LibC
 GEN_DIR := $(OBJ_DIR)/generated
 GEN_STAMP := $(GEN_DIR)/build_stamp.c
 GEN_STAMP_OBJ := $(GEN_DIR)/build_stamp.o
@@ -223,8 +162,7 @@ SYSCALL_STAMP := $(OBJ_DIR)/syscalls.stamp
 $(SYSCALL_STAMP): $(SYSCALL_TBL) $(SYSCALL_GEN)
 	@mkdir -p $(@D)
 	python3 $(SYSCALL_GEN) $(SYSCALL_TBL) \
-		--nr $(ROOT_DIR)/src/kernel/syscall/syscall_nr.h \
-		--nr $(LIBC_DIR)/include/purec/abi/syscall_nr.h \
+		--nr $(ROOT_DIR)/include/uapi/kernel/syscall_nr.h \
 		--proto $(ROOT_DIR)/src/kernel/syscall/syscall_table.h \
 		--table $(ROOT_DIR)/src/arch/$(ARCH)/entry/syscall_table.c
 	@touch $@

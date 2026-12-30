@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <uapi/drivers/input.h>
 #include <stdint.h>
 
 struct wait_set;

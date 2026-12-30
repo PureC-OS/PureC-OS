@@ -1,3 +1,6 @@
-# FAT32: EFI system partition (/boot) and USB sticks.
-# m = module fat32.so, n = not built. y (built in) is not supported yet.
-CONFIG_FAT32_FS=m
+config FAT32_FS
+	tristate "FAT32 file system"
+	depends on m
+	default m
+	help
+	  EFI system partition (/boot) and USB sticks. Built as fat32.so.

@@ -1,6 +1,6 @@
 #include "include/ext2_types.h"
 #include "include/ext2_time.h"
-#include "../../vfs/fs_types.h"
+#include <uapi/fs/fs_types.h>
 #include "include/ext2_block.h"
 #include "include/ext2_inode.h"
 #include "include/ext2_dir.h"

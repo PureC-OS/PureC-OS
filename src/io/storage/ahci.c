@@ -1,4 +1,5 @@
 #include <arch/arch.h>
+#include <uapi/drivers/storage_types.h>
 #include "ahci.h"
 
 #include "block_device.h"

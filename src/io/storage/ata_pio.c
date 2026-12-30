@@ -1,4 +1,5 @@
 #include <arch/x86_64/include/portio.h>
+#include <uapi/drivers/storage_types.h>
 #include "ata_pio.h"
 #include "block_device.h"
 

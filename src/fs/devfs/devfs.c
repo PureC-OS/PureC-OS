@@ -1,7 +1,10 @@
 #include "../vfs/vfs_backends.h"
 #include "../vfs/vfs_perm.h"
+#include <drivers/chardev.h>
 #include "../../io/storage/block_device.h"
-#include "../../io/storage/storage_types.h"
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
+#include <uapi/drivers/storage_types.h>
 #include "../../kernel/diagnostics/klog.h"
 #include "../../kernel/random/krandom.h"
 #include "../../lib/string.h"
@@ -14,7 +17,9 @@ enum devfs_kind {
   DEVFS_RANDOM,
   DEVFS_KMSG,
   DEVFS_BLOCK,
-  DEVFS_TTY
+  DEVFS_TTY,
+  DEVFS_DEVICE,
+  DEVFS_DIRECTORY
 };
 
 struct devfs_node {
@@ -56,6 +61,46 @@ static const struct devfs_node *find_char_node(const char *name) {
   return 0;
 }
 
+/* Папок в devfs нет, они получаются из путей устройств: раз есть "dri/card0",
+ * значит, есть и папка "dri". */
+static bool is_device_directory(const char *name) {
+  size_t length = strlen(name);
+  for (const struct chardev *device = chardev_first(); device;
+       device = device->next)
+    if (strncmp(device->path, name, length) == 0 && device->path[length] == '/')
+      return true;
+  return false;
+}
+
+/* Имя очередного устройства в папке path. В корне вместо "dri/card0" отдаёт
+ * "dri", повторы пропускает. */
+static const struct chardev *next_device(const struct chardev *device,
+                                         const char *path, char *name,
+                                         uint32_t capacity, bool *directory) {
+  const char *folder = path + 1;
+  size_t skip = *folder ? strlen(folder) + 1 : 0;
+  for (; device; device = device->next) {
+    if (skip && (strncmp(device->path, folder, skip - 1) != 0 ||
+                 device->path[skip - 1] != '/'))
+      continue;
+    const char *rest = device->path + skip;
+    uint32_t length = 0;
+    while (rest[length] && rest[length] != '/' && length + 1 < capacity) {
+      name[length] = rest[length];
+      length++;
+    }
+    name[length] = '\0';
+    *directory = rest[length] == '/';
+    bool repeated = false;
+    for (const struct chardev *seen = chardev_first();
+         *directory && seen != device && !repeated; seen = seen->next)
+      repeated = strncmp(seen->path, device->path, skip + length + 1) == 0;
+    if (!repeated)
+      return device;
+  }
+  return 0;
+}
+
 static int32_t lookup(const char *path, enum devfs_kind *kind,
                       struct storage_device_info *block) {
   if (!path || path[0] != '/' || !path[1])
@@ -63,6 +108,14 @@ static int32_t lookup(const char *path, enum devfs_kind *kind,
   const struct devfs_node *node = find_char_node(path + 1);
   if (node) {
     *kind = node->kind;
+    return 0;
+  }
+  if (chardev_find(path + 1)) {
+    *kind = DEVFS_DEVICE;
+    return 0;
+  }
+  if (is_device_directory(path + 1)) {
+    *kind = DEVFS_DIRECTORY;
     return 0;
   }
   for (const char *cursor = path + 1; *cursor; cursor++)
@@ -87,6 +140,11 @@ static int32_t devfs_open(void *context, const char *path) {
   int32_t status = lookup(path, &kind, &block);
   if (status < 0)
     return status;
+  /* Сами устройства открывает fd_open(), сюда попадают только обходные пути. */
+  if (kind == DEVFS_DEVICE)
+    return FS_ERROR_UNSUPPORTED;
+  if (kind == DEVFS_DIRECTORY)
+    return FS_ERROR_NOT_FILE;
   uint32_t slot = 0;
   while (slot < file_capacity && files[slot])
     slot++;
@@ -194,6 +252,8 @@ static int32_t devfs_read(void *context, int32_t descriptor, void *buffer,
   case DEVFS_BLOCK:
     return block_read(file, bytes, count);
   case DEVFS_TTY:
+  case DEVFS_DEVICE:
+  case DEVFS_DIRECTORY:
     return FS_ERROR_UNSUPPORTED;
   }
   return FS_ERROR_INVALID;
@@ -244,7 +304,7 @@ static int32_t devfs_stat(void *context, const char *path,
   int32_t status = lookup(path, &kind, &block);
   if (status < 0)
     return status;
-  out->is_directory = 0;
+  out->is_directory = kind == DEVFS_DIRECTORY;
   if (kind == DEVFS_BLOCK) {
     out->size = block.sector_count * (block.sector_size ? block.sector_size : 512);
     out->reserved = FS_NODE_BLOCK_DEVICE;
@@ -271,9 +331,23 @@ static int32_t devfs_list(void *context, const char *path,
                           struct fs_directory_entry *entries,
                           uint32_t capacity) {
   (void)context;
-  if (strcmp(path, "/") != 0)
+  bool root = strcmp(path, "/") == 0;
+  if (!root && !is_device_directory(path + 1))
     return FS_ERROR_NOT_DIR;
   uint32_t count = 0;
+  bool directory;
+  for (const struct chardev *device = chardev_first(); count < capacity;
+       device = device->next, count++) {
+    device = next_device(device, path, entries[count].name, FS_DIRECTORY_NAME_CAPACITY,
+                         &directory);
+    if (!device)
+      break;
+    entries[count].size = 0;
+    entries[count].attributes =
+        directory ? FS_ATTRIBUTE_DIRECTORY : FS_ATTRIBUTE_CHAR_DEVICE;
+  }
+  if (!root)
+    return (int32_t)count;
   for (uint32_t i = 0; i < CHAR_NODE_COUNT && count < capacity; i++, count++) {
     strncpy(entries[count].name, char_nodes[i].name,
             FS_DIRECTORY_NAME_CAPACITY - 1);
@@ -299,9 +373,23 @@ static int32_t devfs_list_long(void *context, const char *path,
                                struct fs_directory_entry_long *entries,
                                uint32_t capacity) {
   (void)context;
-  if (strcmp(path, "/") != 0)
+  bool root = strcmp(path, "/") == 0;
+  if (!root && !is_device_directory(path + 1))
     return FS_ERROR_NOT_DIR;
   uint32_t count = 0;
+  bool directory;
+  for (const struct chardev *device = chardev_first(); count < capacity;
+       device = device->next, count++) {
+    device = next_device(device, path, entries[count].name, FS_LONG_NAME_CAPACITY,
+                         &directory);
+    if (!device)
+      break;
+    entries[count].size = 0;
+    entries[count].attributes =
+        directory ? FS_ATTRIBUTE_DIRECTORY : FS_ATTRIBUTE_CHAR_DEVICE;
+  }
+  if (!root)
+    return (int32_t)count;
   for (uint32_t i = 0; i < CHAR_NODE_COUNT && count < capacity; i++, count++) {
     strncpy(entries[count].name, char_nodes[i].name, FS_LONG_NAME_CAPACITY - 1);
     entries[count].name[FS_LONG_NAME_CAPACITY - 1] = '\0';
@@ -355,7 +443,10 @@ static int32_t devfs_write_file(void *context, const char *path,
   case DEVFS_BLOCK:
     return FS_ERROR_READ_ONLY;
   case DEVFS_TTY:
+  case DEVFS_DEVICE:
     return FS_ERROR_UNSUPPORTED;
+  case DEVFS_DIRECTORY:
+    return FS_ERROR_NOT_FILE;
   }
   return FS_ERROR_INVALID;
 }
@@ -389,6 +480,12 @@ static int32_t devfs_get_meta(void *context, const char *path,
     break;
   case DEVFS_TTY:
     out->mode = 0620u;
+    break;
+  case DEVFS_DEVICE:
+    out->mode = 0660u;
+    break;
+  case DEVFS_DIRECTORY:
+    out->mode = 0755u;
     break;
   }
   return 0;

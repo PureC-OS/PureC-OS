@@ -4,7 +4,7 @@
 #include "scheduler.h"
 #include "signal.h"
 #include "../sync/spinlock.h"
-#include "../syscall/syscall.h"
+#include <uapi/kernel/errno.h>
 #include <stdbool.h>
 
 #define FUTEX_WAKE_BATCH 32

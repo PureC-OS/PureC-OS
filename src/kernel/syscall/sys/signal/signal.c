@@ -1,4 +1,7 @@
 #include <lib/string.h>
+#include <kernel/syscall/syscall.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/signal.h>
 #include <kernel/process/signal.h>
 #include <kernel/time/itimer.h>
 #include "../common.h"

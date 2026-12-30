@@ -1,6 +1,8 @@
 #include "video.h"
 #include "gop/include/gop.h"
 #include "svga.h"
+#include "svga3d.h"
+#include <uapi/kernel/errno.h>
 #include "vbe.h"
 #include "../mouse/ps2_mouse.h"
 #include "../../kernel/diagnostics/klog.h"
@@ -8,7 +10,9 @@
 extern int boot_video_pref_get(void);
 
 static const struct video_driver *const drivers[] = {
+#ifdef CONFIG_VMSVGA
     &svga_video_driver,
+#endif
 };
 
 static const struct video_driver *active;
@@ -62,6 +66,26 @@ void video_init(void) {
   pick_driver(boot_video_pref_get());
   if (gop_is_available() && gop_get_width() && gop_get_height())
     mouse_set_bounds((int32_t)gop_get_width(), (int32_t)gop_get_height());
+}
+
+int32_t video_set_mode(uint32_t width, uint32_t height) {
+  if (width < 640 || width > 7680 || height < 400 || height > 4320)
+    return -KERR_INVAL;
+  if (!svga_is_available())
+    return -KERR_NODEV;
+  uint32_t actual_w = 0, actual_h = 0;
+  bool was3d = svga3d_active();
+  svga3d_screen_teardown();
+  if (!svga_set_mode(width, height, &actual_w, &actual_h))
+    return -KERR_INVAL;
+  void *front3d = was3d ? svga3d_screen_setup(actual_w, actual_h) : 0;
+  bool applied = front3d ? gop_apply_live(front3d, actual_w, actual_h, actual_w, 32)
+                         : gop_apply_live(svga_fb_virt(), actual_w, actual_h, svga_pitch_pixels(), 32);
+  if (!applied)
+    return -KERR_NODEV;
+  mouse_set_bounds((int32_t)actual_w, (int32_t)actual_h);
+  klogf(KLOG_OK, "display: mode %ux%u", actual_w, actual_h);
+  return 0;
 }
 
 bool video_has_driver(void) { return active != 0; }

@@ -1,0 +1,22 @@
+obj-y += net/wifi/wifi.c \
+	net/wifi/wpa.c \
+	net/core/net_device.c \
+	net/core/ring.c \
+	net/link/ethernet.c \
+	net/link/arp.c \
+	net/network/ipv4.c \
+	net/transport/udp.c \
+	net/transport/udp_endpoint.c \
+	net/core/loopback.c \
+	net/transport/tcp.c \
+	net/name/dns.c \
+	net/config/dhcp.c \
+	net/diagnostics/icmp.c \
+	net/api/ping.c \
+	net/api/socket.c \
+	net/api/sockstat.c \
+	net/core/net_service.c
+
+obj-$(CONFIG_WLAN_80211) += net/802.11/frame.c \
+	net/802.11/mlme.c \
+	net/802.11/data.c

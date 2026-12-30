@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <uapi/fs/stat.h>
 #include <stdint.h>
 
 struct process;

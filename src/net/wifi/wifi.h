@@ -1,8 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-#include "../core/net_device.h"
-#include "../../kernel/syscall/syscall.h"
+#include <net/netdev.h>
 
 #ifndef WIFI_SSID_MAX
 #define WIFI_SSID_MAX 32
@@ -65,12 +64,8 @@ struct wifi_ops {
     bool (*is_connected)(void *context);
 };
 
-struct wifi_device;
-
 void wifi_system_init(void);
 bool wifi_device_register(struct net_device *net_device, const struct wifi_ops *ops, void *context, const char *name);
-struct wifi_device *wifi_get_default(void);
-struct net_device *wifi_get_net_device(struct wifi_device *wdev);
 
 bool wifi_trigger_scan(void);
 uint32_t wifi_get_scan_results(struct wifi_network *out, uint32_t capacity);
@@ -79,7 +74,6 @@ bool wifi_disconnect(void);
 bool wifi_get_status(struct wifi_status *out);
 void wifi_poll(uint64_t now_ms);
 bool wifi_has_device(void);
-const char *wifi_state_name(uint32_t state);
 const char *wifi_security_name(uint8_t sec);
 
 bool wifi_report_scan_result(const struct wifi_network *net);

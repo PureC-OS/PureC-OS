@@ -1,4 +1,5 @@
 #include <kernel/process/process.h>
+#include <uapi/kernel/syscall_nr.h>
 #include <kernel/syscall/syscall.h>
 #include <kernel/syscall/syscall_table.h>
 #include <drivers/serial/serial.h>

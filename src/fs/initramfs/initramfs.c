@@ -1,4 +1,5 @@
 #include "initramfs.h"
+#include <uapi/fs/fs_types.h>
 #include <arch/x86_64/boot/install_source.h>
 #include "../../kernel/diagnostics/klog.h"
 #include "../../lib/string.h"

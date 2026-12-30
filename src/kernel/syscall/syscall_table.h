@@ -224,3 +224,4 @@ long sys_getitimer(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_root_retry(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_signalfd(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 long sys_flock(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+long sys_ioctl(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);

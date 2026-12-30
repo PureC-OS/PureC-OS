@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <uapi/kernel/monitor.h>
 #include <stdint.h>
 
 #define PROCESS_FD_COUNT 1024

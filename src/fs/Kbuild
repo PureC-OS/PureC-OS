@@ -1,0 +1,14 @@
+obj-y += fs/vfs/vfs.c fs/vfs/vfs_path.c fs/vfs/vfs_alias.c fs/vfs/vfs_perm.c \
+	fs/vfs/vfs_mount.c fs/vfs/vfs_backends.c fs/vfs/fs_registry.c fs/vfs/rootfs.c
+obj-$(CONFIG_DEVFS) += fs/devfs/devfs.c
+obj-$(CONFIG_PROC_FS) += fs/procfs/procfs.c
+obj-$(CONFIG_SYSFS) += fs/sysfs/sysfs.c
+obj-$(CONFIG_TMPFS) += fs/tmpfs/tmpfs.c
+obj-$(CONFIG_INITRAMFS) += fs/initramfs/initramfs.c
+
+kmod-$(CONFIG_EXT2_FS) += ext2
+ext2-y := $(addprefix fs/ext/ext2/,block.c bcache.c super.c inode.c dir.c file.c \
+	format.c meta.c ext2.c debug.c vfs_ops.c ext2_module.c)
+
+kmod-$(CONFIG_FAT32_FS) += fat32
+fat32-y := fs/fat/fat32/fat32.c fs/fat/fat32/fat32_mount.c

@@ -1,4 +1,8 @@
 #include <kernel/tty/vtcon.h>
+#include <kernel/syscall/syscall.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
 #include <drivers/serial/serial.h>
 #include <fs/vfs/vfs.h>
 #include <fs/vfs/vfs_path.h>

@@ -1,4 +1,5 @@
 #include <kernel/process/process.h>
+#include <kernel/syscall/syscall.h>
 #include <kernel/process/scheduler.h>
 #include <kernel/sync/sleeplock.h>
 #include "common.h"

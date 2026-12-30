@@ -1,12 +1,13 @@
 #include "udp_endpoint.h"
-#include "../core/net_device.h"
+#include <net/netdev.h>
 #include "../network/ipv4.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../kernel/process/scheduler.h"
 #include "../../kernel/process/signal.h"
 #include "../../kernel/sync/spinlock.h"
 #include "../../kernel/sync/waitqueue.h"
-#include "../../kernel/syscall/syscall.h"
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/fd.h>
 #include "../../lib/string.h"
 #include "../../mm/pmm.h"
 

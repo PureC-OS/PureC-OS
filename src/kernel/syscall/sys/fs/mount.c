@@ -1,4 +1,6 @@
 #include <fs/vfs/vfs.h>
+#include <kernel/syscall/syscall.h>
+#include <uapi/kernel/errno.h>
 #include <fs/vfs/vfs_path.h>
 #include <fs/vfs/rootfs.h>
 #include <lib/string.h>

@@ -1,4 +1,5 @@
 #include "../../fs/vfs/vfs.h"
+#include <uapi/fs/stat.h>
 #include "../../fs/vfs/rootfs.h"
 #include <acpi/acpi.h>
 #include "../../drivers/net/iwx/iwx.h"
@@ -7,7 +8,6 @@
 #include "../../drivers/input/i2c_hid_touchpad/i2c_hid_touchpad.h"
 #include "../../drivers/serial/serial.h"
 #include "../../net/core/net_service.h"
-#include "../../net/tests/qemu_network_test.h"
 #include <arch/x86_64/boot/boot_options.h>
 #include "../diagnostics/klog_disk.h"
 #include "../diagnostics/boot_diag.h"
@@ -86,14 +86,6 @@ void init_process_start(void)
   // вот опять нахуй тут if ну похуй
   if (net_pid < 0)
     klog(KLOG_WARN, "net: failed create service process");
-  if (qemu_network_test_requested())
-  {
-    int t = scheduler_create_thread(qemu_network_test_thread, 0, "qemu-net-test", 3, -1);
-    if (t < 0)
-      klog(KLOG_ERROR, "[NETTEST] RESULT FAIL stage=thread status=-1");
-    else
-      scheduler_set_qos(t, SCHED_QOS_BACKGROUND);
-  }
   swap_daemon_start();
   klog(KLOG_OK, "init threads created, starting scheduler");
   serial_write_string("[SCHED] start\n");

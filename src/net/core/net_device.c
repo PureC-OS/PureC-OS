@@ -1,6 +1,7 @@
 #include <arch/arch.h>
-#include "net_device.h"
+#include <net/netdev.h>
 #include "../../lib/string.h"
+#include "../../lib/format.h"
 #include "../../mm/kmalloc.h"
 
 /* RX-очередь без потолка: раньше было кольцо на 16 кадров при бюджете опроса 32,
@@ -22,6 +23,7 @@ struct net_rx_queue {
 static struct net_device *devices[NET_DEVICE_MAX_COUNT];
 static struct net_rx_queue rx_queues[NET_DEVICE_MAX_COUNT];
 static uint32_t device_count;
+static uint32_t ethernet_count;
 
 static void queue_lock(struct net_rx_queue *queue){
     while(__atomic_test_and_set(&queue->locked,__ATOMIC_ACQUIRE))
@@ -43,6 +45,7 @@ void net_device_registry_init(void){
     memset(devices,0,sizeof(devices));
     memset(rx_queues,0,sizeof(rx_queues));
     device_count=0;
+    ethernet_count=0;
 }
 
 bool net_device_register(struct net_device *device){
@@ -53,6 +56,37 @@ bool net_device_register(struct net_device *device){
         device->mtu=NET_ETHERNET_MTU;
     devices[device_count++]=device;
     device->registered=true;
+    return true;
+}
+
+static bool mac_is_valid(const uint8_t mac[6]){
+    uint8_t any=0, all=0xFF;
+    for(uint32_t index=0;index<6;index++){
+        any|=mac[index];
+        all&=mac[index];
+    }
+    /* Младший бит первого байта значит "групповой", у живой карты его нет. */
+    return any && all!=0xFF && !(mac[0]&1U);
+}
+
+bool netdev_register(struct device *parent, struct net_device *device){
+    const uint8_t *mac=device->mac;
+    if(!mac_is_valid(mac)){
+        dev_err(parent,"invalid MAC address");
+        return false;
+    }
+    kformat(device->name,sizeof(device->name),"eth%u",ethernet_count);
+    device->serialize_tx=true;
+    device->cached_link_up=device->ops->link_up
+        && device->ops->link_up(device->driver_context);
+    if(!net_device_register(device)){
+        dev_err(parent,"cannot register %s",device->name);
+        return false;
+    }
+    ethernet_count++;
+    klogf(KLOG_OK,"%s: %s %02x:%02x:%02x:%02x:%02x:%02x link=%s",
+          parent->name,device->name,mac[0],mac[1],mac[2],mac[3],mac[4],mac[5],
+          device->cached_link_up?"up":"down");
     return true;
 }
 
@@ -69,7 +103,15 @@ bool net_device_transmit(struct net_device *device,
         if(device) device->stats.tx_dropped++;
         return false;
     }
-    if(!device->ops->transmit(device->driver_context,frame,length)){
+    bool sent;
+    if(device->serialize_tx){
+        uint64_t flags=spin_lock_irqsave(&device->tx_lock);
+        sent=device->ops->transmit(device->driver_context,frame,length);
+        spin_unlock_irqrestore(&device->tx_lock,flags);
+    } else {
+        sent=device->ops->transmit(device->driver_context,frame,length);
+    }
+    if(!sent){
         device->stats.tx_dropped++;
         return false;
     }

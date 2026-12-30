@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
-#include "../../kernel/syscall/syscall.h"
+#include <uapi/drivers/power.h>
 
 void power_init(void);
 void power_reboot(void);

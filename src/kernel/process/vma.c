@@ -4,7 +4,7 @@
 #include "../../mm/pmm.h"
 #include "../../mm/shm.h"
 #include "../sync/spinlock.h"
-#include "../syscall/syscall.h"
+#include <uapi/kernel/errno.h>
 
 struct vma_entry
 {

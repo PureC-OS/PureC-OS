@@ -1,4 +1,6 @@
 #include <arch/arch.h>
+#include <kernel/syscall/syscall.h>
+#include <uapi/fs/ext2.h>
 #include <drivers/audio/audio.h>
 #include <io/storage/block_device.h>
 #include <io/storage/storage_probe.h>

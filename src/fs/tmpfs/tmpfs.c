@@ -1,4 +1,6 @@
 #include "../vfs/vfs_backends.h"
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
 #include "../../lib/string.h"
 #include "../vfs/vfs_path.h"
 #include "../../mm/kmalloc.h"

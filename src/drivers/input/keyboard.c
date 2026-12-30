@@ -1,4 +1,6 @@
 #include <arch/x86_64/include/portio.h>
+#include <uapi/drivers/key_event.h>
+#include <uapi/drivers/keyboard.h>
 #include <arch/arch.h>
 #include "keyboard.h"
 #include "hid_keymap.h"

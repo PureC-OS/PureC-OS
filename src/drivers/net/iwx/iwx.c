@@ -25,6 +25,7 @@
  */
 
 #include <arch/arch.h>
+#include <uapi/net/wifi.h>
 #include "iwx_compat.h"
 #include "iwx.h"
 
@@ -41,8 +42,8 @@
 #include "kernel/random/krandom.h"
 #include "net/wifi/wpa.h"
 #include "lib/string.h"
-#include "net/802.11/include/802.h"
-#include "net/core/net_device.h"
+#include <net/ieee80211.h>
+#include <net/netdev.h>
 #include "net/wifi/wifi.h"
 #include "fs/vfs/vfs.h"
 #include "kernel/module/firmware.h"

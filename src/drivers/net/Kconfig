@@ -1,0 +1,38 @@
+menu "Network adapters"
+
+config E1000_CORE
+	bool
+
+config E1000
+	bool "Intel 82540EM (e1000)"
+	default y
+	select E1000_CORE
+	help
+	  Default network adapter in VirtualBox and QEMU.
+
+config E1000_82543GC
+	bool "Intel 82543GC and 82544GC"
+	default y
+	select E1000_CORE
+	help
+	  Intel PRO/1000 T Server, also available in VirtualBox.
+
+config PCNET
+	bool "AMD PCnet Am79C970A"
+	default y
+	help
+	  Old AMD adapter, available in VirtualBox and QEMU.
+
+config ATH9K
+	bool "Atheros AR9285 Wi-Fi"
+	default y
+	select WLAN_80211
+
+config IWX
+	bool "Intel AX201 Wi-Fi (iwx)"
+	default y
+	select WLAN_80211
+	help
+	  Needs the Intel firmware file at run time.
+
+endmenu

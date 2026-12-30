@@ -1,4 +1,12 @@
 #include <arch/arch.h>
+#include <kernel/syscall/syscall.h>
+#include <uapi/drivers/disk.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/fs/ext2.h>
+#include <uapi/kernel/install.h>
+#include <uapi/kernel/klog.h>
+#include <uapi/kernel/monitor.h>
+#include <uapi/drivers/storage_types.h>
 #include <io/io_sched.h>
 #include <io/storage/block_device.h>
 #include <io/storage/storage_probe.h>

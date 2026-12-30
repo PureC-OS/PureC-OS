@@ -1,4 +1,7 @@
 #include <kernel/ipc/pty.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/drivers/key_event.h>
+#include <uapi/kernel/tty.h>
 #include <kernel/tty/vtcon.h>
 #include <drivers/input/keyboard.h>
 #include <drivers/mouse/ps2_mouse.h>

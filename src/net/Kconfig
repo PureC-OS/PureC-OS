@@ -1,0 +1,2 @@
+config WLAN_80211
+	bool

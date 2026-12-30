@@ -1,4 +1,8 @@
+#include <drivers/chardev.h>
 #include <lib/string.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/fd.h>
+#include <uapi/mm/mman.h>
 #include <mm/pmm.h>
 #include <mm/shm.h>
 #include <kernel/process/process.h>
@@ -43,10 +47,24 @@ long sys_mmap(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
     int32_t object = fd_object((int32_t)request.fd);
     if (object < 0)
       return -KERR_BADF;
-    shm = ofd_shm_id(object);
-    if (shm < 0)
-      return -KERR_NODEV;
-    shm_ref(shm);
+    int32_t device = ofd_device_hold(object);
+    if (device >= 0)
+    {
+      uint64_t page;
+      int32_t status = chardev_map(device, request.offset, request.length,
+                                   &shm, &page);
+      ofd_release(object);
+      if (status < 0)
+        return status;
+      request.offset = page * PMM_PAGE_SIZE;
+    }
+    else
+    {
+      shm = ofd_shm_id(object);
+      if (shm < 0)
+        return -KERR_NODEV;
+      shm_ref(shm);
+    }
   }
   int64_t mapped = process_mmap_shared(request.address, request.length,
                                        request.prot, request.flags, shm,

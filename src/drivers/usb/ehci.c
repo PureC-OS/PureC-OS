@@ -8,7 +8,8 @@
 #include "../../mm/vmm.h"
 #include "../../lib/string.h"
 #include "../../io/storage/block_device.h"
-#include "../../kernel/syscall/syscall.h"
+#include <uapi/drivers/disk.h>
+#include <uapi/drivers/storage_types.h>
 
 #define EHCI_DEVICE_LIMIT 4
 #define EHCI_TIMEOUT 50000000U

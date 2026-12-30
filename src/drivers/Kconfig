@@ -1,0 +1,11 @@
+menu "Device drivers"
+
+source "$(srctree)/src/drivers/net/Kconfig"
+source "$(srctree)/src/drivers/usb/Kconfig"
+source "$(srctree)/src/drivers/input/Kconfig"
+source "$(srctree)/src/drivers/audio/Kconfig"
+source "$(srctree)/src/drivers/display/Kconfig"
+source "$(srctree)/src/drivers/drm/Kconfig"
+source "$(srctree)/src/drivers/random/Kconfig"
+
+endmenu

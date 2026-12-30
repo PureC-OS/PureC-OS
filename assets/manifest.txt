@@ -62,16 +62,12 @@
 /etc/issue /etc/issue - 0 rootfs/etc/issue
 
 # --- kernel modules (versioned: @KVER@ expands to KERNEL_VERSION from src/kernel/kconfig) ---
-/lib/modules/@KVER@/e1000.so /lib/modules/@KVER@/e1000.so - 0 bin/modules/e1000.so
-/lib/modules/@KVER@/e1000_82543gc.so /lib/modules/@KVER@/e1000_82543gc.so - 0 bin/modules/e1000_82543gc.so
-/lib/modules/@KVER@/pcnet_am79c970a.so /lib/modules/@KVER@/pcnet_am79c970a.so - 0 bin/modules/pcnet_am79c970a.so
-/lib/modules/@KVER@/ar9285.so /lib/modules/@KVER@/ar9285.so - 0 bin/modules/ar9285.so
-/lib/modules/@KVER@/ahci.so /lib/modules/@KVER@/ahci.so - 1 bin/modules/ahci.so
-/lib/modules/@KVER@/ata.so /lib/modules/@KVER@/ata.so - 1 bin/modules/ata.so
-/lib/modules/@KVER@/xhci.so /lib/modules/@KVER@/xhci.so - 1 bin/modules/xhci.so
-/lib/modules/@KVER@/ehci.so /lib/modules/@KVER@/ehci.so - 1 bin/modules/ehci.so
-/lib/modules/@KVER@/ext2.so /lib/modules/@KVER@/ext2.so - 1 bin/modules/ext2.so
-/lib/modules/@KVER@/fat32.so /lib/modules/@KVER@/fat32.so - 1 bin/modules/fat32.so
+/lib/modules/@KVER@/ahci.so /lib/modules/@KVER@/ahci.so - 0 bin/modules/ahci.so
+/lib/modules/@KVER@/ata.so /lib/modules/@KVER@/ata.so - 0 bin/modules/ata.so
+/lib/modules/@KVER@/xhci.so /lib/modules/@KVER@/xhci.so - 0 bin/modules/xhci.so
+/lib/modules/@KVER@/ehci.so /lib/modules/@KVER@/ehci.so - 0 bin/modules/ehci.so
+/lib/modules/@KVER@/ext2.so /lib/modules/@KVER@/ext2.so - 0 bin/modules/ext2.so
+/lib/modules/@KVER@/fat32.so /lib/modules/@KVER@/fat32.so - 0 bin/modules/fat32.so
 /lib/modules/@KVER@/random.so /lib/modules/@KVER@/random.so - 0 bin/modules/random.so
 
 # --- firmware ---

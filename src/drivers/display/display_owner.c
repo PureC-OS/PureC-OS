@@ -4,7 +4,9 @@
 #include "../mouse/ps2_mouse.h"
 #include "../../kernel/diagnostics/klog.h"
 #include "../../kernel/ipc/inputdev.h"
-#include "../../kernel/syscall/syscall.h"
+#include <uapi/kernel/errno.h>
+#include <uapi/drivers/input.h>
+#include <uapi/drivers/key_event.h>
 #include "../../kernel/tty/vtcon.h"
 #include "../../lib/string.h"
 

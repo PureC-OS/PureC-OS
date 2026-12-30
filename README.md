@@ -233,7 +233,7 @@ python purec.py
 
 ## Project layout
 
-- `src/`: kernel (`src/kernel`), drivers (`src/drivers`), storage and file systems (`src/io`, `src/fs`), network stack (`src/net`), C library (`programs/PureC-OS-Core-Programs/libc`), and Ring-3 core programs (`programs/PureC-OS-Core-Programs`: `init`, `getty`, `sh`, `installer`, `netd`, `dhcpc`, `resolved`, `ntpd`, the `utils` set, and others)
+- `src/`: kernel (`src/kernel`), drivers (`src/drivers`), storage and file systems (`src/io`, `src/fs`), network stack (`src/net`), C library (`PureC-LibC`), and Ring-3 core programs (`programs/PureC-OS-Core-Programs`: `init`, `getty`, `sh`, `installer`, `netd`, `dhcpc`, `resolved`, `ntpd`, the `utils` set, and others)
 - `mk/`: kernel build (`main.mk`, `toolchain.mk`, `kernel-package.mk`), code generators (syscall table, ksyms, VT font, ath9k), asset generation (`gen_assets.py`) and the package tools (`mkpkg`, `pkgsign`, `mkrepo`)
 - `rootfs/`: `/etc` seed files installed by the installer
 - `assets/`: install manifest (`manifest.txt`), man pages and fonts

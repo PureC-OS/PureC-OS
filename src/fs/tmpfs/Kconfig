@@ -1,3 +1,2 @@
-# tmpfs: RAM filesystem for /tmp, /run and the live /var, /home, /root.
-# y = built into the kernel (vfs.c needs it, n is not supported yet).
-CONFIG_TMPFS=y
+config TMPFS
+	def_bool y

@@ -10,7 +10,7 @@ ISO_ROOT            := $(BIN_DIR)/iso_root
 ISO_IMAGE           := $(BIN_DIR)/purec_limine.iso
 LIMINE_CONFIG       := $(BIN_DIR)/staged/limine.conf
 
-LIBC_DIR            := $(ROOT_DIR)/programs/PureC-OS-Core-Programs/libc
+LIBC_DIR            := $(ROOT_DIR)/PureC-LibC
 CRYPT_DIR           := $(ROOT_DIR)/libxcrypt
 ACPI_DIR            := $(ROOT_DIR)/acpi
 CRYPT_BUILD         ?= $(CRYPT_DIR)/build
@@ -28,17 +28,26 @@ SYSCALL_TBL := $(ROOT_DIR)/src/arch/$(ARCH)/entry/syscalls/syscall_64.tbl
 
 syscalls:
 	python3 mk/syscalltbl.py $(SYSCALL_TBL) \
-		--nr src/kernel/syscall/syscall_nr.h \
-		--nr $(LIBC_DIR)/include/purec/abi/syscall_nr.h \
+		--nr include/uapi/kernel/syscall_nr.h \
 		--proto src/kernel/syscall/syscall_table.h \
 		--table src/arch/$(ARCH)/entry/syscall_table.c
 
+headers: syscalls
+	@sh mk/headers.sh install include/uapi $(LIBC_DIR)/include/purec/abi
+
 check-abi: syscalls
-	@sh mk/check-abi.sh
+	@sh mk/headers.sh check include/uapi $(LIBC_DIR)/include/purec/abi
 
-.PHONY: check-abi syscalls
+.PHONY: headers check-abi syscalls
 
-libraries:
+KCONFIG_CONFIG ?= $(ROOT_DIR)/.config
+
+menuconfig defconfig olddefconfig:
+	@python3 mk/kconfig/kconfig.py $@ --root "$(ROOT_DIR)" --config "$(KCONFIG_CONFIG)"
+
+.PHONY: menuconfig defconfig olddefconfig
+
+libraries: headers
 	$(MAKE) -C $(LIBC_DIR)
 	$(MAKE) -C src/libfs
 
@@ -67,19 +76,12 @@ kernel:
 	  { echo "ERROR: acpi/ not found. Run: ./purec.py setup"; exit 1; }
 	$(MAKE) -C src/io
 	$(MAKE) -C src/kernel
-	$(MAKE) -C src/fs
-	$(MAKE) -C src/io/storage module
-	$(MAKE) -C src/drivers/usb module
-	$(MAKE) -C src/drivers/net/e1000    module
-	$(MAKE) -C src/drivers/net/82543gc  module
-	$(MAKE) -C src/drivers/net/pcnet    module
-	$(MAKE) -C src/drivers/net/ath9k    module
+	$(MAKE) -f mk/kmod.mk
 	$(MAKE) -C $(CRYPT_DIR)             module BUILD=$(CRYPT_BUILD)
 	$(MAKE) -C $(CRYPT_DIR)             BIN_DIR=$(BIN_DIR) BUILD=$(CRYPT_BUILD)
 	@mkdir -p $(BIN_DIR)/lib
 	cp $(CRYPT_BUILD)/libpurecrypt.a $(BIN_DIR)/lib/libpurecrypt.a
 	$(MAKE) -C $(ACPI_DIR)              module BUILD=$(ACPI_BUILD)
-	$(MAKE) -C src/drivers/random       module
 endif
 
 ISO_KERNEL_VERSION := $(shell sed -n 's/^KERNEL_VERSION=//p' $(ROOT_DIR)/src/kernel/kconfig)
@@ -102,18 +104,18 @@ iso: kernel programs stage
 		"$(ISO_ROOT)/bin/program" "$(ISO_ROOT)/lib/modules/$(ISO_KERNEL_VERSION)" \
 		"$(ISO_ROOT)/lib/firmware"; \
 	command -v python3 >/dev/null || { echo "python3 required (mk/gen_assets.py)" >&2; exit 1; }; \
-	python3 "$(ROOT_DIR)/mk/gen_assets.py" --root "$(ROOT_DIR)" --iso "$(ISO_ROOT)" --staged "$(BIN_DIR)/staged" --modules "$(BIN_DIR)/modules" --stage "$(BIN_DIR)/stage"; \
+	python3 "$(ROOT_DIR)/mk/gen_assets.py" --root "$(ROOT_DIR)" --iso "$(ISO_ROOT)" --staged "$(BIN_DIR)/staged" --modules "$(BIN_DIR)/modules" --module-list "$(BIN_DIR)/config/modules.list" --stage "$(BIN_DIR)/stage"; \
 	cp "$(KERNEL_DIR)/kernel-limine.elf"    "$(ISO_ROOT)/boot/kernel.elf"; \
 	cp "$(KERNEL_DIR)/kernel-fallback.elf"  "$(ISO_ROOT)/boot/kernel-fallback.elf"; \
 	[ -f "$(KERNEL_DIR)/kernel.map" ] && cp "$(KERNEL_DIR)/kernel.map" "$(ISO_ROOT)/boot/kernel.map" || true; \
-	for mod in ext2 crypt acpi random e1000 e1000_82543gc pcnet_am79c970a ar9285; do \
+	for mod in crypt acpi; do \
 		for ext in elf ko; do \
 			f="$(BIN_DIR)/modules/$$mod.$$ext"; \
 			[ -f "$$f" ] && cp "$$f" "$(ISO_ROOT)/lib/modules/$$mod.$$ext" || true; \
 		done; \
 	done; \
-	for f in "$(BIN_DIR)"/modules/*.so; do \
-		[ -f "$$f" ] && cp "$$f" "$(ISO_ROOT)/lib/modules/$(ISO_KERNEL_VERSION)/" || true; \
+	for mod in $$(cat "$(BIN_DIR)/config/modules.list"); do \
+		cp "$(BIN_DIR)/modules/$$mod.so" "$(ISO_ROOT)/lib/modules/$(ISO_KERNEL_VERSION)/"; \
 	done; \
 	cp "$$limine_share/$(ARCH_EFI_NAME)"              "$(ISO_ROOT)/EFI/BOOT/$(ARCH_EFI_NAME)"; \
 	sh "$(ROOT_DIR)/mk/make_esp_image.sh" "$(ISO_ROOT)" "$(ISO_ROOT)/boot/esp.img"; \
@@ -146,12 +148,16 @@ clean:
 help:
 	@echo ""
 	@echo "  make                build kernel + core programs + ISO"
+	@echo "  make menuconfig     choose drivers and kernel options (.config)"
+	@echo "  make defconfig      write .config with the default options"
+	@echo "  make olddefconfig   update .config after new options appear"
 	@echo "  make kernel         build the kernel, drivers and modules"
 	@echo "  make libraries      build libc and libfs"
 	@echo "  make programs       build the core command line programs"
 	@echo "  make stage          lay out the core root file system in bin/stage"
 	@echo "  make iso            assemble the ISO image"
 	@echo "  make syscalls       regenerate the system call tables"
-	@echo "  make check-abi      check the system call ABI"
+	@echo "  make headers        copy the ABI headers (include/uapi) into libc"
+	@echo "  make check-abi      check that libc has the same ABI headers"
 	@echo "  make clean          remove build artefacts"
 	@echo ""

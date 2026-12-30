@@ -1,6 +1,6 @@
 #pragma once
 
-#include <kernel/syscall/syscall.h>
+#include <uapi/kernel/install.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

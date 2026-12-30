@@ -1,4 +1,5 @@
 #include "wifi.h"
+#include <uapi/net/wifi.h>
 #include "../../kernel/diagnostics/klog.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
@@ -71,11 +72,6 @@ bool wifi_device_register(struct net_device *net_device, const struct wifi_ops *
     return false;
 }
 
-struct wifi_device *wifi_get_default(void){ return (struct wifi_device*)mgr.active; }
-struct net_device *wifi_get_net_device(struct wifi_device *wdev){
-    struct wifi_slot *s=(struct wifi_slot*)wdev;
-    return s ? s->net : NULL;
-}
 bool wifi_has_device(void){ return mgr.active != NULL; }
 
 static bool scan_seen[WIFI_SCAN_MAX];
@@ -389,16 +385,6 @@ void wifi_poll(uint64_t now_ms){
     }
 }
 
-const char *wifi_state_name(uint32_t state){
-    switch(state){
-        case WIFI_STATE_DISCONNECTED: return "Disconnected";
-        case WIFI_STATE_SCANNING: return "Scanning";
-        case WIFI_STATE_CONNECTING: return "Connecting";
-        case WIFI_STATE_CONNECTED: return "Connected";
-        case WIFI_STATE_FAILED: return "Failed";
-        default: return "Unknown";
-    }
-}
 const char *wifi_security_name(uint8_t sec){
     switch(sec){
         case WIFI_SECURITY_OPEN: return "Open";

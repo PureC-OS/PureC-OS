@@ -1,5 +1,6 @@
 ROOT_DIR ?= $(abspath ../..)
 include $(ROOT_DIR)/mk/toolchain.mk
+include $(ROOT_DIR)/mk/kconfig.mk
 
 OBJ_DIR := $(BIN_DIR)/obj/io
 IO_OBJECT := $(BIN_DIR)/io/io.o

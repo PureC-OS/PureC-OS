@@ -1,0 +1,7 @@
+config HW_RANDOM
+	tristate "Hash DRBG random generator"
+	depends on m
+	default m
+	help
+	  Built as random.so. Without it the kernel falls back to the
+	  simple built-in generator, which is not fit for keys.

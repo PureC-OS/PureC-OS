@@ -17,7 +17,8 @@
 #include "../postmortem/bugcheck.h"
 #include "../postmortem/region.h"
 #include "../diagnostics/klog.h"
-#include "../syscall/syscall.h"
+#include <uapi/kernel/syscall_nr.h>
+#include <kernel/syscall/syscall.h>
 #include "../process/process.h"
 #include "../random/krandom.h"
 #include "../time/wallclock.h"
@@ -33,6 +34,7 @@
 #include "../smp/smp.h"
 #include <arch/arch.h>
 #include "kernel.h"
+#include <kernel/init.h>
 #include <stdint.h>
 #include "init.h"
 
@@ -120,7 +122,10 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
   smp_start_all(smp_response_ptr);
   syscall_init();
   klog(KLOG_OK, "Syscall entry ready (syscall/sysret)");
-  (void)net_service_init();
+  bool net_ready = net_service_init();
+  drivers_init(); // Every built-in driver finds its hardware here
+  if (net_ready)
+    (void)net_service_start();
   const char *msg = "Hello from syscall (Limine)!\n";
   klog(KLOG_INFO, "Testing syscall WRITE...");
   do_syscall(SYS_WRITE, (uint64_t)msg, strlen(msg), 1, 0, 0);

@@ -39,7 +39,14 @@ def write_if_changed(path, text):
 
 
 def nr_header(entries):
-    out = ["#pragma once", ""]
+    out = ["// SPDX-License-Identifier: GPL-3.0-only",
+           "/*",
+           " * Copyright (C) 2026 pablaofficeal, PureC OS",
+           " *",
+           " * Номера системных вызовов. Файл пишет mk/syscalltbl.py из syscall_64.tbl,",
+           " * руками сюда не лезть: следующая сборка всё нахуй перезапишет.",
+           " */",
+           "#pragma once", ""]
     for e in entries:
         out.append("#define SYS_%s %d" % (e.name.upper(), e.nr))
     out.append("")
@@ -60,7 +67,7 @@ def proto_header(entries):
 
 
 def table_source(entries):
-    out = ['#include <kernel/syscall/syscall_nr.h>', '#include <kernel/syscall/syscall_table.h>', "",
+    out = ['#include <uapi/kernel/syscall_nr.h>', '#include <kernel/syscall/syscall_table.h>', "",
            "const sys_call_ptr_t sys_call_table[SYS_NR] = {"]
     for e in entries:
         if e.entry != "sys_ni_syscall":

@@ -1,4 +1,6 @@
 #include "fat32.h"
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
 #include "../../vfs/fs_registry.h"
 #include "../../../kernel/diagnostics/klog.h"
 #include "../../../kernel/sync/mutex.h"

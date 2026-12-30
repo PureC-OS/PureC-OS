@@ -54,24 +54,6 @@ static inline bool devman_pci_match_any(uint16_t vendor_id, uint16_t device_id,
   return false;
 }
 
-static const struct devman_pci_id DEVMAN_ID_E1000_82540EM[] = {
-    {0x8086, 0x100E, DEVMAN_ANY_CLASS, DEVMAN_ANY_SUBCLASS, DEVMAN_ANY_PROGIF},
-};
-
-static const struct devman_pci_id DEVMAN_ID_E1000_82543GC[] = {
-    {0x8086, 0x1004, DEVMAN_ANY_CLASS, DEVMAN_ANY_SUBCLASS, DEVMAN_ANY_PROGIF},
-    {0x8086, 0x1001, DEVMAN_ANY_CLASS, DEVMAN_ANY_SUBCLASS, DEVMAN_ANY_PROGIF},
-};
-
-static const struct devman_pci_id DEVMAN_ID_PCNET[] = {
-    {0x1022, 0x2000, DEVMAN_ANY_CLASS, DEVMAN_ANY_SUBCLASS, DEVMAN_ANY_PROGIF},
-    {0x1022, 0x2001, DEVMAN_ANY_CLASS, DEVMAN_ANY_SUBCLASS, DEVMAN_ANY_PROGIF},
-};
-
-static const struct devman_pci_id DEVMAN_ID_AR9285[] = {
-    {0x168C, 0x002B, DEVMAN_ANY_CLASS, DEVMAN_ANY_SUBCLASS, DEVMAN_ANY_PROGIF},
-};
-
 static const struct devman_pci_id DEVMAN_ID_AHCI[] = {
     {DEVMAN_ANY_VENDOR, DEVMAN_ANY_DEVICE, 0x01, 0x06, 0x01},
 };

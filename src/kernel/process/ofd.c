@@ -1,5 +1,6 @@
 #include "../ipc/inputdev.h"
 #include "../ipc/pty.h"
+#include <drivers/chardev.h>
 #include "ofd.h"
 #include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/serial/serial.h"
@@ -15,7 +16,11 @@
 #include "../../mm/shm.h"
 #include "../../net/api/socket.h"
 #include "../sync/mutex.h"
-#include "../syscall/syscall.h"
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/fd.h>
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
+#include <kernel/syscall/syscall.h>
 
 #define OFD_MAX 16384
 #define OFD_CONSOLE_COUNT 3
@@ -77,6 +82,11 @@ void ofd_init(void)
   mutex_unlock(&ofd_mutex);
 }
 
+static bool valid(int32_t index)
+{
+  return index >= 0 && index < OFD_MAX && table[index].kind != OFD_FREE;
+}
+
 static int32_t allocate(uint8_t kind, uint32_t flags, int32_t object,
                         bool write_end)
 {
@@ -112,6 +122,24 @@ int32_t ofd_create_input(void)
   return allocate(OFD_INPUT, 0U, 0, false);
 }
 
+int32_t ofd_create_device(int32_t device_id, uint32_t flags)
+{
+  return allocate(OFD_DEVICE, flags & OFD_STATUS_MASK, device_id, false);
+}
+
+int32_t ofd_device_hold(int32_t index)
+{
+  int32_t device = -1;
+  mutex_lock(&ofd_mutex);
+  if (valid(index) && table[index].kind == OFD_DEVICE)
+  {
+    device = table[index].object;
+    table[index].refs++;
+  }
+  mutex_unlock(&ofd_mutex);
+  return device;
+}
+
 int32_t ofd_create_pty(int32_t pty_id, bool master)
 {
   return allocate(OFD_PTY, 02U, pty_id, master);
@@ -145,11 +173,6 @@ int32_t ofd_create_unix(int32_t unix_id, uint32_t flags)
 int32_t ofd_create_shm(int32_t shm_id, uint32_t flags)
 {
   return allocate(OFD_SHM, flags & OFD_O_NONBLOCK, shm_id, false);
-}
-
-static bool valid(int32_t index)
-{
-  return index >= 0 && index < OFD_MAX && table[index].kind != OFD_FREE;
 }
 
 void ofd_ref(int32_t index)
@@ -191,6 +214,8 @@ void ofd_release(int32_t index)
     pty_release(dropped.object, dropped.write_end);
   else if (dropped.kind == OFD_INPUT)
     inputdev_release();
+  else if (dropped.kind == OFD_DEVICE)
+    chardev_release(dropped.object);
 }
 
 static bool snapshot(int32_t index, struct ofd *out)
@@ -226,6 +251,8 @@ int32_t ofd_kind_of(int32_t index)
     return FD_KIND_PTY;
   if (o.kind == OFD_INPUT)
     return FD_KIND_INPUT;
+  if (o.kind == OFD_DEVICE)
+    return FD_KIND_DEVICE;
   return o.kind == OFD_PIPE ? FD_KIND_PIPE : FD_KIND_FILE;
 }
 
@@ -294,6 +321,15 @@ int32_t ofd_read(int32_t index, void *buffer, uint32_t count)
     return pty_read(o.object, o.write_end, buffer, count, (o.flags & OFD_O_NONBLOCK) != 0);
   case OFD_INPUT:
     return inputdev_read(buffer, count, (o.flags & OFD_O_NONBLOCK) != 0);
+  case OFD_DEVICE:
+  {
+    int32_t device = ofd_device_hold(index);
+    if (device < 0)
+      return -KERR_BADF;
+    int32_t result = chardev_read(device, buffer, count, (o.flags & OFD_O_NONBLOCK) != 0);
+    ofd_release(index);
+    return result;
+  }
   case OFD_PIPE:
     if (o.write_end)
       return -KERR_BADF;
@@ -459,6 +495,15 @@ int32_t ofd_poll(int32_t index)
     return pty_poll(o.object, o.write_end);
   case OFD_INPUT:
     return inputdev_poll();
+  case OFD_DEVICE:
+  {
+    int32_t device = ofd_device_hold(index);
+    if (device < 0)
+      return KPOLLNVAL;
+    int32_t result = chardev_poll(device);
+    ofd_release(index);
+    return result;
+  }
   case OFD_PIPE:
     return pipe_poll(o.object, o.write_end);
   case OFD_SOCKET:
@@ -491,6 +536,15 @@ void ofd_poll_register(int32_t index, struct wait_set *set)
   case OFD_INPUT:
     inputdev_poll_register(set);
     break;
+  case OFD_DEVICE:
+  {
+    int32_t device = ofd_device_hold(index);
+    if (device < 0)
+      break;
+    chardev_poll_register(device, set);
+    ofd_release(index);
+    break;
+  }
   case OFD_PIPE:
     pipe_poll_register(o.object, set);
     break;
@@ -521,6 +575,15 @@ uint64_t ofd_poll_generation(int32_t index)
     return pty_generation(o.object);
   case OFD_INPUT:
     return inputdev_generation();
+  case OFD_DEVICE:
+  {
+    int32_t device = ofd_device_hold(index);
+    if (device < 0)
+      return 0;
+    uint64_t result = chardev_generation(device);
+    ofd_release(index);
+    return result;
+  }
   case OFD_UNIX:
     return unix_generation(o.object);
   case OFD_SOCKET:

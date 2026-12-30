@@ -4,7 +4,8 @@
 #include "../process/signal.h"
 #include "../sync/mutex.h"
 #include "../sync/waitqueue.h"
-#include "../syscall/syscall.h"
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/fd.h>
 
 #define PIPE_MAX 128
 #define PIPE_PAGES 4

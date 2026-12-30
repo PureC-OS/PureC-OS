@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "../../../vfs/fs_types.h"
+#include <uapi/fs/fs_types.h>
 
 struct ext2_volume;
 struct fs_source;

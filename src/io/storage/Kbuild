@@ -1,0 +1,5 @@
+kmod-$(CONFIG_SATA_AHCI) += ahci
+ahci-y := io/storage/ahci.c
+
+kmod-$(CONFIG_ATA_PIO) += ata
+ata-y := io/storage/ata_pio.c

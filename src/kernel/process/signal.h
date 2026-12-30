@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <uapi/kernel/signal.h>
 #include <stdint.h>
 
 #define SIGHUP 1

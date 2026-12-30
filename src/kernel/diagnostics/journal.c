@@ -1,4 +1,6 @@
 #include "journal.h"
+#include <uapi/fs/fs_types.h>
+#include <uapi/fs/stat.h>
 #include "klog.h"
 #include "../../fs/vfs/vfs.h"
 #include "../../io/storage/block_device.h"

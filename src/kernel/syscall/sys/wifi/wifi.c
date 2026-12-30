@@ -1,4 +1,6 @@
 #include <lib/string.h>
+#include <uapi/kernel/errno.h>
+#include <uapi/net/wifi.h>
 #include <net/wifi/wifi.h>
 #include "../common.h"
 

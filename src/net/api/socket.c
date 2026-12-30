@@ -2,11 +2,12 @@
 #include "../../kernel/process/signal.h"
 #include "../../kernel/sync/mutex.h"
 #include "../../kernel/sync/waitqueue.h"
-#include "../../kernel/syscall/syscall.h"
+#include <uapi/kernel/errno.h>
+#include <uapi/kernel/fd.h>
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
 #include "../config/dhcp.h"
-#include "../core/net_device.h"
+#include <net/netdev.h>
 #include "../network/ipv4.h"
 #include "../transport/tcp.h"
 #include "../transport/udp_endpoint.h"

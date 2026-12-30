@@ -1,0 +1,15 @@
+menu "Input devices"
+
+config I2C_HID_TOUCHPAD
+	bool "I2C HID touchpad"
+	default y
+	help
+	  Touchpads in modern laptops.
+
+config VBOX_MOUSE
+	bool "VirtualBox mouse integration"
+	default y
+	help
+	  Absolute pointer in VirtualBox without capturing the mouse.
+
+endmenu

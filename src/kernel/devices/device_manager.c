@@ -1,9 +1,11 @@
 #include "device_manager.h"
+#include <uapi/fs/stat.h>
 #include "../../acpi/include/acpi/acpi.h"
 #include <arch/x86_64/boot/install_source.h>
-#include "../../drivers/pci/pci.h"
+#include <drivers/pci.h>
 #include "../../fs/initramfs/initramfs.h"
 #include "../../fs/vfs/vfs.h"
+#include "../../lib/kconfig.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"
@@ -17,7 +19,10 @@
 
 extern const char kernel_version[];
 
-static struct device_info g_devices[DEVICE_MANAGER_MAX_DEVICES];
+/* Таблица указателей растёт сама. Раньше тут был массив на 64 места, и всё, что
+ * не влезло, ядро молча теряло. */
+static struct device_info **g_devices;
+static uint32_t g_device_capacity;
 static uint32_t g_device_count = 0;
 static uint32_t g_pci_count = 0;
 static uint32_t g_acpi_count = 0;
@@ -48,23 +53,31 @@ static void device_set_name(struct device_info *dev, const char *name)
 
 static struct device_info *device_add(enum device_type type)
 {
-  if (g_device_count >= DEVICE_MANAGER_MAX_DEVICES)
+  if (g_device_count == g_device_capacity)
+  {
+    uint32_t capacity = g_device_capacity ? g_device_capacity * 2 : 64;
+    struct device_info **table = krealloc(g_devices, capacity * sizeof(*table));
+    if (!table)
+      return NULL;
+    g_devices = table;
+    g_device_capacity = capacity;
+  }
+  struct device_info *dev = kmalloc(sizeof(*dev));
+  if (!dev)
     return NULL;
-  struct device_info *dev = &g_devices[g_device_count];
   device_zero(dev);
   dev->id = g_device_count;
   dev->type = type;
   dev->enabled = true;
   dev->driver_bound = false;
+  g_devices[g_device_count] = dev;
   g_device_count++;
   return dev;
 }
 
-static void pci_inspect_device(const struct pci_device_info *pci, void *ctx)
+static void pci_inspect_device(const struct pci_dev *pdev)
 {
-  (void)ctx;
-  if (g_device_count >= DEVICE_MANAGER_MAX_DEVICES)
-    return;
+  const struct pci_device_info *pci = &pdev->info;
   struct device_info *dev = device_add(DEVICE_TYPE_PCI);
   if (!dev)
     return;
@@ -118,7 +131,8 @@ static void pci_inspect_device(const struct pci_device_info *pci, void *ctx)
     break;
   }
   g_pci_count++;
-  device_set_name(dev, "pci-device");
+  device_set_name(dev, pdev->dev.name);
+  dev->driver_bound = pdev->driver != NULL;
 }
 
 static void acpi_copy(char *dst, uint32_t cap, const char *src)
@@ -264,8 +278,7 @@ static void acpi_isa_enumerate(void)
     return;
   if (madt_info.ioapic_count == 0)
     return;
-  for (uint32_t i = 0; i < 16 && g_device_count < DEVICE_MANAGER_MAX_DEVICES;
-       i++)
+  for (uint32_t i = 0; i < 16; i++)
   {
     struct device_info *dev = device_add(DEVICE_TYPE_IRQ);
     if (!dev)
@@ -285,9 +298,7 @@ static void acpi_madt_devices(void)
     return;
   if (madt_info.lapic_base == 0)
     return;
-  for (uint32_t i = 0;
-       i < madt_info.total_cpus && g_device_count < DEVICE_MANAGER_MAX_DEVICES;
-       i++)
+  for (uint32_t i = 0; i < madt_info.total_cpus; i++)
   {
     struct device_info *dev = device_add(DEVICE_TYPE_IRQ);
     if (!dev)
@@ -350,8 +361,7 @@ static void acpi_gpe_devices(void)
 {
   if (!acpi_is_ready())
     return;
-  for (uint8_t i = 0; i < 2 && g_device_count < DEVICE_MANAGER_MAX_DEVICES;
-       i++)
+  for (uint8_t i = 0; i < 2; i++)
   {
     struct device_info *dev = device_add(DEVICE_TYPE_IRQ);
     if (!dev)
@@ -368,8 +378,7 @@ static void acpi_uart_devices(void)
   if (!acpi_is_ready())
     return;
   const char *signatures[] = {"HWS3", "HWS4", "HWS5"};
-  for (size_t s = 0; s < 3 && g_device_count < DEVICE_MANAGER_MAX_DEVICES;
-       s++)
+  for (size_t s = 0; s < 3; s++)
   {
     void *tbl = acpi_find_table(signatures[s]);
     if (tbl)
@@ -460,7 +469,8 @@ static void acpi_audio_devices(void)
 static void devman_enumerate_devices(void)
 {
   klog(KLOG_INFO, "devman: enumerating PCI devices...");
-  pci_enumerate(pci_inspect_device, NULL);
+  for (const struct pci_dev *pdev = pci_first_dev(); pdev; pdev = pdev->next)
+    pci_inspect_device(pdev);
   klogf(KLOG_OK, "devman: found %u PCI devices", g_pci_count);
 
   if (acpi_is_ready())
@@ -478,15 +488,12 @@ static void devman_enumerate_devices(void)
 
 void devman_init(void)
 {
-  memset(g_devices, 0, sizeof(g_devices));
   g_device_count = 0;
   g_pci_count = 0;
   g_acpi_count = 0;
   g_enumerated = false;
   g_drivers = NULL;
   g_builtin_registered = false;
-  for (uint32_t i = 0; i < DEVICE_MANAGER_MAX_DEVICES; i++)
-    device_zero(&g_devices[i]);
   klog(KLOG_INFO, "devman: initialized");
 }
 
@@ -511,7 +518,7 @@ const struct device_info *devman_get_device(uint32_t index)
     devman_enumerate();
   if (index >= g_device_count)
     return NULL;
-  return &g_devices[index];
+  return g_devices[index];
 }
 
 bool devman_for_each(device_visitor_t visitor, void *ctx)
@@ -523,7 +530,7 @@ bool devman_for_each(device_visitor_t visitor, void *ctx)
   bool found = false;
   for (uint32_t i = 0; i < g_device_count; i++)
   {
-    if (visitor(&g_devices[i], ctx))
+    if (visitor(g_devices[i], ctx))
       found = true;
   }
   return found;
@@ -536,10 +543,10 @@ const struct device_info *devman_find_pci(uint16_t vendor_id,
     devman_enumerate();
   for (uint32_t i = 0; i < g_device_count; i++)
   {
-    if (g_devices[i].type == DEVICE_TYPE_PCI &&
-        g_devices[i].pci.vendor_id == vendor_id &&
-        g_devices[i].pci.device_id == device_id)
-      return &g_devices[i];
+    if (g_devices[i]->type == DEVICE_TYPE_PCI &&
+        g_devices[i]->pci.vendor_id == vendor_id &&
+        g_devices[i]->pci.device_id == device_id)
+      return g_devices[i];
   }
   return NULL;
 }
@@ -551,9 +558,9 @@ const struct device_info *devman_find_by_class(enum device_class cls,
     devman_enumerate();
   for (uint32_t i = 0; i < g_device_count; i++)
   {
-    if (g_devices[i].device_class == cls &&
-        g_devices[i].pci.subclass == subclass)
-      return &g_devices[i];
+    if (g_devices[i]->device_class == cls &&
+        g_devices[i]->pci.subclass == subclass)
+      return g_devices[i];
   }
   return NULL;
 }
@@ -564,9 +571,9 @@ const struct device_info *devman_find_by_acpi_hid(const char *hid)
     return NULL;
   for (uint32_t i = 0; i < g_device_count; i++)
   {
-    if (g_devices[i].type == DEVICE_TYPE_ACPI &&
-        strcmp(g_devices[i].acpi.hid, hid) == 0)
-      return &g_devices[i];
+    if (g_devices[i]->type == DEVICE_TYPE_ACPI &&
+        strcmp(g_devices[i]->acpi.hid, hid) == 0)
+      return g_devices[i];
   }
   return NULL;
 }
@@ -606,19 +613,19 @@ void devman_driver_probe_all(void)
     int probed = 0;
     for (uint32_t i = 0; i < g_device_count; i++)
     {
-      if (g_devices[i].driver_bound)
+      if (g_devices[i]->driver_bound)
         continue;
-      if (driver_match_device(drv, &g_devices[i]))
+      if (driver_match_device(drv, g_devices[i]))
       {
         if (drv->probe)
         {
-          int rc = drv->probe(&g_devices[i]);
+          int rc = drv->probe(g_devices[i]);
           if (rc == 0)
           {
-            g_devices[i].driver_bound = true;
+            g_devices[i]->driver_bound = true;
             probed++;
             klogf(KLOG_DEBUG, "devman: driver '%s' bound to device %u",
-                  drv->name, g_devices[i].id);
+                  drv->name, g_devices[i]->id);
           }
         }
       }
@@ -638,37 +645,6 @@ static bool match_pci_table(const struct device_info *dev,
   return devman_pci_match_any(dev->pci.vendor_id, dev->pci.device_id,
                               dev->pci.class_code, dev->pci.subclass,
                               dev->pci.programming_interface, ids, count);
-}
-
-static bool match_e1000(const struct device_info *dev, void *ctx)
-{
-  (void)ctx;
-  return match_pci_table(dev, DEVMAN_ID_E1000_82540EM,
-                         sizeof(DEVMAN_ID_E1000_82540EM) /
-                             sizeof(DEVMAN_ID_E1000_82540EM[0]));
-}
-
-static bool match_e1000_gc(const struct device_info *dev, void *ctx)
-{
-  (void)ctx;
-  return match_pci_table(dev, DEVMAN_ID_E1000_82543GC,
-                         sizeof(DEVMAN_ID_E1000_82543GC) /
-                             sizeof(DEVMAN_ID_E1000_82543GC[0]));
-}
-
-static bool match_pcnet(const struct device_info *dev, void *ctx)
-{
-  (void)ctx;
-  return match_pci_table(dev, DEVMAN_ID_PCNET,
-                         sizeof(DEVMAN_ID_PCNET) / sizeof(DEVMAN_ID_PCNET[0]));
-}
-
-static bool match_ar9285(const struct device_info *dev, void *ctx)
-{
-  (void)ctx;
-  return match_pci_table(dev, DEVMAN_ID_AR9285,
-                         sizeof(DEVMAN_ID_AR9285) /
-                             sizeof(DEVMAN_ID_AR9285[0]));
 }
 
 static bool match_ahci(const struct device_info *dev, void *ctx)
@@ -718,58 +694,6 @@ static int devman_claim_probe(const struct device_info *dev)
   (void)dev;
   return 0;
 }
-
-static struct device_driver g_drv_e1000 = {
-    "e1000-82540em",
-    DEVICE_TYPE_PCI,
-    CLASS_NETWORK,
-    match_e1000,
-    devman_claim_probe,
-    NULL,
-    DEVMAN_ID_E1000_82540EM,
-    sizeof(DEVMAN_ID_E1000_82540EM) / sizeof(DEVMAN_ID_E1000_82540EM[0]),
-    "/lib/modules/e1000.elf",
-    NULL,
-};
-
-static struct device_driver g_drv_e1000_gc = {
-    "e1000-82543gc",
-    DEVICE_TYPE_PCI,
-    CLASS_NETWORK,
-    match_e1000_gc,
-    devman_claim_probe,
-    NULL,
-    DEVMAN_ID_E1000_82543GC,
-    sizeof(DEVMAN_ID_E1000_82543GC) / sizeof(DEVMAN_ID_E1000_82543GC[0]),
-    "/lib/modules/e1000_82543gc.elf",
-    NULL,
-};
-
-static struct device_driver g_drv_pcnet = {
-    "pcnet-am79c970a",
-    DEVICE_TYPE_PCI,
-    CLASS_NETWORK,
-    match_pcnet,
-    devman_claim_probe,
-    NULL,
-    DEVMAN_ID_PCNET,
-    sizeof(DEVMAN_ID_PCNET) / sizeof(DEVMAN_ID_PCNET[0]),
-    "/lib/modules/pcnet_am79c970a.elf",
-    NULL,
-};
-
-static struct device_driver g_drv_ar9285 = {
-    "ar9285",
-    DEVICE_TYPE_PCI,
-    CLASS_NETWORK,
-    match_ar9285,
-    devman_claim_probe,
-    NULL,
-    DEVMAN_ID_AR9285,
-    sizeof(DEVMAN_ID_AR9285) / sizeof(DEVMAN_ID_AR9285[0]),
-    "/lib/modules/ar9285.elf",
-    NULL,
-};
 
 static struct device_driver g_drv_ahci = {
     "ahci",
@@ -854,16 +778,17 @@ void devman_register_builtin_drivers(void)
   if (g_builtin_registered)
     return;
   g_builtin_registered = true;
-  devman_register_driver(&g_drv_e1000);
-  devman_register_driver(&g_drv_e1000_gc);
-  devman_register_driver(&g_drv_pcnet);
-  devman_register_driver(&g_drv_ar9285);
-  devman_register_driver(&g_drv_ahci);
+  if (IS_ENABLED(CONFIG_SATA_AHCI))
+    devman_register_driver(&g_drv_ahci);
   devman_register_driver(&g_drv_nvme);
-  devman_register_driver(&g_drv_xhci);
-  devman_register_driver(&g_drv_ehci);
-  devman_register_driver(&g_drv_hda);
-  devman_register_driver(&g_drv_svga);
+  if (IS_ENABLED(CONFIG_USB_XHCI))
+    devman_register_driver(&g_drv_xhci);
+  if (IS_ENABLED(CONFIG_USB_EHCI))
+    devman_register_driver(&g_drv_ehci);
+  if (IS_ENABLED(CONFIG_SND_HDA))
+    devman_register_driver(&g_drv_hda);
+  if (IS_ENABLED(CONFIG_VMSVGA))
+    devman_register_driver(&g_drv_svga);
   klog(KLOG_INFO, "devman: builtin drivers registered");
 }
 
@@ -871,7 +796,7 @@ uint32_t devman_bound_count(void)
 {
   uint32_t bound = 0;
   for (uint32_t i = 0; i < g_device_count; i++)
-    if (g_devices[i].driver_bound)
+    if (g_devices[i]->driver_bound)
       bound++;
   return bound;
 }
@@ -1054,7 +979,7 @@ void devman_dump(void)
   klogf(KLOG_INFO, "devman: device registry dump (%u devices)", g_device_count);
   for (uint32_t i = 0; i < g_device_count; i++)
   {
-    const struct device_info *d = &g_devices[i];
+    const struct device_info *d = g_devices[i];
     const char *tname = devman_device_type_name(d->type);
     klogf(KLOG_INFO,
           "devman: [%u] type=%s class=%d name='%s' enabled=%d bound=%d", i,
