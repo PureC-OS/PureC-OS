@@ -28,7 +28,7 @@
 
 | Драйвер | Описание | Исходники |
 |---------|----------|-----------|
-| Клавиатура PS/2 | [keyboard.md](keyboard.md) | `src/drivers/input/keyboard.c`, `hid_keymap.c`, `key_event.h` |
+| Клавиатура PS/2 | [keyboard.md](keyboard.md) | `src/drivers/input/keyboard/`, `src/drivers/input/serio/i8042.c` |
 | Тачпад I2C-HID | [i2c-hid-touchpad.md](i2c-hid-touchpad.md) | `src/drivers/input/i2c_hid_touchpad/` |
 | Мышь PS/2 и слой указателя | [ps2-mouse.md](ps2-mouse.md) | `src/drivers/mouse/ps2_mouse.c` |
 | Мышь USB | [usb-mouse.md](usb-mouse.md) | `src/drivers/mouse/usb_mouse.c` |
