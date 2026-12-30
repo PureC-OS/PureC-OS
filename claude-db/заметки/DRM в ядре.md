@@ -12,7 +12,10 @@
 ## Устройство
 - `include/drivers/chardev.h`, `src/kernel/devices/chardev.c`: общий слой для `/dev/...` с `ioctl`, `mmap`, `poll`. Новый вызов `ioctl` (243), вид дескриптора `FD_KIND_DEVICE`.
 - `src/drivers/drm/`: `drm_device.c` (открытие, права, раздача команд), `drm_buffer.c` (буферы, PRIME), `drm_framebuffer.c` (показ), `drm_mode.c` (режимы), `drm_vblank.c` (перелистывание и события), `screen.c` (драйвер поверх `video.c` и `gop`).
-- `src/drivers/gpu/virtual/`: VMware SVGA (`svga.c`, `svga3d.c`), свои `Kconfig` и `Makefile`, перенесён из `display/` 2026-12-30. Собрано с 3D, без 3D и без SVGA, в ВМ не запускалось. `Makefile` подключается через `include` из `src/drivers/Kbuild`, отдельно не запускается, пути в нём от `src/`.
+- `src/drivers/gpu/virtual/`: VMware SVGA, перенесён из `display/` и разбит на 15 файлов `.c` 2026-12-30 (список в `docs/drivers/svga.md`). `Makefile` подключается через `include` из `src/drivers/Kbuild`, пути в нём от `src/`.
+  - Проверено на хосте: поток команд 3D и FIFO сверен со старым кодом на поддельной карте, совпал, включая отказы карты. Собрано с 3D, без 3D, без SVGA. **В ВМ не запускалось.**
+  - `video.c` и `drm/screen.c` всё ещё зовут `svga_*` по имени. Дальше общий интерфейс драйвера экрана, под него же ляжет Intel (i915, карта `8086:46a8`, исходники Linux в `~/linux`).
+  - Старый `src/kernel/diagnostics/klog.h` это переходник ради подмодуля `acpi`: его сборка не видит `include/`.
 - `include/drivers/drm.h`: что нужно от драйвера экрана. `include/uapi/drivers/drm.h`: ABI, сверен с `/usr/include/drm` (141 проверка).
 - Буфер это shm-объект, PRIME отдаёт его fd.
 - Vblank программный, 60 Гц. Показ это копия в экран.

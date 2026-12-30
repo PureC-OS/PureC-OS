@@ -37,7 +37,7 @@
 - USB: `usb/xhci.c`, `usb/ehci.c`. См. [xHCI](xhci.md) и [EHCI](ehci.md).
 - Сеть: `net/e1000`, `net/82543gc`, `net/pcnet`, `net/ath9k`.
 - Аудио: `audio/audio_hda.c`.
-- Дисплей: `display/vbe.c`, `gpu/virtual/svga.c`.
+- Дисплей: `display/vbe.c`, `gpu/virtual/svga_pci.c`.
 - Ввод: `input/i2c_hid_touchpad`.
 - Прочее: `kernel/devices/device_manager.c`, `fs/`, `src/net/tests/qemu_network_test.c`.
 
