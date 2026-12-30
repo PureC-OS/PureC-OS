@@ -2214,7 +2214,7 @@ void give_screen_back(void) {
 
 ### 4.16. Идентификаторы, пространства имён, mount и таймеры (224–240)
 
-Ошибки возвращаются как `-KERR_*` (значения совпадают с Linux errno, см. `src/kernel/syscall/syscall.h`). Обёртки находятся в `programs/PureC-OS-Core-Programs/libc/posix.c`; libc приводит отрицательный результат к `errno` и `-1`.
+Ошибки возвращаются как `-KERR_*` (значения совпадают с Linux errno, см. `src/kernel/syscall/syscall.h`). Обёртки находятся в `PureC-LibC/posix.c`; libc приводит отрицательный результат к `errno` и `-1`.
 
 #### `SYS_GETEUID` (224) и `SYS_GETEGID` (225)
 - **Регистры**: `rax = 224` или `225`, остальные не используются.

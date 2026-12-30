@@ -10,7 +10,7 @@ ISO_ROOT            := $(BIN_DIR)/iso_root
 ISO_IMAGE           := $(BIN_DIR)/purec_limine.iso
 LIMINE_CONFIG       := $(BIN_DIR)/staged/limine.conf
 
-LIBC_DIR            := $(ROOT_DIR)/programs/PureC-OS-Core-Programs/libc
+LIBC_DIR            := $(ROOT_DIR)/PureC-LibC
 CRYPT_DIR           := $(ROOT_DIR)/libxcrypt
 ACPI_DIR            := $(ROOT_DIR)/acpi
 CRYPT_BUILD         ?= $(CRYPT_DIR)/build

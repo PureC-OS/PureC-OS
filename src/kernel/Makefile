@@ -134,7 +134,7 @@ ASM_SOURCES := $(ARCH_ASM_SOURCES) kernel/postmortem/pm_image.asm
 C_OBJECTS := $(C_SOURCES:%.c=$(OBJ_DIR)/%.o)
 CPP_OBJECTS := $(CPP_SOURCES:%.cpp=$(OBJ_DIR)/%.o)
 ASM_OBJECTS := $(ASM_SOURCES:%.asm=$(OBJ_DIR)/%.asm.o)
-LIBC_DIR := $(ROOT_DIR)/programs/PureC-OS-Core-Programs/libc
+LIBC_DIR := $(ROOT_DIR)/PureC-LibC
 GEN_DIR := $(OBJ_DIR)/generated
 GEN_STAMP := $(GEN_DIR)/build_stamp.c
 GEN_STAMP_OBJ := $(GEN_DIR)/build_stamp.o
