@@ -3,7 +3,7 @@
 #include "include/ext2_bcache.h"
 #include "include/ext2_inode.h"
 #include "../../../io/storage/block_device.h"
-#include "../../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../../mm/kmalloc.h"
 
 bool ext2_volume_scratch_alloc(struct ext2_volume *vol)

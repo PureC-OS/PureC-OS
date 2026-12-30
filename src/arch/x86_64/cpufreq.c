@@ -1,6 +1,6 @@
 #include <arch/arch.h>
 #include <arch/x86_64/cpufreq.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/sync/spinlock.h>
 
 #define MSR_PLATFORM_INFO 0xCE

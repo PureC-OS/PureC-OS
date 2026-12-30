@@ -13,7 +13,7 @@
 #include <kernel/random/krandom.h>
 #include <kernel/time/wallclock.h>
 #include <kernel/core/system_info.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/process/process.h>
 #include <kernel/process/scheduler.h>
 #include <kernel/smp/cpu.h>

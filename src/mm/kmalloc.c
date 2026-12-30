@@ -1,5 +1,5 @@
 #include "kmalloc.h"
-#include "../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../lib/string.h"
 #include "pmm.h"
 #include "slab.h"

@@ -1,7 +1,7 @@
 #include "usb_mouse.h"
 
 #include "ps2_mouse.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 
 static struct usb_mouse_info info;
 static void (*poll_hook)(void);

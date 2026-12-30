@@ -2,7 +2,7 @@
 #include "gop/include/gop.h"
 #include "../input/keyboard.h"
 #include "../mouse/ps2_mouse.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../kernel/ipc/inputdev.h"
 #include <uapi/kernel/errno.h>
 #include <uapi/drivers/input.h>

@@ -16,7 +16,7 @@
 #include "../core/system_info.h"
 #include "../diagnostics/boot_diag.h"
 #include "../diagnostics/build_stamp.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../diagnostics/ksym.h"
 #include "../process/scheduler.h"
 #include "../smp/cpu.h"

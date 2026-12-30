@@ -5,7 +5,7 @@
 #include <drivers/pci.h>
 #include <uapi/kernel/errno.h>
 #include "kernel/core/system_info.h"
-#include "kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "lib/string.h"
 #include "mm/pmm.h"
 #include <net/ieee80211.h>

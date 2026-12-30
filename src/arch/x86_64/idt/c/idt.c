@@ -10,7 +10,7 @@
 #include <kernel/process/scheduler.h>
 #include <kernel/process/process.h>
 #include <kernel/process/signal.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <mm/vmm.h>

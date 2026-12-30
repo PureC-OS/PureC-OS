@@ -13,7 +13,7 @@
 #include <lib/string.h>
 #include <kernel/time/wallclock.h>
 #include <kernel/diagnostics/boot_diag.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/ns/uts.h>
 #include <kernel/process/process.h>
 #include "sys/common.h"

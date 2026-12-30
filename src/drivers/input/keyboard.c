@@ -4,7 +4,7 @@
 #include <arch/arch.h>
 #include "keyboard.h"
 #include "hid_keymap.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../kernel/process/scheduler.h"
 #include "../../kernel/sync/spinlock.h"
 #include "../../kernel/tty/tty.h"

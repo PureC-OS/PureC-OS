@@ -1,6 +1,6 @@
 #include <arch/arch.h>
 #include "include/fpu.h"
-#include "../../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../../kernel/postmortem/bugcheck.h"
 #include "../../../lib/string.h"
 

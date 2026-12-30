@@ -14,7 +14,7 @@
 #include "../process/scheduler.h"
 #include "../sync/mutex.h"
 #include "../sync/spinlock.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../process/process.h"
 #include <arch/x86_64/boot/boot_options.h>
 

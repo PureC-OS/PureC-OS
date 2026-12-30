@@ -5,7 +5,7 @@
 #include <uapi/kernel/errno.h>
 #include "vbe.h"
 #include "../mouse/ps2_mouse.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 
 extern int boot_video_pref_get(void);
 

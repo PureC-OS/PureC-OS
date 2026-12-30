@@ -5,7 +5,7 @@
  * Устройства-файлы: список зарегистрированных и таблица открытых.
  */
 #include <drivers/chardev.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/process/process.h>
 #include <kernel/sync/mutex.h>
 #include <lib/string.h>

@@ -4,7 +4,7 @@
 #include "../transport/udp.h"
 #include "../util/byteorder.h"
 #include "../../drivers/interrupts/timer.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../lib/string.h"
 
 #define DHCP_CLIENT_PORT 68

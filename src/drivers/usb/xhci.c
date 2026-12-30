@@ -4,7 +4,7 @@
 #include "../pci/pci.h"
 #include "../../io/storage/storage_probe.h"
 #include "../../arch/x86_64/mmio.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../mm/vmm.h"
 #include "../../kernel/sync/spinlock.h"
 #include "../../lib/string.h"

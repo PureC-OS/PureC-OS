@@ -15,7 +15,7 @@
 #include <fs/vfs/fs_registry.h>
 #include <lib/string.h>
 #include <mm/pmm.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/process/process.h>
 #include <kernel/process/scheduler.h>
 #include "../common.h"

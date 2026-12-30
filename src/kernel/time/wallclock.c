@@ -1,6 +1,6 @@
 #include "wallclock.h"
 #include "../core/system_info.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../sync/spinlock.h"
 #include "civil.h"
 #include "rtc.h"

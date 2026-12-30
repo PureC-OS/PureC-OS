@@ -1,6 +1,6 @@
 #include "wifi.h"
 #include <uapi/net/wifi.h>
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
 #include "../../net/network/ipv4.h"

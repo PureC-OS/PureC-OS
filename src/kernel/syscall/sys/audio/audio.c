@@ -2,7 +2,7 @@
 #include <uapi/drivers/audio.h>
 #include <fs/vfs/vfs.h>
 #include <lib/string.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include "../common.h"
 
 static uint32_t parse_setting_u32(const char *text)

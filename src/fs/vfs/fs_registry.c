@@ -2,7 +2,7 @@
 #include <uapi/fs/fs_types.h>
 #include <uapi/drivers/storage_types.h>
 #include "../../kernel/devices/device_manager.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../io/storage/block_device.h"
 #include "../../kernel/sync/mutex.h"
 #include "../../lib/format.h"

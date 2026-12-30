@@ -3,7 +3,7 @@
 #include "power.h"
 #include <arch/x86_64/boot/limine.h>
 #include "../../kernel/diagnostics/journal.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../fs/vfs/vfs.h"
 #include "../../lib/string.h"
 #include <acpi/acpi.h>

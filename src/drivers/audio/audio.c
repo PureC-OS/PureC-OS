@@ -5,7 +5,7 @@
 #include <kernel/process/scheduler.h>
 #include <kernel/sync/spinlock.h>
 #include "../../kernel/core/system_info.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../lib/string.h"
 
 #ifndef AUDIO_VERBOSE

@@ -14,7 +14,7 @@
 #include "../../fs/vfs/vfs_path.h"
 #include "../../io/storage/block_device.h"
 #include "../../io/swap.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../lib/string.h"
 #include <stddef.h>
 

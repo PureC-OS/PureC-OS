@@ -4,7 +4,7 @@
 #include "vmm.h"
 #include "../drivers/interrupts/timer.h"
 #include "../io/swap.h"
-#include "../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../kernel/process/process.h"
 #include "../kernel/sync/spinlock.h"
 

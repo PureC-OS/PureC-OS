@@ -4,7 +4,7 @@
 #include "ps2_mouse.h"
 #include "../pci/pci.h"
 #include "../../mm/pmm.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../lib/string.h"
 #include <stdint.h>
 

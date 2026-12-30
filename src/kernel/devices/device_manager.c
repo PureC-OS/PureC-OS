@@ -9,7 +9,7 @@
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../module/kmod_so.h"
 #include "device_ids.h"
 #include <stdbool.h>

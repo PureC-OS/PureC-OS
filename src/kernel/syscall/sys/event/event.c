@@ -2,7 +2,7 @@
 #include <uapi/kernel/errno.h>
 #include <uapi/kernel/fd.h>
 #include <lib/string.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/ipc/evfd.h>
 #include <kernel/process/signal.h>
 #include <kernel/process/fdtable.h>

@@ -5,7 +5,7 @@
 #include "drivers/interrupts/timer.h"
 #include "drivers/mouse/ps2_mouse.h"
 #include "drivers/pci/pci.h"
-#include "kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "kernel/process/scheduler.h"
 #include "kernel/smp/cpu.h"
 #include "lib/string.h"

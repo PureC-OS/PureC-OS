@@ -17,7 +17,7 @@ static mutex_t process_mutex;
 #include "../../mm/shm.h"
 #include "../../mm/vmm.h"
 #include "../../net/transport/tcp.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../postmortem/bugcheck.h"
 #include <uapi/kernel/errno.h>
 #include <uapi/fs/fs_types.h>

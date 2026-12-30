@@ -1,7 +1,7 @@
 #include "../../kernel/sync/mutex.h"
 static mutex_t vfs_mutex;
 #include "../../io/storage/block_device.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../kernel/ns/mnt.h"
 #include "../../kernel/process/process.h"
 #include "../../kernel/process/scheduler.h"

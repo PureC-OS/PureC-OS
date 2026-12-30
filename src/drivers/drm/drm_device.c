@@ -8,7 +8,7 @@
  */
 #include "drm_internal.h"
 #include <drivers/chardev.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/process/process.h>
 #include <kernel/syscall/sys/common.h>
 #include <lib/string.h>

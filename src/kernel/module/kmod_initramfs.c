@@ -2,7 +2,7 @@
 #include "../../fs/initramfs/initramfs.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 
 #define KMOD_LIST_PATH "/etc/initramfs.modules"
 #define KMOD_MODULE_ROOT "/lib/modules/"

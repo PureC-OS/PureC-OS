@@ -6,7 +6,7 @@
 #include <arch/x86_64/cpufreq.h>
 #include <arch/x86_64/cpuidle.h>
 #include <kernel/sync/spinlock.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/postmortem/bugcheck.h>
 #include <drivers/interrupts/timer.h>
 #include <kernel/process/scheduler.h>

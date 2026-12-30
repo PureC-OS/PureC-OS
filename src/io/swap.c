@@ -1,7 +1,7 @@
 #include "swap.h"
 #include <uapi/drivers/storage_types.h>
 #include "storage/block_device.h"
-#include "../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../kernel/process/scheduler.h"
 #include "../kernel/sync/spinlock.h"
 #include "../lib/string.h"

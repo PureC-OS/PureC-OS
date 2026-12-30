@@ -7,7 +7,7 @@
 #include "include/ext2_inode.h"
 #include "include/ext2_dir.h"
 #include "include/ext2_meta.h"
-#include "../../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../../lib/string.h"
 #include "../../../mm/kmalloc.h"
 

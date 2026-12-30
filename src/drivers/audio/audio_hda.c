@@ -2,7 +2,7 @@
 #include "audio_hda.h"
 #include "../pci/pci.h"
 #include "../../arch/x86_64/mmio.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 
 #ifndef AUDIO_VERBOSE
 #define AUDIO_VERBOSE 0

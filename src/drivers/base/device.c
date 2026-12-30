@@ -63,6 +63,21 @@ bool dma_alloc(struct device *dev, struct dma_buffer *buffer, uint64_t size) {
   return true;
 }
 
+void dma_free(struct device *dev, struct dma_buffer *buffer) {
+  if (!buffer->bus)
+    return;
+  for (struct devres **link = &dev->resources; *link; link = &(*link)->next) {
+    struct devres *entry = *link;
+    if (entry->physical != buffer->bus)
+      continue;
+    *link = entry->next;
+    pmm_free_contiguous(entry->physical, entry->pages);
+    kfree(entry);
+    break;
+  }
+  memset(buffer, 0, sizeof(*buffer));
+}
+
 void dev_release_all(struct device *dev) {
   while (dev->resources) {
     struct devres *entry = dev->resources;

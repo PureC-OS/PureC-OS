@@ -13,7 +13,7 @@
 #include <arch/x86_64/idt/include/idt.h>
 #include <arch/x86_64/mmio.h>
 #include <kernel/core/kernel.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/diagnostics/boot_diag.h>
 #include <kernel/postmortem/bugcheck.h>
 #include <lib/string.h>

@@ -2,7 +2,7 @@
 #include <uapi/drivers/storage_types.h>
 
 #include "../../drivers/pci/pci.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../lib/string.h"
 
 #define STORAGE_CONTROLLER_LIMIT 8

@@ -2,7 +2,7 @@
 #include <arch/arch.h>
 #include "../kernel/smp/smp.h"
 #include "../kernel/sync/spinlock.h"
-#include "../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../lib/string.h"
 #include "kmalloc.h"
 #include "oom.h"

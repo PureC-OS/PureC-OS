@@ -3,7 +3,7 @@
 #include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"
 #include "../../mm/vmm.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../process/elf.h"
 
 #define KSYM_MAGIC 0x505552454B53594DULL

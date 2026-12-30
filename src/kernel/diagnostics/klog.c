@@ -1,5 +1,5 @@
 #include <arch/arch.h>
-#include "klog.h"
+#include <kernel/klog.h>
 #include "build_stamp.h"
 #include "../../arch/x86_64/gdt/include/gdt.h"
 #include "../../drivers/display/gop/include/gop.h"

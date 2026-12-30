@@ -4,7 +4,7 @@
 #include <drivers/mouse/ps2_mouse.h>
 #include <drivers/mouse/usb_mouse.h>
 #include <drivers/serial/serial.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <stdint.h>
 
 #define PS2_DATA 0x60

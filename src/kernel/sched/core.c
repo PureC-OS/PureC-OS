@@ -4,7 +4,7 @@
 #include <arch/x86_64/gdt/include/gdt.h>
 #include <arch/x86_64/idt/include/idt.h>
 #include <arch/x86_64/lapic.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/diagnostics/ksym.h>
 #include <kernel/postmortem/bugcheck.h>
 #include <kernel/sched/sched.h>

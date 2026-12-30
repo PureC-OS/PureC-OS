@@ -2,7 +2,7 @@
 #include "../../drivers/display/gop/include/gop.h"
 #include "../../drivers/input/keyboard.h"
 #include "../../drivers/interrupts/timer.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../process/signal.h"
 #include "../sync/spinlock.h"
 #include "../sync/waitqueue.h"

@@ -38,7 +38,7 @@
 #include "mm/pmm.h"
 #include "drivers/interrupts/timer.h"
 #include "kernel/process/scheduler.h"
-#include "kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "kernel/random/krandom.h"
 #include "net/wifi/wpa.h"
 #include "lib/string.h"

@@ -9,7 +9,7 @@ static void pmm_free_contiguous_locked(uint64_t physical_address,
                                        uint64_t page_count);
 static void pmm_free_page_locked(uint64_t physical_address);
 static uint64_t pmm_free_bytes_locked(void);
-#include "../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../lib/string.h"
 
 #define PMM_MAX_PHYSICAL_BYTES (32ULL * 1024ULL * 1024ULL * 1024ULL)

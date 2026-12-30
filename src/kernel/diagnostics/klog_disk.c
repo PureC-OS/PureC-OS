@@ -1,6 +1,6 @@
 #include <arch/arch.h>
 #include "klog_disk.h"
-#include "klog.h"
+#include <kernel/klog.h>
 #include "../../drivers/interrupts/timer.h"
 #include "../process/scheduler.h"
 #include <uapi/kernel/syscall_nr.h>

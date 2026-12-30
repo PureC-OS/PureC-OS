@@ -5,7 +5,7 @@
 #include "../../fs/vfs/vfs.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 
 #define FIRMWARE_DIR "/lib/firmware/"
 #define FIRMWARE_CHUNK 65536U

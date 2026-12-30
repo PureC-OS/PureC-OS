@@ -8,7 +8,7 @@
  * порядке. Поэтому никаких release_dma() на полэкрана в каждом драйвере.
  */
 #pragma once
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -38,6 +38,10 @@ void *dev_alloc(struct device *dev, size_t size);
 /* Обнулённый непрерывный кусок для DMA. false, если памяти нет или она выше
  * того, что умеет адресовать карта. */
 bool dma_alloc(struct device *dev, struct dma_buffer *buffer, uint64_t size);
+
+/* Вернуть один кусок раньше времени, например старый кадр при смене
+ * разрешения. Карта к этому моменту должна про него забыть. */
+void dma_free(struct device *dev, struct dma_buffer *buffer);
 
 /* Вернуть всё, что устройство набрало. Карту перед этим остановить, иначе она
  * продолжит срать в уже чужую память. */

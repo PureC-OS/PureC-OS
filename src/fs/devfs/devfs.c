@@ -5,7 +5,7 @@
 #include <uapi/fs/fs_types.h>
 #include <uapi/fs/stat.h>
 #include <uapi/drivers/storage_types.h>
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../kernel/random/krandom.h"
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"

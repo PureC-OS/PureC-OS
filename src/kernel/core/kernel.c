@@ -16,7 +16,7 @@
 #include "../../mm/oom.h"
 #include "../postmortem/bugcheck.h"
 #include "../postmortem/region.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include <uapi/kernel/syscall_nr.h>
 #include <kernel/syscall/syscall.h>
 #include "../process/process.h"

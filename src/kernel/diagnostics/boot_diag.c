@@ -1,5 +1,5 @@
 #include "boot_diag.h"
-#include "klog.h"
+#include <kernel/klog.h>
 
 static volatile enum boot_stage current_stage = BOOT_STAGE_ENTRY;
 static const char *current_detail = "kernel entry";

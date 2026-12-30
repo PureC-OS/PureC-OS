@@ -2,7 +2,7 @@
 #include "../../../../drivers/display/gop/include/gop.h"
 #include "../../../diagnostics/boot_diag.h"
 #include "../../../diagnostics/build_stamp.h"
-#include "../../../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../../diagnostics/ksym.h"
 #include "qr.h"
 #include <stdbool.h>

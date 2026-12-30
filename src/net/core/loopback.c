@@ -1,6 +1,6 @@
 #include "loopback.h"
 #include "../network/ipv4.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../lib/string.h"
 
 static struct net_device loopback;

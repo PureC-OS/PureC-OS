@@ -1,6 +1,6 @@
 #include "cpu.h"
 #include <arch/x86_64/boot/limine.h>
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 
 #include <stddef.h>
 

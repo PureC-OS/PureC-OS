@@ -1,6 +1,6 @@
 #include "rootfs.h"
 #include <arch/x86_64/boot/boot_options.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <lib/format.h>
 #include <lib/string.h>
 

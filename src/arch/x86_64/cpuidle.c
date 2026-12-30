@@ -2,7 +2,7 @@
 #include <arch/x86_64/cpuidle.h>
 #include <arch/x86_64/boot/boot_options.h>
 #include <kernel/smp/cpu.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 
 #define CPUID1_ECX_MONITOR (1U << 3)
 #define CPUID1_ECX_HYPERVISOR (1U << 31)

@@ -11,7 +11,7 @@
 #include "../diagnostics/icmp.h"
 #include "../wifi/wifi.h"
 #include "../../drivers/interrupts/timer.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../kernel/process/scheduler.h"
 
 #define NET_POLL_BUDGET 32U

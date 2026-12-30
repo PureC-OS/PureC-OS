@@ -2,7 +2,7 @@
 #include <arch/arch.h>
 #include <drivers/interrupts/timer.h>
 #include <kernel/process/scheduler.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 
 #define PIT_INPUT_HZ 1193182U
 #define PIT_COMMAND  0x43

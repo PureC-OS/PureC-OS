@@ -3,7 +3,7 @@
 #include <uapi/drivers/storage_types.h>
 #include "../io_sched.h"
 #include "../../lib/string.h"
-#include "../../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../../kernel/sync/sleeplock.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../mm/kmalloc.h"

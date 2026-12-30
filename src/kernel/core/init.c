@@ -12,7 +12,7 @@
 #include "../diagnostics/klog_disk.h"
 #include "../diagnostics/boot_diag.h"
 #include "../diagnostics/journal.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../postmortem/bugcheck.h"
 #include "../process/process.h"
 #include "../process/scheduler.h"

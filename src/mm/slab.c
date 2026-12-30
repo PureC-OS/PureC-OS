@@ -1,5 +1,5 @@
 #include "slab.h"
-#include "../kernel/diagnostics/klog.h"
+#include <kernel/klog.h>
 #include "../kernel/sync/spinlock.h"
 #include "../lib/kconfig.h"
 #include "../lib/string.h"

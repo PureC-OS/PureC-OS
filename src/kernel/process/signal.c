@@ -4,7 +4,7 @@
 #include "../../lib/string.h"
 #include "../../mm/kmalloc.h"
 #include "../../mm/vmm.h"
-#include "../diagnostics/klog.h"
+#include <kernel/klog.h>
 #include <uapi/kernel/errno.h>
 #include <uapi/kernel/signal.h>
 #include <kernel/syscall/syscall.h>

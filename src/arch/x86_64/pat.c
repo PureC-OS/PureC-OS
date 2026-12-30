@@ -1,6 +1,6 @@
 #include <arch/arch.h>
 #include <arch/x86_64/pat.h>
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 
 #define MSR_PAT 0x277
 #define PAT_TYPE_WC 0x01ULL

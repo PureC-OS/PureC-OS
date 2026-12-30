@@ -7,7 +7,7 @@
  * потом приходит с памятью нужного размера. Так устроен весь KMS.
  */
 #include "drm_internal.h"
-#include <kernel/diagnostics/klog.h>
+#include <kernel/klog.h>
 #include <kernel/process/process.h>
 #include <kernel/syscall/sys/common.h>
 #include <lib/format.h>
