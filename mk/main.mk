@@ -19,6 +19,10 @@ export CRYPT_BUILD ACPI_BUILD
 
 export ROOT_DIR BIN_DIR
 
+# Значение из src/kernel/kconfig силами самого make: sed в PureC OS нет.
+# Годится только для значений без пробелов.
+kernel_option = $(patsubst $(1)=%,%,$(filter $(1)=%,$(file < $(ROOT_DIR)/src/kernel/kconfig)))
+
 .DEFAULT_GOAL := all
 .PHONY: all libraries programs stage kernel io iso clean help
 
@@ -84,7 +88,7 @@ kernel:
 	$(MAKE) -C $(ACPI_DIR)              module BUILD=$(ACPI_BUILD)
 endif
 
-ISO_KERNEL_VERSION := $(shell sed -n 's/^KERNEL_VERSION=//p' $(ROOT_DIR)/src/kernel/kconfig)
+ISO_KERNEL_VERSION := $(call kernel_option,KERNEL_VERSION)
 
 iso: kernel programs stage
 	@set -eu; \

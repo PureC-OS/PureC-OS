@@ -146,6 +146,9 @@ extern void ps2_mouse_handler(void);
 
 #define IRQ_STORM_INTERVAL_MS 5000U
 #define IRQ_STORM_RATE 2000U
+/* Ниже исключения процессора: page fault и NMI для сброса TLB сыплются тысячами
+ * в секунду, это работа, а не шторм. */
+#define IRQ_FIRST_VECTOR 32U
 
 static uint64_t vector_counts[256];
 
@@ -167,7 +170,7 @@ void idt_check_interrupt_rates(void){
     if(elapsed<IRQ_STORM_INTERVAL_MS) return;
     uint32_t top_vector[3]={0,0,0};
     uint64_t top_rate[3]={0,0,0};
-    for(unsigned v=0;v<256;v++){
+    for(unsigned v=IRQ_FIRST_VECTOR;v<256;v++){
         uint64_t count=idt_vector_count((uint8_t)v);
         uint64_t rate=(count-snapshot[v])*1000ULL/elapsed;
         snapshot[v]=count;

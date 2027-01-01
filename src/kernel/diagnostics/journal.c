@@ -454,6 +454,7 @@ void journal_mark_clean_shutdown(void) {
                           klog_uptime_us(), "clean-shutdown", 14);
     flush_out();
     stopped = true;
+    (void)vfs_sync();
     (void)block_device_flush();
   }
   mutex_unlock(&journal_lock);
