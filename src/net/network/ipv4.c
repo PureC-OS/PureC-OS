@@ -3,7 +3,6 @@
 #include "../link/ethernet.h"
 #include "../util/byteorder.h"
 #include "../../lib/string.h"
-#include <arch/arch.h>
 
 #define IPV4_HANDLER_CAPACITY 8
 #define IPV4_DEFAULT_TTL 64
@@ -15,8 +14,6 @@ struct ipv4_handler_entry {
 
 static struct ipv4_handler_entry handlers[IPV4_HANDLER_CAPACITY];
 static struct ipv4_interface_config interfaces[NET_DEVICE_MAX_COUNT];
-static uint8_t transmit_packet[NET_ETHERNET_MTU];
-static volatile bool transmit_lock;
 static uint16_t next_identification=1;
 
 uint16_t ipv4_checksum(const uint8_t *data, uint16_t length){
@@ -42,16 +39,17 @@ static struct ipv4_interface_config *find_interface(
     return allocate ? free_slot : 0;
 }
 
-static void receive_packet(const struct ethernet_packet *frame){
-    const uint8_t *data=frame->payload;
-    if(frame->payload_length<IPV4_HEADER_MIN_LENGTH || (data[0]>>4)!=4){
+static void receive_packet(struct net_buffer *buffer,
+                           const struct ethernet_packet *frame){
+    const uint8_t *data=buffer->data;
+    if(buffer->length<IPV4_HEADER_MIN_LENGTH || (data[0]>>4)!=4){
         frame->device->stats.rx_errors++;
         return;
     }
     uint16_t header_length=(uint16_t)(data[0]&0x0FU)*4U;
     uint16_t total_length=net_read_be16(data+2);
     if(header_length<IPV4_HEADER_MIN_LENGTH || header_length>total_length
-       || total_length>frame->payload_length || ipv4_checksum(data,header_length)){
+       || total_length>buffer->length || ipv4_checksum(data,header_length)){
         frame->device->stats.rx_errors++;
         return;
     }
@@ -71,13 +69,14 @@ static void receive_packet(const struct ethernet_packet *frame){
         .source=net_read_be32(data+12),
         .destination=destination,
         .protocol=data[9],
-        .ttl=data[8],
-        .payload=data+header_length,
-        .payload_length=(uint16_t)(total_length-header_length)
+        .ttl=data[8]
     };
+    /* Короткий кадр карта добила нулями до 60 байт, хвост это не данные. */
+    net_buffer_trim(buffer,total_length);
+    (void)net_buffer_pull(buffer,header_length);
     for(uint8_t index=0;index<IPV4_HANDLER_CAPACITY;index++){
         if(handlers[index].handler && handlers[index].protocol==packet.protocol){
-            handlers[index].handler(&packet);
+            handlers[index].handler(buffer,&packet);
             return;
         }
     }
@@ -86,7 +85,6 @@ static void receive_packet(const struct ethernet_packet *frame){
 bool ipv4_init(void){
     memset(handlers,0,sizeof(handlers));
     memset(interfaces,0,sizeof(interfaces));
-    transmit_lock=false;
     next_identification=1;
     return ethernet_register_handler(ETHERNET_TYPE_IPV4,receive_packet);
 }
@@ -137,59 +135,76 @@ bool ipv4_get_config(struct net_device *device,
     return true;
 }
 
+/* На какой MAC слать. */
+static enum ipv4_send_result resolve(struct net_device *device,
+                                     uint32_t source, uint32_t destination,
+                                     uint8_t mac[6]){
+    struct ipv4_interface_config config;
+    bool configured=ipv4_get_config(device,&config);
+    if(source && (!configured || source!=config.address))
+        return IPV4_SEND_ERROR;
+    if(device->loopback){
+        memcpy(mac,device->mac,6);
+        return IPV4_SEND_OK;
+    }
+    if(destination==IPV4_BROADCAST){
+        memset(mac,0xFF,6);
+        return IPV4_SEND_OK;
+    }
+    if(!configured) return IPV4_SEND_ERROR;
+    uint32_t next_hop=(destination&config.netmask)
+            ==(config.address&config.netmask) ? destination : config.gateway;
+    if(!next_hop) return IPV4_SEND_ERROR;
+    return arp_resolve(device,next_hop,mac) ? IPV4_SEND_OK
+                                            : IPV4_SEND_WAITING_ARP;
+}
+
+static bool push_header(struct net_buffer *buffer, uint32_t source,
+                        uint32_t destination, uint8_t protocol){
+    uint8_t *header=net_buffer_push(buffer,IPV4_HEADER_MIN_LENGTH);
+    if(!header) return false;
+    uint16_t identification=
+        __atomic_fetch_add(&next_identification,1,__ATOMIC_RELAXED);
+    header[0]=0x45;
+    header[1]=0;
+    net_write_be16(header+2,(uint16_t)buffer->length);
+    net_write_be16(header+4,identification);
+    net_write_be16(header+6,0x4000);
+    header[8]=IPV4_DEFAULT_TTL;
+    header[9]=protocol;
+    net_write_be16(header+10,0);
+    net_write_be32(header+12,source);
+    net_write_be32(header+16,destination);
+    net_write_be16(header+10,ipv4_checksum(header,IPV4_HEADER_MIN_LENGTH));
+    return true;
+}
+
 enum ipv4_send_result ipv4_send_from(struct net_device *device,
                                      uint32_t source, uint32_t destination,
-                                     uint8_t protocol, const uint8_t *payload,
-                                     uint16_t length){
-    if(!device || !protocol || (length && !payload)
-       || length>IPV4_PAYLOAD_MAX_LENGTH) return IPV4_SEND_ERROR;
-    struct ipv4_interface_config *interface=find_interface(device,false);
-    if(source && (!interface || !interface->configured
-                  || source!=interface->address)) return IPV4_SEND_ERROR;
-    uint8_t destination_mac[6];
-    if(device->loopback){
-        memcpy(destination_mac,device->mac,sizeof(destination_mac));
-    } else if(destination==IPV4_BROADCAST){
-        memset(destination_mac,0xFF,sizeof(destination_mac));
-    } else {
-        if(!interface || !interface->configured) return IPV4_SEND_ERROR;
-        uint32_t next_hop=(destination&interface->netmask)
-                ==(interface->address&interface->netmask)
-            ? destination : interface->gateway;
-        if(!next_hop) return IPV4_SEND_ERROR;
-        if(!arp_resolve(device,next_hop,destination_mac))
-            return IPV4_SEND_WAITING_ARP;
+                                     uint8_t protocol,
+                                     struct net_buffer *buffer){
+    uint8_t mac[6];
+    enum ipv4_send_result result=IPV4_SEND_ERROR;
+    if(device && protocol && buffer && buffer->length<=IPV4_PAYLOAD_MAX_LENGTH)
+        result=resolve(device,source,destination,mac);
+    if(result!=IPV4_SEND_OK
+       || !push_header(buffer,source,destination,protocol)){
+        net_buffer_release(buffer);
+        return result==IPV4_SEND_OK ? IPV4_SEND_ERROR : result;
     }
-
-    while(__atomic_test_and_set(&transmit_lock,__ATOMIC_ACQUIRE))
-        arch_cpu_relax();
-    transmit_packet[0]=0x45;
-    transmit_packet[1]=0;
-    net_write_be16(transmit_packet+2,(uint16_t)(IPV4_HEADER_MIN_LENGTH+length));
-    net_write_be16(transmit_packet+4,next_identification++);
-    net_write_be16(transmit_packet+6,0x4000);
-    transmit_packet[8]=IPV4_DEFAULT_TTL;
-    transmit_packet[9]=protocol;
-    net_write_be16(transmit_packet+10,0);
-    net_write_be32(transmit_packet+12,source);
-    net_write_be32(transmit_packet+16,destination);
-    net_write_be16(transmit_packet+10,
-                   ipv4_checksum(transmit_packet,IPV4_HEADER_MIN_LENGTH));
-    if(length) memcpy(transmit_packet+IPV4_HEADER_MIN_LENGTH,payload,length);
-    bool sent=ethernet_send(device,destination_mac,ETHERNET_TYPE_IPV4,
-                            transmit_packet,
-                            (uint16_t)(IPV4_HEADER_MIN_LENGTH+length));
-    __atomic_clear(&transmit_lock,__ATOMIC_RELEASE);
-    return sent ? IPV4_SEND_OK : IPV4_SEND_ERROR;
+    return ethernet_send(device,mac,ETHERNET_TYPE_IPV4,buffer)
+        ? IPV4_SEND_OK : IPV4_SEND_ERROR;
 }
 
 enum ipv4_send_result ipv4_send(struct net_device *device,
                                 uint32_t destination, uint8_t protocol,
-                                const uint8_t *payload, uint16_t length){
+                                struct net_buffer *buffer){
     struct ipv4_interface_config config;
-    if(!ipv4_get_config(device,&config)) return IPV4_SEND_ERROR;
-    return ipv4_send_from(device,config.address,destination,protocol,
-                          payload,length);
+    if(!ipv4_get_config(device,&config)){
+        net_buffer_release(buffer);
+        return IPV4_SEND_ERROR;
+    }
+    return ipv4_send_from(device,config.address,destination,protocol,buffer);
 }
 
 bool ipv4_parse_address(const char *text, uint32_t *address){

@@ -103,7 +103,6 @@ static mutex_t tcp_lock;
 static struct tcp_stats stats;
 static uint16_t next_ephemeral = TCP_EPHEMERAL_FIRST;
 static uint32_t isn_counter;
-static uint8_t segment_buffer[NET_ETHERNET_MTU];
 
 static uint64_t now_ms(void) { return timer_ticks(); }
 
@@ -335,17 +334,21 @@ static uint16_t write_options(const struct tcp_socket *s, uint8_t flags,
     return s->sack_ok && s->ranges && !data_length ? write_sack(s, options) : 0;
 }
 
-/* Emits one segment for socket `s`; sequence/ack come from the caller.
- * false: карта кадр не взяла, считать его отправленным нельзя. */
+/* Один сегмент. Данные берём из буфера отправки, offset считается от snd_una.
+ * false: карта кадр не взяла или нет памяти, считать его отправленным нельзя. */
 static bool emit_segment(struct tcp_socket *s, uint32_t sequence,
-                         uint8_t flags, const uint8_t *data, uint16_t length)
+                         uint8_t flags, uint32_t offset, uint16_t length)
 {
     uint8_t options[TCP_OPTIONS_MAX];
     uint16_t options_length = write_options(s, flags, length, options);
     uint16_t header_length = (uint16_t)(TCP_HEADER_LENGTH + options_length);
-    if (header_length + length > sizeof(segment_buffer))
+    uint16_t total = (uint16_t)(header_length + length);
+    if (total > IPV4_PAYLOAD_MAX_LENGTH)
         return false;
-    uint8_t *segment = segment_buffer;
+    struct net_buffer *buffer = net_buffer_alloc(total);
+    if (!buffer)
+        return false;
+    uint8_t *segment = net_buffer_append(buffer, total);
     net_write_be16(segment, s->local_port);
     net_write_be16(segment + 2, s->remote_port);
     net_write_be32(segment + 4, sequence);
@@ -357,14 +360,12 @@ static bool emit_segment(struct tcp_socket *s, uint32_t sequence,
     net_write_be16(segment + 18, 0);
     memcpy(segment + TCP_HEADER_LENGTH, options, options_length);
     if (length)
-        memcpy(segment + header_length, data, length);
-    uint16_t total = (uint16_t)(header_length + length);
+        ring_read(s->tx_buffer, s->tx_start, offset, segment + header_length, length);
     net_write_be16(segment + 16, tcp_checksum(s->local_address, s->remote_address,
                                               segment, total));
     stats.segments_sent++;
     enum ipv4_send_result result = ipv4_send_from(
-        s->device, s->local_address, s->remote_address, IPV4_PROTOCOL_TCP,
-        segment, total);
+        s->device, s->local_address, s->remote_address, IPV4_PROTOCOL_TCP, buffer);
     s->arp_pending = (result == IPV4_SEND_WAITING_ARP);
     if (result == IPV4_SEND_ERROR)
         return false;
@@ -378,7 +379,10 @@ static void send_reset(struct net_device *device, uint32_t local_address,
                        uint16_t remote_port, uint32_t sequence, uint32_t ack,
                        uint8_t flags)
 {
-    uint8_t segment[TCP_HEADER_LENGTH];
+    struct net_buffer *buffer = net_buffer_alloc(TCP_HEADER_LENGTH);
+    if (!buffer)
+        return;
+    uint8_t *segment = net_buffer_append(buffer, TCP_HEADER_LENGTH);
     net_write_be16(segment, local_port);
     net_write_be16(segment + 2, remote_port);
     net_write_be32(segment + 4, sequence);
@@ -389,11 +393,11 @@ static void send_reset(struct net_device *device, uint32_t local_address,
     net_write_be16(segment + 16, 0);
     net_write_be16(segment + 18, 0);
     net_write_be16(segment + 16, tcp_checksum(local_address, remote_address,
-                                              segment, sizeof(segment)));
+                                              segment, TCP_HEADER_LENGTH));
     stats.resets_sent++;
     stats.segments_sent++;
     (void)ipv4_send_from(device, local_address, remote_address, IPV4_PROTOCOL_TCP,
-                         segment, sizeof(segment));
+                         buffer);
 }
 
 static void send_ack(struct tcp_socket *s)
@@ -485,11 +489,9 @@ static void tcp_output(struct tcp_socket *s)
             if (length < min_u32(unsent, s->mss) && in_flight > 0)
                 break;
         }
-        uint8_t chunk[TCP_MAX_MSS];
-        ring_read(s->tx_buffer, s->tx_start, s->snd_nxt - s->snd_una, chunk, length);
         bool last = (length == unsent);
         if (!emit_segment(s, s->snd_nxt, TCP_FLAG_ACK | (last ? TCP_FLAG_PSH : 0),
-                          chunk, (uint16_t)length))
+                          in_flight, (uint16_t)length))
         {
             output_blocked(s);
             return;
@@ -537,9 +539,7 @@ static void retransmit_head(struct tcp_socket *s)
     if (s->tx_length)
     {
         uint32_t length = min_u32(min_u32(s->tx_length, s->mss), flight);
-        uint8_t chunk[TCP_MAX_MSS];
-        ring_read(s->tx_buffer, s->tx_start, 0, chunk, length);
-        (void)emit_segment(s, s->snd_una, TCP_FLAG_ACK, chunk, (uint16_t)length);
+        (void)emit_segment(s, s->snd_una, TCP_FLAG_ACK, 0, (uint16_t)length);
     }
     else if (s->fin_seq_set)
     {
@@ -949,16 +949,17 @@ static void process_segment(struct tcp_socket *s, const struct ipv4_packet *pack
         send_ack(s);
 }
 
-static void receive_segment(const struct ipv4_packet *packet)
+static void receive_segment(struct net_buffer *buffer,
+                            const struct ipv4_packet *packet)
 {
-    if (packet->payload_length < TCP_HEADER_LENGTH)
+    if (buffer->length < TCP_HEADER_LENGTH)
         return;
-    const uint8_t *segment = packet->payload;
+    const uint8_t *segment = buffer->data;
     uint16_t header_length = (uint16_t)((segment[12] >> 4) * 4U);
-    if (header_length < TCP_HEADER_LENGTH || header_length > packet->payload_length)
+    if (header_length < TCP_HEADER_LENGTH || header_length > buffer->length)
         return;
     if (tcp_checksum(packet->source, packet->destination, segment,
-                     packet->payload_length) != 0)
+                     (uint16_t)buffer->length) != 0)
     {
         stats.bad_checksum++;
         return;
@@ -970,7 +971,7 @@ static void receive_segment(const struct ipv4_packet *packet)
     uint8_t flags = segment[13];
     uint32_t window = net_read_be16(segment + 14);
     const uint8_t *data = segment + header_length;
-    uint32_t data_length = (uint32_t)(packet->payload_length - header_length);
+    uint32_t data_length = buffer->length - header_length;
     struct syn_options peer = {TCP_DEFAULT_MSS, false};
     if (flags & TCP_FLAG_SYN)
         peer = parse_syn(segment, header_length);

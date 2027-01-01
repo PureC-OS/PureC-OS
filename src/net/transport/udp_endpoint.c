@@ -9,20 +9,14 @@
 #include <uapi/kernel/errno.h>
 #include <uapi/kernel/fd.h>
 #include "../../lib/string.h"
-#include "../../mm/pmm.h"
 
 #define UDPE_MAX 128
-#define UDPE_SLOTS 16
+/* Сколько памяти может занять очередь одного сокета. Программа не читает, а ей
+ * всё шлют и шлют: без предела любой сосед по сети съест всю память. */
+#define UDPE_QUEUE_BYTES (256U * 1024U)
 #define UDPE_EPHEMERAL_FIRST 49152U
 #define UDPE_EPHEMERAL_LAST 65535U
 #define UDPE_SEND_TIMEOUT_MS 1500U
-
-struct udpe_slot {
-  uint32_t source;
-  uint16_t port;
-  uint16_t length;
-  uint8_t data[UDP_PAYLOAD_MAX_LENGTH];
-};
 
 struct udpe {
   bool used;
@@ -35,15 +29,9 @@ struct udpe {
   uint32_t peer_address;
   uint16_t peer_port;
   struct net_device *device;
-  struct udpe_slot *ring;
-  uint64_t ring_phys;
-  uint32_t head;
-  uint32_t tail;
+  struct net_buffer_queue queue;
   uint32_t dropped;
 };
-
-#define UDPE_RING_PAGES                                                        \
-  ((sizeof(struct udpe_slot) * UDPE_SLOTS + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE)
 
 static spinlock_t udpe_lock = SPINLOCK_INIT;
 static struct udpe table[UDPE_MAX];
@@ -59,9 +47,6 @@ static struct udpe *get(int32_t id)
 
 int32_t udpe_create(void)
 {
-  uint64_t phys = pmm_allocate_contiguous(UDPE_RING_PAGES);
-  if (!phys)
-    return -KERR_NOBUFS;
   uint64_t flags = spin_lock_irqsave(&udpe_lock);
   for (int32_t i = 0; i < UDPE_MAX; i++)
   {
@@ -69,30 +54,24 @@ int32_t udpe_create(void)
       continue;
     memset(&table[i], 0, sizeof(table[i]));
     table[i].used = true;
-    table[i].ring_phys = phys;
-    table[i].ring = (struct udpe_slot *)pmm_physical_to_virtual(phys);
     spin_unlock_irqrestore(&udpe_lock, flags);
     return i;
   }
   spin_unlock_irqrestore(&udpe_lock, flags);
-  pmm_free_contiguous(phys, UDPE_RING_PAGES);
   return -KERR_NFILE;
 }
 
 void udpe_release(int32_t id)
 {
-  uint64_t phys = 0;
   uint64_t flags = spin_lock_irqsave(&udpe_lock);
   struct udpe *e = get(id);
   if (e)
   {
-    phys = e->ring_phys;
+    net_buffer_queue_clear(&e->queue);
     memset(e, 0, sizeof(*e));
     wait_queue_wake_all(&udpe_waits[id]);
   }
   spin_unlock_irqrestore(&udpe_lock, flags);
-  if (phys)
-    pmm_free_contiguous(phys, UDPE_RING_PAGES);
 }
 
 static bool port_taken_locked(uint16_t port, uint32_t address, bool reuse,
@@ -242,8 +221,8 @@ bool udpe_info(int32_t id, struct udpe_info *out)
     out->peer_address = e->peer_address;
     out->peer_port = e->peer_port;
     out->dropped = e->dropped;
-    for (uint32_t i = e->tail; i != e->head; i = (i + 1) % UDPE_SLOTS)
-      out->queued_bytes += e->ring[i].length;
+    for (const struct net_buffer *b = e->queue.head; b; b = b->next)
+      out->queued_bytes += b->length;
     if (e->device)
       strncpy(out->device, e->device->name, sizeof(out->device) - 1);
   }
@@ -277,22 +256,14 @@ int32_t udpe_name(int32_t id, bool peer, uint32_t *address, uint16_t *port)
 
 static bool loopback(uint32_t address) { return (address >> 24) == 127; }
 
-static bool enqueue_locked(struct udpe *e, uint32_t source, uint16_t port,
-                           const uint8_t *data, uint16_t length)
+static bool enqueue_locked(struct udpe *e, struct net_buffer *buffer)
 {
-  uint32_t next = (e->head + 1) % UDPE_SLOTS;
-  if (next == e->tail)
+  if (e->queue.footprint >= UDPE_QUEUE_BYTES)
   {
     e->dropped++;
     return false;
   }
-  struct udpe_slot *slot = &e->ring[e->head];
-  slot->source = source;
-  slot->port = port;
-  slot->length = length;
-  if (length)
-    memcpy(slot->data, data, length);
-  e->head = next;
+  net_buffer_queue_push(&e->queue, buffer);
   return true;
 }
 
@@ -312,19 +283,40 @@ static bool accepts(const struct udpe *e, const struct udp_datagram *d)
   return true;
 }
 
+/* Буфер умеет лежать только в одной очереди. Первый сокет получает его самого,
+ * остальным (broadcast, один порт на двоих) достаются копии. */
+static struct net_buffer *share(const struct udp_datagram *d, bool taken)
+{
+  struct net_buffer *buffer = d->buffer;
+  if (taken)
+    buffer = net_buffer_from(d->payload, d->payload_length);
+  else
+    net_buffer_hold(buffer);
+  if (buffer)
+  {
+    buffer->peer_address = d->source_address;
+    buffer->peer_port = d->source_port;
+  }
+  return buffer;
+}
+
 bool udpe_deliver(const struct udp_datagram *datagram)
 {
-  bool delivered = false;
+  bool delivered = false, taken = false;
   bool multicast = datagram->destination_address == IPV4_BROADCAST;
   uint64_t flags = spin_lock_irqsave(&udpe_lock);
   for (int32_t i = 0; i < UDPE_MAX; i++)
   {
     if (!accepts(&table[i], datagram))
       continue;
-    if (enqueue_locked(&table[i], datagram->source_address,
-                       datagram->source_port, datagram->payload,
-                       datagram->payload_length))
+    struct net_buffer *buffer = share(datagram, taken);
+    if (buffer && enqueue_locked(&table[i], buffer))
+    {
+      taken = true;
       wait_queue_wake_all(&udpe_waits[i]);
+    }
+    else
+      net_buffer_release(buffer);
     delivered = true;
     if (!multicast && !table[i].reuse)
       break;
@@ -370,8 +362,6 @@ int32_t udpe_sendto(int32_t id, const void *buffer, uint32_t length,
 {
   if (length > UDP_PAYLOAD_MAX_LENGTH)
     return -KERR_MSGSIZE;
-  uint8_t payload[UDP_PAYLOAD_MAX_LENGTH];
-  memcpy(payload, buffer, length);
   uint64_t flags = spin_lock_irqsave(&udpe_lock);
   struct udpe *e = get(id);
   if (!e)
@@ -415,15 +405,20 @@ int32_t udpe_sendto(int32_t id, const void *buffer, uint32_t length,
 
   if (loopback(address))
   {
+    struct net_buffer *packet = net_buffer_from(buffer, length);
+    if (!packet)
+      return -KERR_NOBUFS;
     struct udp_datagram d = {
+        .buffer = packet,
         .device = 0,
         .source_address = UDPE_LOOPBACK_ADDRESS,
         .destination_address = address,
         .source_port = source_port,
         .destination_port = port,
-        .payload = payload,
+        .payload = packet->data,
         .payload_length = (uint16_t)length};
     udpe_deliver(&d);
+    net_buffer_release(packet);
     return (int32_t)length;
   }
 
@@ -440,7 +435,7 @@ int32_t udpe_sendto(int32_t id, const void *buffer, uint32_t length,
   {
     enum ipv4_send_result result =
         udp_send_from(device, source, address, source_port, port,
-                      payload, (uint16_t)length);
+                      buffer, (uint16_t)length);
     if (result == IPV4_SEND_OK)
       return (int32_t)length;
     if (timer_ticks() >= deadline)
@@ -455,7 +450,6 @@ int32_t udpe_recvfrom(int32_t id, void *buffer, uint32_t length, bool nonblock,
                       uint32_t timeout_ms, bool peek, uint32_t *address,
                       uint16_t *port)
 {
-  uint8_t scratch[UDP_PAYLOAD_MAX_LENGTH];
   uint64_t deadline = timeout_ms ? timer_ticks() + timeout_ms : 0;
   for (;;)
   {
@@ -468,21 +462,20 @@ int32_t udpe_recvfrom(int32_t id, void *buffer, uint32_t length, bool nonblock,
       spin_unlock_irqrestore(&udpe_lock, flags);
       return -KERR_BADF;
     }
-    if (e->tail != e->head)
+    struct net_buffer *packet =
+        peek ? e->queue.head : net_buffer_queue_pop(&e->queue);
+    if (packet)
     {
-      struct udpe_slot *slot = &e->ring[e->tail];
-      uint32_t copy = slot->length < length ? slot->length : length;
-      memcpy(scratch, slot->data, copy);
-      uint32_t source = slot->source;
-      uint16_t source_port = slot->port;
-      if (!peek)
-        e->tail = (e->tail + 1) % UDPE_SLOTS;
+      if (peek)
+        net_buffer_hold(packet);
       spin_unlock_irqrestore(&udpe_lock, flags);
-      memcpy(buffer, scratch, copy);
+      uint32_t copy = packet->length < length ? packet->length : length;
+      memcpy(buffer, packet->data, copy);
       if (address)
-        *address = source;
+        *address = packet->peer_address;
       if (port)
-        *port = source_port;
+        *port = packet->peer_port;
+      net_buffer_release(packet);
       return (int32_t)copy;
     }
     if (nonblock || (deadline && timer_ticks() >= deadline))
@@ -512,7 +505,7 @@ int32_t udpe_poll(int32_t id)
   uint64_t flags = spin_lock_irqsave(&udpe_lock);
   struct udpe *e = get(id);
   int32_t out = e ? KPOLLOUT : KPOLLNVAL;
-  if (e && e->head != e->tail)
+  if (e && e->queue.head)
     out |= KPOLLIN;
   spin_unlock_irqrestore(&udpe_lock, flags);
   return out;

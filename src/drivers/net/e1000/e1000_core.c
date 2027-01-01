@@ -116,16 +116,15 @@ static void program_ring(struct e1000 *card, uint32_t reg,
 }
 
 static bool setup_rings(struct e1000 *card) {
-  if (!net_ring_alloc(card->dev, &card->rx, RING_COUNT,
-                      sizeof(struct rx_descriptor), BUFFER_SIZE) ||
-      !net_ring_alloc(card->dev, &card->tx, RING_COUNT,
-                      sizeof(struct tx_descriptor), BUFFER_SIZE))
+  if (!net_ring_alloc_rx(card->dev, &card->rx, RING_COUNT,
+                         sizeof(struct rx_descriptor), BUFFER_SIZE) ||
+      !net_ring_alloc_tx(card->dev, &card->tx, RING_COUNT,
+                         sizeof(struct tx_descriptor), BUFFER_SIZE))
     return false;
   for (uint32_t index = 0; index < RING_COUNT; index++) {
     volatile struct rx_descriptor *rx = net_ring_descriptor(&card->rx, index);
     volatile struct tx_descriptor *tx = net_ring_descriptor(&card->tx, index);
-    rx->address = net_ring_buffer_bus(&card->rx, index);
-    tx->address = net_ring_buffer_bus(&card->tx, index);
+    rx->address = net_ring_rx_bus(&card->rx, index);
     tx->status = STATUS_DONE; /* свободен */
   }
   return true;
@@ -146,7 +145,7 @@ static void start(struct e1000 *card) {
   io_set32(&card->regs, E1000_REG_CTRL, E1000_CTRL_SLU);
 }
 
-static bool transmit(void *context, const uint8_t *frame, uint16_t length) {
+static bool transmit(void *context, struct net_buffer *buffer) {
   struct e1000 *card = context;
   struct net_ring *ring = &card->tx;
   uint32_t index = ring->next;
@@ -158,7 +157,11 @@ static bool transmit(void *context, const uint8_t *frame, uint16_t length) {
    * пиздец. На этом мы и ловили зависание под нагрузкой. */
   if (!(descriptor->status & STATUS_DONE) || !(guard->status & STATUS_DONE))
     return false;
-  memcpy(net_ring_buffer(ring, index), frame, length);
+  uint16_t length = (uint16_t)buffer->length;
+  uint64_t address = net_ring_transmit(ring, index, buffer);
+  if (!address)
+    return false;
+  descriptor->address = address;
   descriptor->length = length;
   descriptor->checksum_offset = 0;
   descriptor->checksum_start = 0;
@@ -171,6 +174,22 @@ static bool transmit(void *context, const uint8_t *frame, uint16_t length) {
   return true;
 }
 
+static void receive_one(struct e1000 *card,
+                        const volatile struct rx_descriptor *descriptor,
+                        uint32_t index) {
+  /* Кадр из нескольких буферов сюда прийти не должен: MTU 1500, буфер 2048. */
+  if (descriptor->errors || !(descriptor->status & RX_STATUS_LAST)) {
+    card->net.stats.rx_errors++;
+    return;
+  }
+  struct net_buffer *buffer =
+      net_ring_receive(&card->rx, index, descriptor->length);
+  if (buffer)
+    (void)net_device_receive(&card->net, buffer);
+  else
+    card->net.stats.rx_dropped++;
+}
+
 static void poll(void *context, uint32_t budget) {
   struct e1000 *card = context;
   struct net_ring *ring = &card->rx;
@@ -180,13 +199,8 @@ static void poll(void *context, uint32_t budget) {
     if (!(descriptor->status & STATUS_DONE))
       break;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
-    /* Кадр из нескольких буферов сюда прийти не должен: MTU 1500, буфер 2048. */
-    if (!descriptor->errors && (descriptor->status & RX_STATUS_LAST) &&
-        descriptor->length <= NET_ETHERNET_MAX_FRAME_SIZE)
-      (void)net_device_receive(&card->net, net_ring_buffer(ring, index),
-                               descriptor->length);
-    else
-      card->net.stats.rx_errors++;
+    receive_one(card, descriptor, index);
+    descriptor->address = net_ring_rx_bus(ring, index);
     descriptor->status = 0;
     descriptor->errors = 0;
     descriptor->length = 0;

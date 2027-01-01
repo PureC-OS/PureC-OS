@@ -1,7 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Ethernet: отрезать заголовок на приёме, приклеить на отправке.
+ * Общего замка тут больше нет, у каждого пакета свой буфер, а карту сторожит
+ * net_device_transmit().
+ */
 #include "ethernet.h"
 #include "../util/byteorder.h"
 #include "../../lib/string.h"
-#include <arch/arch.h>
 
 #define ETHERNET_HANDLER_CAPACITY 8
 #define ETHERNET_TYPE_MINIMUM 0x0600
@@ -13,8 +20,10 @@ struct ethernet_handler_entry {
 
 static struct ethernet_handler_entry handlers[ETHERNET_HANDLER_CAPACITY];
 static struct ethernet_stats counters;
-static volatile bool transmit_lock;
-static uint8_t transmit_frame[NET_ETHERNET_MAX_FRAME_SIZE];
+
+static void count(uint64_t *counter){
+    __atomic_fetch_add(counter,1,__ATOMIC_RELAXED);
+}
 
 static bool mac_is_valid_destination(const uint8_t mac[6]){
     bool all_zero=true;
@@ -30,7 +39,6 @@ static bool mac_is_valid_destination(const uint8_t mac[6]){
 void ethernet_init(void){
     memset(handlers,0,sizeof(handlers));
     memset(&counters,0,sizeof(counters));
-    transmit_lock=false;
 }
 
 bool ethernet_register_handler(uint16_t ethertype, ethernet_handler handler){
@@ -48,57 +56,50 @@ bool ethernet_register_handler(uint16_t ethertype, ethernet_handler handler){
     return false;
 }
 
-bool ethernet_receive(struct net_device *device,
-                      const uint8_t *frame, uint16_t length){
-    if(!device || !frame || length<ETHERNET_HEADER_LENGTH){
-        counters.malformed++;
-        return false;
-    }
-    uint16_t ethertype=net_read_be16(frame+12);
-    if(ethertype<ETHERNET_TYPE_MINIMUM){
-        counters.malformed++;
-        return false;
+void ethernet_receive(struct net_buffer *buffer){
+    const uint8_t *header=buffer->data;
+    if(!net_buffer_pull(buffer,ETHERNET_HEADER_LENGTH)){
+        count(&counters.malformed);
+        return;
     }
     struct ethernet_packet packet={
-        .device=device,
-        .ethertype=ethertype,
-        .payload=frame+ETHERNET_HEADER_LENGTH,
-        .payload_length=(uint16_t)(length-ETHERNET_HEADER_LENGTH)
+        .device=buffer->device,
+        .ethertype=net_read_be16(header+12)
     };
-    memcpy(packet.destination,frame,6);
-    memcpy(packet.source,frame+6,6);
-    counters.received++;
+    if(packet.ethertype<ETHERNET_TYPE_MINIMUM){
+        count(&counters.malformed);
+        return;
+    }
+    memcpy(packet.destination,header,6);
+    memcpy(packet.source,header+6,6);
+    count(&counters.received);
     for(uint8_t index=0;index<ETHERNET_HANDLER_CAPACITY;index++){
-        if(handlers[index].handler && handlers[index].ethertype==ethertype){
-            handlers[index].handler(&packet);
-            return true;
+        if(handlers[index].handler
+           && handlers[index].ethertype==packet.ethertype){
+            handlers[index].handler(buffer,&packet);
+            return;
         }
     }
-    counters.unsupported++;
-    return false;
+    count(&counters.unsupported);
 }
 
 bool ethernet_send(struct net_device *device, const uint8_t destination[6],
-                   uint16_t ethertype, const uint8_t *payload,
-                   uint16_t payload_length){
-    if(!device || !destination || !mac_is_valid_destination(destination)
-       || ethertype<ETHERNET_TYPE_MINIMUM
-       || (payload_length && !payload) || payload_length>device->mtu){
-        counters.transmit_errors++;
+                   uint16_t ethertype, struct net_buffer *buffer){
+    uint8_t *header=0;
+    if(device && destination && mac_is_valid_destination(destination)
+       && ethertype>=ETHERNET_TYPE_MINIMUM && buffer
+       && buffer->length<=device->mtu)
+        header=net_buffer_push(buffer,ETHERNET_HEADER_LENGTH);
+    if(!header){
+        net_buffer_release(buffer);
+        count(&counters.transmit_errors);
         return false;
     }
-    while(__atomic_test_and_set(&transmit_lock,__ATOMIC_ACQUIRE))
-        arch_cpu_relax();
-    memcpy(transmit_frame,destination,6);
-    memcpy(transmit_frame+6,device->mac,6);
-    net_write_be16(transmit_frame+12,ethertype);
-    if(payload_length)
-        memcpy(transmit_frame+ETHERNET_HEADER_LENGTH,payload,payload_length);
-    bool sent=net_device_transmit(
-        device,transmit_frame,(uint16_t)(ETHERNET_HEADER_LENGTH+payload_length));
-    __atomic_clear(&transmit_lock,__ATOMIC_RELEASE);
-    if(sent) counters.transmitted++;
-    else counters.transmit_errors++;
+    memcpy(header,destination,6);
+    memcpy(header+6,device->mac,6);
+    net_write_be16(header+12,ethertype);
+    bool sent=net_device_transmit(device,buffer);
+    count(sent ? &counters.transmitted : &counters.transmit_errors);
     return sent;
 }
 

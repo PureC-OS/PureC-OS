@@ -23,8 +23,6 @@ struct ipv4_packet {
     uint32_t destination;
     uint8_t protocol;
     uint8_t ttl;
-    const uint8_t *payload;
-    uint16_t payload_length;
 };
 
 struct ipv4_interface_config {
@@ -35,7 +33,9 @@ struct ipv4_interface_config {
     bool configured;
 };
 
-typedef void (*ipv4_handler)(const struct ipv4_packet *packet);
+/* Заголовок IP уже отрезан, в буфере осталось только содержимое. */
+typedef void (*ipv4_handler)(struct net_buffer *buffer,
+                             const struct ipv4_packet *packet);
 
 bool ipv4_init(void);
 bool ipv4_register_handler(uint8_t protocol, ipv4_handler handler);
@@ -44,12 +44,13 @@ bool ipv4_configure(struct net_device *device, uint32_t address,
 bool ipv4_unconfigure(struct net_device *device);
 bool ipv4_get_config(struct net_device *device,
                      struct ipv4_interface_config *config);
+/* Обе забирают буфер в любом случае, даже если ARP ещё не ответил. */
 enum ipv4_send_result ipv4_send(struct net_device *device,
                                 uint32_t destination, uint8_t protocol,
-                                const uint8_t *payload, uint16_t length);
+                                struct net_buffer *buffer);
 enum ipv4_send_result ipv4_send_from(struct net_device *device,
                                      uint32_t source, uint32_t destination,
-                                     uint8_t protocol, const uint8_t *payload,
-                                     uint16_t length);
+                                     uint8_t protocol,
+                                     struct net_buffer *buffer);
 uint16_t ipv4_checksum(const uint8_t *data, uint16_t length);
 bool ipv4_parse_address(const char *text, uint32_t *address);

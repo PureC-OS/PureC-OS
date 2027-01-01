@@ -14,11 +14,11 @@ struct ethernet_packet {
     uint8_t destination[ETHERNET_ADDRESS_LENGTH];
     uint8_t source[ETHERNET_ADDRESS_LENGTH];
     uint16_t ethertype;
-    const uint8_t *payload;
-    uint16_t payload_length;
 };
 
-typedef void (*ethernet_handler)(const struct ethernet_packet *packet);
+/* Заголовок уже отрезан, в буфере осталось только содержимое. */
+typedef void (*ethernet_handler)(struct net_buffer *buffer,
+                                 const struct ethernet_packet *packet);
 
 struct ethernet_stats {
     uint64_t received;
@@ -30,9 +30,8 @@ struct ethernet_stats {
 
 void ethernet_init(void);
 bool ethernet_register_handler(uint16_t ethertype, ethernet_handler handler);
-bool ethernet_receive(struct net_device *device,
-                      const uint8_t *frame, uint16_t length);
+void ethernet_receive(struct net_buffer *buffer);
+/* Забирает буфер в любом случае. */
 bool ethernet_send(struct net_device *device, const uint8_t destination[6],
-                   uint16_t ethertype, const uint8_t *payload,
-                   uint16_t payload_length);
+                   uint16_t ethertype, struct net_buffer *buffer);
 void ethernet_get_stats(struct ethernet_stats *stats);

@@ -7,7 +7,9 @@
 #define UDP_HEADER_LENGTH 8
 #define UDP_PAYLOAD_MAX_LENGTH (IPV4_PAYLOAD_MAX_LENGTH-UDP_HEADER_LENGTH)
 
+/* payload смотрит внутрь buffer, там же лежат ровно эти байты. */
 struct udp_datagram {
+    struct net_buffer *buffer;
     struct net_device *device;
     uint32_t source_address;
     uint32_t destination_address;

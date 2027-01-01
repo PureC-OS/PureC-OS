@@ -112,8 +112,10 @@ static bool send_packet(struct net_device *device, uint16_t operation,
                         uint32_t sender_ipv4, const uint8_t target_mac[6],
                         uint32_t target_ipv4){
     static const uint8_t broadcast[6]={0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
-    uint8_t packet[ARP_PACKET_LENGTH];
-    memset(packet,0,sizeof(packet));
+    struct net_buffer *buffer=net_buffer_alloc(ARP_PACKET_LENGTH);
+    if(!buffer) return false;
+    uint8_t *packet=net_buffer_append(buffer,ARP_PACKET_LENGTH);
+    memset(packet,0,ARP_PACKET_LENGTH);
     net_write_be16(packet,ARP_HARDWARE_ETHERNET);
     net_write_be16(packet+2,ETHERNET_TYPE_IPV4);
     packet[4]=6;
@@ -125,13 +127,13 @@ static bool send_packet(struct net_device *device, uint16_t operation,
     net_write_be32(packet+24,target_ipv4);
     const uint8_t *destination=operation==ARP_OPERATION_REQUEST
         ? broadcast : target_mac;
-    return ethernet_send(device,destination,ETHERNET_TYPE_ARP,
-                         packet,sizeof(packet));
+    return ethernet_send(device,destination,ETHERNET_TYPE_ARP,buffer);
 }
 
-static void receive_packet(const struct ethernet_packet *frame){
-    const uint8_t *packet=frame->payload;
-    if(frame->payload_length<ARP_PACKET_LENGTH
+static void receive_packet(struct net_buffer *buffer,
+                           const struct ethernet_packet *frame){
+    const uint8_t *packet=buffer->data;
+    if(buffer->length<ARP_PACKET_LENGTH
        || net_read_be16(packet)!=ARP_HARDWARE_ETHERNET
        || net_read_be16(packet+2)!=ETHERNET_TYPE_IPV4
        || packet[4]!=6 || packet[5]!=4){

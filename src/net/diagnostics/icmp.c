@@ -24,15 +24,24 @@ struct ping_request {
 
 static struct ping_request pending;
 static volatile bool ping_lock;
-static volatile bool reply_lock;
-static uint8_t reply_packet[IPV4_PAYLOAD_MAX_LENGTH];
 static uint16_t next_identifier=0x5000;
 
-static void receive_icmp(const struct ipv4_packet *packet){
-    if(packet->payload_length<8 || ipv4_checksum(packet->payload,
-                                                 packet->payload_length))
+static void send_echo_reply(const struct net_buffer *request,
+                            const struct ipv4_packet *packet){
+    struct net_buffer *reply=net_buffer_from(request->data,request->length);
+    if(!reply) return;
+    reply->data[0]=ICMP_ECHO_REPLY;
+    net_write_be16(reply->data+2,0);
+    net_write_be16(reply->data+2,
+                   ipv4_checksum(reply->data,(uint16_t)reply->length));
+    (void)ipv4_send(packet->device,packet->source,IPV4_PROTOCOL_ICMP,reply);
+}
+
+static void receive_icmp(struct net_buffer *buffer,
+                         const struct ipv4_packet *packet){
+    const uint8_t *data=buffer->data;
+    if(buffer->length<8 || ipv4_checksum(data,(uint16_t)buffer->length))
         return;
-    const uint8_t *data=packet->payload;
     if(data[0]==ICMP_ECHO_REPLY && data[1]==0 && pending.active
        && packet->device==pending.device && packet->source==pending.address
        && net_read_be16(data+4)==pending.identifier
@@ -42,23 +51,13 @@ static void receive_icmp(const struct ipv4_packet *packet){
         pending.complete=true;
         return;
     }
-    if(data[0]!=ICMP_ECHO_REQUEST || data[1]!=0
-       || __atomic_test_and_set(&reply_lock,__ATOMIC_ACQUIRE)) return;
-    memcpy(reply_packet,data,packet->payload_length);
-    reply_packet[0]=ICMP_ECHO_REPLY;
-    reply_packet[2]=0;
-    reply_packet[3]=0;
-    net_write_be16(reply_packet+2,
-                   ipv4_checksum(reply_packet,packet->payload_length));
-    (void)ipv4_send(packet->device,packet->source,IPV4_PROTOCOL_ICMP,
-                    reply_packet,packet->payload_length);
-    __atomic_clear(&reply_lock,__ATOMIC_RELEASE);
+    if(data[0]==ICMP_ECHO_REQUEST && data[1]==0)
+        send_echo_reply(buffer,packet);
 }
 
 bool icmp_init(void){
     memset(&pending,0,sizeof(pending));
     ping_lock=false;
-    reply_lock=false;
     return ipv4_register_handler(IPV4_PROTOCOL_ICMP,receive_icmp);
 }
 
@@ -87,7 +86,8 @@ enum icmp_ping_status icmp_ping(struct net_device *device, uint32_t address,
     while(timer_ticks()-start<timeout_ms){
         if(!sent){
             enum ipv4_send_result result=ipv4_send(
-                device,address,IPV4_PROTOCOL_ICMP,echo,sizeof(echo));
+                device,address,IPV4_PROTOCOL_ICMP,
+                net_buffer_from(echo,sizeof(echo)));
             if(result==IPV4_SEND_ERROR){
                 pending.active=false;
                 __atomic_clear(&ping_lock,__ATOMIC_RELEASE);

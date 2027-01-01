@@ -2,7 +2,6 @@
 #include "udp_endpoint.h"
 #include "../util/byteorder.h"
 #include "../../lib/string.h"
-#include <arch/arch.h>
 
 #define UDP_BINDING_CAPACITY 8
 
@@ -12,33 +11,40 @@ struct udp_binding {
 };
 
 static struct udp_binding bindings[UDP_BINDING_CAPACITY];
-static uint8_t transmit_datagram[IPV4_PAYLOAD_MAX_LENGTH];
-static volatile bool transmit_lock;
 
-static void receive_datagram(const struct ipv4_packet *packet){
-    if(packet->payload_length<UDP_HEADER_LENGTH) return;
-    const uint8_t *data=packet->payload;
+/* Сумма вместе с псевдозаголовком. У целой датаграммы выйдет 0xFFFF. */
+static uint16_t datagram_sum(uint32_t source, uint32_t destination,
+                             const uint8_t *datagram, uint16_t length){
+    uint32_t sum=(source>>16)+(source&0xFFFF)
+        +(destination>>16)+(destination&0xFFFF)+IPV4_PROTOCOL_UDP+length;
+    for(uint32_t i=0;i+1<length;i+=2) sum+=net_read_be16(datagram+i);
+    if(length&1) sum+=(uint32_t)datagram[length-1]<<8;
+    while(sum>>16) sum=(sum&0xFFFF)+(sum>>16);
+    return (uint16_t)sum;
+}
+
+static void receive_datagram(struct net_buffer *buffer,
+                             const struct ipv4_packet *packet){
+    if(buffer->length<UDP_HEADER_LENGTH) return;
+    const uint8_t *data=buffer->data;
     uint16_t length=net_read_be16(data+4);
-    if(length<UDP_HEADER_LENGTH || length>packet->payload_length) return;
+    if(length<UDP_HEADER_LENGTH || length>buffer->length) return;
+    /* Ноль вместо суммы разрешён, отправитель просто не стал считать. */
+    if(net_read_be16(data+6)
+       && datagram_sum(packet->source,packet->destination,data,length)!=0xFFFF)
+        return;
+    net_buffer_trim(buffer,length);
+    (void)net_buffer_pull(buffer,UDP_HEADER_LENGTH);
     struct udp_datagram datagram={
+        .buffer=buffer,
         .device=packet->device,
         .source_address=packet->source,
         .destination_address=packet->destination,
         .source_port=net_read_be16(data),
         .destination_port=net_read_be16(data+2),
-        .payload=data+UDP_HEADER_LENGTH,
-        .payload_length=(uint16_t)(length-UDP_HEADER_LENGTH)
+        .payload=buffer->data,
+        .payload_length=(uint16_t)buffer->length
     };
-    if(net_read_be16(data+6)){
-        uint32_t sum=0;
-        sum+=(packet->source>>16)&0xFFFF; sum+=packet->source&0xFFFF;
-        sum+=(packet->destination>>16)&0xFFFF; sum+=packet->destination&0xFFFF;
-        sum+=IPV4_PROTOCOL_UDP; sum+=length;
-        for(uint16_t i=0;i+1<length;i+=2) sum+=(uint32_t)((data[i]<<8)|data[i+1]);
-        if(length&1) sum+=(uint32_t)(data[length-1]<<8);
-        while(sum>>16) sum=(sum&0xFFFF)+(sum>>16);
-        if((uint16_t)sum!=0xFFFF) return;
-    }
     for(uint8_t index=0;index<UDP_BINDING_CAPACITY;index++){
         if(bindings[index].handler
            && bindings[index].port==datagram.destination_port){
@@ -72,22 +78,8 @@ bool udp_port_bound(uint16_t port){
     return false;
 }
 
-static uint16_t udp_checksum(uint32_t source, uint32_t destination,
-                             const uint8_t *datagram, uint16_t length){
-    uint32_t sum=0;
-    sum+=(source>>16)&0xFFFF; sum+=source&0xFFFF;
-    sum+=(destination>>16)&0xFFFF; sum+=destination&0xFFFF;
-    sum+=IPV4_PROTOCOL_UDP; sum+=length;
-    for(uint16_t i=0;i+1<length;i+=2) sum+=(uint32_t)((datagram[i]<<8)|datagram[i+1]);
-    if(length&1) sum+=(uint32_t)(datagram[length-1]<<8);
-    while(sum>>16) sum=(sum&0xFFFF)+(sum>>16);
-    uint16_t result=(uint16_t)~sum;
-    return result ? result : 0xFFFF;
-}
-
 bool udp_init(void){
     memset(bindings,0,sizeof(bindings));
-    transmit_lock=false;
     return ipv4_register_handler(IPV4_PROTOCOL_UDP,receive_datagram);
 }
 
@@ -114,21 +106,20 @@ enum ipv4_send_result udp_send_from(struct net_device *device,
     if(!source_port || !destination_port || (length && !payload)
        || length>UDP_PAYLOAD_MAX_LENGTH) return IPV4_SEND_ERROR;
 
-    while(__atomic_test_and_set(&transmit_lock,__ATOMIC_ACQUIRE))
-        arch_cpu_relax();
-    net_write_be16(transmit_datagram,source_port);
-    net_write_be16(transmit_datagram+2,destination_port);
-    net_write_be16(transmit_datagram+4,(uint16_t)(UDP_HEADER_LENGTH+length));
-    net_write_be16(transmit_datagram+6,0);
-    if(length) memcpy(transmit_datagram+UDP_HEADER_LENGTH,payload,length);
-    net_write_be16(transmit_datagram+6,
-                   udp_checksum(source_address,destination_address,
-                                transmit_datagram,(uint16_t)(UDP_HEADER_LENGTH+length)));
-    enum ipv4_send_result result=ipv4_send_from(
-        device,source_address,destination_address,IPV4_PROTOCOL_UDP,
-        transmit_datagram,(uint16_t)(UDP_HEADER_LENGTH+length));
-    __atomic_clear(&transmit_lock,__ATOMIC_RELEASE);
-    return result;
+    struct net_buffer *buffer=net_buffer_from(payload,length);
+    if(!buffer) return IPV4_SEND_ERROR;
+    uint8_t *header=net_buffer_push(buffer,UDP_HEADER_LENGTH);
+    uint16_t total=(uint16_t)buffer->length;
+    net_write_be16(header,source_port);
+    net_write_be16(header+2,destination_port);
+    net_write_be16(header+4,total);
+    net_write_be16(header+6,0);
+    uint16_t checksum=(uint16_t)~datagram_sum(source_address,
+                                              destination_address,header,total);
+    /* Ноль значит "суммы нет", поэтому настоящий ноль пишут единицами. */
+    net_write_be16(header+6,checksum ? checksum : 0xFFFF);
+    return ipv4_send_from(device,source_address,destination_address,
+                          IPV4_PROTOCOL_UDP,buffer);
 }
 
 enum ipv4_send_result udp_send(struct net_device *device,

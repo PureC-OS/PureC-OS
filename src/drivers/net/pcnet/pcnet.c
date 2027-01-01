@@ -133,19 +133,17 @@ static bool reset(struct pcnet *card) {
 }
 
 static bool setup_memory(struct pcnet *card) {
-  if (!net_ring_alloc(card->dev, &card->rx, RING_COUNT,
-                      sizeof(struct rx_descriptor), BUFFER_SIZE) ||
-      !net_ring_alloc(card->dev, &card->tx, RING_COUNT,
-                      sizeof(struct tx_descriptor), BUFFER_SIZE) ||
+  if (!net_ring_alloc_rx(card->dev, &card->rx, RING_COUNT,
+                         sizeof(struct rx_descriptor), BUFFER_SIZE) ||
+      !net_ring_alloc_tx(card->dev, &card->tx, RING_COUNT,
+                         sizeof(struct tx_descriptor), BUFFER_SIZE) ||
       !dma_alloc(card->dev, &card->init, sizeof(struct init_block)))
     return false;
   for (uint32_t index = 0; index < RING_COUNT; index++) {
     volatile struct rx_descriptor *rx = net_ring_descriptor(&card->rx, index);
-    volatile struct tx_descriptor *tx = net_ring_descriptor(&card->tx, index);
-    rx->address = (uint32_t)net_ring_buffer_bus(&card->rx, index);
+    rx->address = (uint32_t)net_ring_rx_bus(&card->rx, index);
     rx->buffer_length = encode_length(BUFFER_SIZE);
     rx->status = DESC_CARD_OWNS;
-    tx->address = (uint32_t)net_ring_buffer_bus(&card->tx, index);
   }
   struct init_block *init = card->init.cpu;
   init->ring_lengths =
@@ -169,7 +167,7 @@ static bool start(struct pcnet *card) {
   return status_wait(card, STATUS_RUNNING, STATUS_RUNNING);
 }
 
-static bool transmit(void *context, const uint8_t *frame, uint16_t length) {
+static bool transmit(void *context, struct net_buffer *buffer) {
   struct pcnet *card = context;
   struct net_ring *ring = &card->tx;
   volatile struct tx_descriptor *descriptor =
@@ -177,12 +175,16 @@ static bool transmit(void *context, const uint8_t *frame, uint16_t length) {
   if (descriptor->status & DESC_CARD_OWNS)
     return false;
   __atomic_thread_fence(__ATOMIC_ACQUIRE);
-  uint8_t *buffer = net_ring_buffer(ring, ring->next);
-  uint32_t padded = length < FRAME_MIN ? FRAME_MIN : length;
-  memcpy(buffer, frame, length);
-  memset(buffer + length, 0, padded - length);
+  if (!net_buffer_pad(buffer, FRAME_MIN))
+    return false;
+  /* Длину берём заранее: net_ring_transmit() пакет уже мог освободить. */
+  uint32_t length = buffer->length;
+  uint64_t address = net_ring_transmit(ring, ring->next, buffer);
+  if (!address)
+    return false;
+  descriptor->address = (uint32_t)address;
   descriptor->misc = 0;
-  descriptor->length = encode_length(padded);
+  descriptor->length = encode_length(length);
   /* Бит владельца ставим последним: после него дескриптор уже не наш. */
   __atomic_thread_fence(__ATOMIC_RELEASE);
   descriptor->status = DESC_CARD_OWNS | DESC_WHOLE_FRAME;
@@ -193,8 +195,7 @@ static bool transmit(void *context, const uint8_t *frame, uint16_t length) {
 }
 
 static void receive_one(struct pcnet *card,
-                        volatile struct rx_descriptor *descriptor,
-                        const uint8_t *buffer) {
+                        volatile struct rx_descriptor *descriptor) {
   uint16_t status = descriptor->status;
   uint32_t length = descriptor->frame_length & 0x0FFFU;
   if ((status & DESC_ERROR) ||
@@ -202,7 +203,12 @@ static void receive_one(struct pcnet *card,
     card->net.stats.rx_errors++;
     return;
   }
-  (void)net_device_receive(&card->net, buffer, (uint16_t)(length - CRC_SIZE));
+  struct net_buffer *buffer =
+      net_ring_receive(&card->rx, card->rx.next, length - CRC_SIZE);
+  if (buffer)
+    (void)net_device_receive(&card->net, buffer);
+  else
+    card->net.stats.rx_dropped++;
 }
 
 static void poll(void *context, uint32_t budget) {
@@ -224,7 +230,8 @@ static void poll(void *context, uint32_t budget) {
     if (descriptor->status & DESC_CARD_OWNS)
       break;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
-    receive_one(card, descriptor, net_ring_buffer(ring, ring->next));
+    receive_one(card, descriptor);
+    descriptor->address = (uint32_t)net_ring_rx_bus(ring, ring->next);
     descriptor->frame_length = 0;
     descriptor->buffer_length = encode_length(BUFFER_SIZE);
     __atomic_thread_fence(__ATOMIC_RELEASE);
