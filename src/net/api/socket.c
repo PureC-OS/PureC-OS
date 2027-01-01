@@ -396,7 +396,7 @@ int32_t sock_listen(int32_t id, int32_t backlog)
         return -KERR_DESTADDRREQ;
     if (backlog < 1)
         backlog = 1;
-    int32_t status = tcp_listen(s.tcp, info.local_port, (uint8_t)backlog);
+    int32_t status = tcp_listen(s.tcp, info.local_port, (uint32_t)backlog);
     return status == TCP_OK ? 0 : map_error(status, false, false);
 }
 

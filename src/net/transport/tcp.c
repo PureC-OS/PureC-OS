@@ -5,6 +5,7 @@
 #include "../../kernel/sync/mutex.h"
 #include "../../kernel/sync/waitqueue.h"
 #include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 #include "../../mm/pmm.h"
 
 #define TCP_FLAG_FIN 0x01
@@ -16,6 +17,11 @@
 #define TCP_OPTION_END 0
 #define TCP_OPTION_NOP 1
 #define TCP_OPTION_MSS 2
+#define TCP_OPTION_SACK_PERMITTED 4
+#define TCP_OPTION_SACK 5
+/* Место под опции в заголовке 40 байт, больше четырёх кусков туда не влезет. */
+#define TCP_SACK_BLOCKS_MAX 4U
+#define TCP_OPTIONS_MAX 40U
 
 #define TCP_DEFAULT_MSS 536U
 #define TCP_INITIAL_RTO_MS 1000U
@@ -34,6 +40,14 @@
 #define SEQ_LEQ(a, b) ((int32_t)((a) - (b)) <= 0)
 #define SEQ_GT(a, b) ((int32_t)((a) - (b)) > 0)
 
+/* Кусок, который пришёл раньше времени: перед ним дырка от потерянного
+ * сегмента. Сами данные уже лежат в rx_buffer на своём месте. */
+struct rx_range
+{
+    struct rx_range *next;
+    uint32_t start, end;
+};
+
 struct tcp_socket
 {
     struct wait_queue waiters;
@@ -47,15 +61,23 @@ struct tcp_socket
     uint16_t local_port, remote_port;
     int32_t index;
     int32_t parent;
-    uint8_t backlog;
+    uint32_t backlog;
     int32_t accept_queue[TCP_ACCEPT_BACKLOG_MAX];
-    uint8_t accept_count;
+    uint32_t accept_count;
 
     uint32_t iss, snd_una, snd_nxt, snd_max, snd_wnd, snd_wl1, snd_wl2;
     uint32_t irs, rcv_nxt;
+    uint32_t rcv_adv; /* докуда мы разрешили слать, по последнему ACK */
+    struct rx_range *ranges;
+    uint32_t recent_sequence;
+    bool sack_ok;
+    bool early_fin;
+    uint32_t early_fin_sequence;
+    bool send_blocked, ack_blocked; /* карта не взяла кадр, повторить */
     uint32_t mss, cwnd, ssthresh;
     uint8_t dup_acks;
     bool in_recovery;
+    uint32_t recover;
 
     bool fin_queued, fin_seq_set, fin_received;
     uint32_t fin_seq;
@@ -154,8 +176,51 @@ static void socket_wake(struct tcp_socket *s)
     wait_queue_wake_all(&s->waiters);
 }
 
+static void ranges_free(struct tcp_socket *s)
+{
+    while (s->ranges)
+    {
+        struct rx_range *range = s->ranges;
+        s->ranges = range->next;
+        kfree(range);
+    }
+}
+
+/* Список отсортирован и без пересечений. false, если нет памяти: тогда сегмент
+ * просто пришлют ещё раз. */
+static bool ranges_add(struct tcp_socket *s, uint32_t start, uint32_t end)
+{
+    struct rx_range **link = &s->ranges;
+    while (*link && SEQ_LT((*link)->end, start))
+        link = &(*link)->next;
+    struct rx_range *range = *link;
+    if (!range || SEQ_GT(range->start, end))
+    {
+        struct rx_range *fresh = kmalloc(sizeof(*fresh));
+        if (!fresh)
+            return false;
+        *fresh = (struct rx_range){range, start, end};
+        *link = fresh;
+        return true;
+    }
+    if (SEQ_LT(start, range->start))
+        range->start = start;
+    if (SEQ_GT(end, range->end))
+        range->end = end;
+    while (range->next && SEQ_LEQ(range->next->start, range->end))
+    {
+        struct rx_range *merged = range->next;
+        if (SEQ_GT(merged->end, range->end))
+            range->end = merged->end;
+        range->next = merged->next;
+        kfree(merged);
+    }
+    return true;
+}
+
 static void socket_reset(struct tcp_socket *s)
 {
+    ranges_free(s);
     int32_t index = s->index;
     size_t keep = offsetof(struct tcp_socket, used);
     memset((uint8_t *)s + keep, 0, sizeof(*s) - keep);
@@ -213,6 +278,8 @@ static void enter_closed(struct tcp_socket *s, int error)
         s->error = error;
     s->state = TCP_STATE_CLOSED;
     s->timer_armed = false;
+    s->send_blocked = s->ack_blocked = false;
+    ranges_free(s);
     s->fin_received = true;
     if (s->app_closed)
         socket_release(s);
@@ -226,14 +293,58 @@ static void arm_timer(struct tcp_socket *s)
     s->timer_deadline = now_ms() + (s->arp_pending ? TCP_ARP_RETRY_MS : s->rto_ms);
 }
 
-/* Emits one segment for socket `s`; sequence/ack come from the caller. */
-static void emit_segment(struct tcp_socket *s, uint32_t sequence,
-                         uint8_t flags, const uint8_t *data, uint16_t length,
-                         bool with_mss)
+/* Рассказать, какие куски уже у нас: тогда нам пришлют только дырки, а не всё
+ * подряд. Первым по правилам идёт тот, куда лёг последний сегмент. */
+static uint16_t write_sack(const struct tcp_socket *s, uint8_t *options)
 {
-    uint16_t header_length = with_mss ? TCP_HEADER_LENGTH + 4 : TCP_HEADER_LENGTH;
+    uint32_t count = 0;
+    uint8_t *block = options + 4;
+    for (uint32_t pass = 0; pass < 2; pass++)
+        for (const struct rx_range *r = s->ranges; r && count < TCP_SACK_BLOCKS_MAX; r = r->next)
+        {
+            bool recent = SEQ_LEQ(r->start, s->recent_sequence) && SEQ_LT(s->recent_sequence, r->end);
+            if (recent != (pass == 0))
+                continue;
+            net_write_be32(block, r->start);
+            net_write_be32(block + 4, r->end);
+            block += 8;
+            count++;
+        }
+    options[0] = options[1] = TCP_OPTION_NOP;
+    options[2] = TCP_OPTION_SACK;
+    options[3] = (uint8_t)(2U + 8U * count);
+    return (uint16_t)(4U + 8U * count);
+}
+
+static uint16_t write_options(const struct tcp_socket *s, uint8_t flags,
+                              uint16_t data_length, uint8_t *options)
+{
+    if (flags & TCP_FLAG_SYN)
+    {
+        options[0] = TCP_OPTION_MSS;
+        options[1] = 4;
+        net_write_be16(options + 2, (uint16_t)TCP_MAX_MSS);
+        /* В ответном SYN обещать SACK можно, только если его предложили. */
+        if ((flags & TCP_FLAG_ACK) && !s->sack_ok)
+            return 4;
+        options[4] = options[5] = TCP_OPTION_NOP;
+        options[6] = TCP_OPTION_SACK_PERMITTED;
+        options[7] = 2;
+        return 8;
+    }
+    return s->sack_ok && s->ranges && !data_length ? write_sack(s, options) : 0;
+}
+
+/* Emits one segment for socket `s`; sequence/ack come from the caller.
+ * false: карта кадр не взяла, считать его отправленным нельзя. */
+static bool emit_segment(struct tcp_socket *s, uint32_t sequence,
+                         uint8_t flags, const uint8_t *data, uint16_t length)
+{
+    uint8_t options[TCP_OPTIONS_MAX];
+    uint16_t options_length = write_options(s, flags, length, options);
+    uint16_t header_length = (uint16_t)(TCP_HEADER_LENGTH + options_length);
     if (header_length + length > sizeof(segment_buffer))
-        return;
+        return false;
     uint8_t *segment = segment_buffer;
     net_write_be16(segment, s->local_port);
     net_write_be16(segment + 2, s->remote_port);
@@ -244,12 +355,7 @@ static void emit_segment(struct tcp_socket *s, uint32_t sequence,
     net_write_be16(segment + 14, (uint16_t)receive_window(s));
     net_write_be16(segment + 16, 0);
     net_write_be16(segment + 18, 0);
-    if (with_mss)
-    {
-        segment[20] = TCP_OPTION_MSS;
-        segment[21] = 4;
-        net_write_be16(segment + 22, (uint16_t)TCP_MAX_MSS);
-    }
+    memcpy(segment + TCP_HEADER_LENGTH, options, options_length);
     if (length)
         memcpy(segment + header_length, data, length);
     uint16_t total = (uint16_t)(header_length + length);
@@ -260,6 +366,11 @@ static void emit_segment(struct tcp_socket *s, uint32_t sequence,
         s->device, s->local_address, s->remote_address, IPV4_PROTOCOL_TCP,
         segment, total);
     s->arp_pending = (result == IPV4_SEND_WAITING_ARP);
+    if (result == IPV4_SEND_ERROR)
+        return false;
+    if (flags & TCP_FLAG_ACK)
+        s->rcv_adv = s->rcv_nxt + receive_window(s);
+    return true;
 }
 
 static void send_reset(struct net_device *device, uint32_t local_address,
@@ -287,7 +398,7 @@ static void send_reset(struct net_device *device, uint32_t local_address,
 
 static void send_ack(struct tcp_socket *s)
 {
-    emit_segment(s, s->snd_nxt, TCP_FLAG_ACK, 0, 0, false);
+    s->ack_blocked = !emit_segment(s, s->snd_nxt, TCP_FLAG_ACK, 0, 0);
 }
 
 static void send_syn(struct tcp_socket *s)
@@ -295,7 +406,7 @@ static void send_syn(struct tcp_socket *s)
     uint8_t flags = TCP_FLAG_SYN;
     if (s->state == TCP_STATE_SYN_RECEIVED)
         flags |= TCP_FLAG_ACK;
-    emit_segment(s, s->iss, flags, 0, 0, true);
+    (void)emit_segment(s, s->iss, flags, 0, 0);
 }
 
 static void note_send_for_rtt(struct tcp_socket *s, uint32_t end_sequence)
@@ -335,11 +446,22 @@ static uint32_t unsent_bytes(const struct tcp_socket *s)
     return offset >= s->tx_length ? 0 : s->tx_length - offset;
 }
 
+/* Кольцо отправки забито. Раньше сегмент тут считался улетевшим, и соединение
+ * стояло до таймера. Теперь tcp_poll повторит через миллисекунду, а таймер
+ * нужен на случай, если карта сдохла насовсем. */
+static void output_blocked(struct tcp_socket *s)
+{
+    s->send_blocked = true;
+    if (!s->timer_armed)
+        arm_timer(s);
+}
+
 /* Sends as much queued data (and finally FIN) as the windows allow. */
 static void tcp_output(struct tcp_socket *s)
 {
     if (s->state != TCP_STATE_ESTABLISHED && s->state != TCP_STATE_CLOSE_WAIT && s->state != TCP_STATE_FIN_WAIT_1 && s->state != TCP_STATE_CLOSING && s->state != TCP_STATE_LAST_ACK)
         return;
+    s->send_blocked = false;
     uint32_t window = min_u32(s->snd_wnd, s->cwnd);
     for (;;)
     {
@@ -366,8 +488,12 @@ static void tcp_output(struct tcp_socket *s)
         uint8_t chunk[TCP_MAX_MSS];
         ring_read(s->tx_buffer, s->tx_start, s->snd_nxt - s->snd_una, chunk, length);
         bool last = (length == unsent);
-        emit_segment(s, s->snd_nxt, TCP_FLAG_ACK | (last ? TCP_FLAG_PSH : 0),
-                     chunk, (uint16_t)length, false);
+        if (!emit_segment(s, s->snd_nxt, TCP_FLAG_ACK | (last ? TCP_FLAG_PSH : 0),
+                          chunk, (uint16_t)length))
+        {
+            output_blocked(s);
+            return;
+        }
         if (SEQ_GT(s->snd_nxt + length, s->snd_max))
             note_send_for_rtt(s, s->snd_nxt + length);
         s->snd_nxt += length;
@@ -383,7 +509,11 @@ static void tcp_output(struct tcp_socket *s)
             s->fin_seq_set = true;
             s->fin_seq = s->snd_nxt;
         }
-        emit_segment(s, s->snd_nxt, TCP_FLAG_ACK | TCP_FLAG_FIN, 0, 0, false);
+        if (!emit_segment(s, s->snd_nxt, TCP_FLAG_ACK | TCP_FLAG_FIN, 0, 0))
+        {
+            output_blocked(s);
+            return;
+        }
         s->snd_nxt++;
         if (SEQ_GT(s->snd_nxt, s->snd_max))
             s->snd_max = s->snd_nxt;
@@ -409,17 +539,17 @@ static void retransmit_head(struct tcp_socket *s)
         uint32_t length = min_u32(min_u32(s->tx_length, s->mss), flight);
         uint8_t chunk[TCP_MAX_MSS];
         ring_read(s->tx_buffer, s->tx_start, 0, chunk, length);
-        emit_segment(s, s->snd_una, TCP_FLAG_ACK, chunk, (uint16_t)length, false);
+        (void)emit_segment(s, s->snd_una, TCP_FLAG_ACK, chunk, (uint16_t)length);
     }
     else if (s->fin_seq_set)
     {
-        emit_segment(s, s->fin_seq, TCP_FLAG_ACK | TCP_FLAG_FIN, 0, 0, false);
+        (void)emit_segment(s, s->fin_seq, TCP_FLAG_ACK | TCP_FLAG_FIN, 0, 0);
     }
 }
 
-static uint8_t parent_pending_children(int32_t parent)
+static uint32_t parent_pending_children(int32_t parent)
 {
-    uint8_t count = 0;
+    uint32_t count = 0;
     for (uint32_t index = 0; index < socket_count; index++)
     {
         if ((*slots[index]).used && (*slots[index]).parent == parent && (*slots[index]).state == TCP_STATE_SYN_RECEIVED)
@@ -455,9 +585,16 @@ static void start_time_wait(struct tcp_socket *s)
     s->time_wait_deadline = now_ms() + TCP_TIME_WAIT_MS;
 }
 
-static uint32_t parse_mss(const uint8_t *segment, uint16_t header_length)
+struct syn_options
+{
+    uint32_t mss;
+    bool sack;
+};
+
+static struct syn_options parse_syn(const uint8_t *segment, uint16_t header_length)
 {
     uint32_t mss = TCP_DEFAULT_MSS;
+    bool sack = false;
     uint16_t position = TCP_HEADER_LENGTH;
     while (position < header_length)
     {
@@ -476,11 +613,13 @@ static uint32_t parse_mss(const uint8_t *segment, uint16_t header_length)
             break;
         if (kind == TCP_OPTION_MSS && option_length == 4)
             mss = net_read_be16(segment + position + 2);
+        if (kind == TCP_OPTION_SACK_PERMITTED && option_length == 2)
+            sack = true;
         position = (uint16_t)(position + option_length);
     }
     if (mss < 64)
         mss = TCP_DEFAULT_MSS;
-    return min_u32(mss, TCP_MAX_MSS);
+    return (struct syn_options){min_u32(mss, TCP_MAX_MSS), sack};
 }
 
 static struct tcp_socket *find_socket(uint32_t local_address,
@@ -512,6 +651,7 @@ static void handle_ack(struct tcp_socket *s, uint32_t ack, uint32_t window,
     if (SEQ_LT(s->snd_una, ack) && SEQ_LEQ(ack, s->snd_max))
     {
         uint32_t acked = ack - s->snd_una;
+        bool partial = s->in_recovery && SEQ_LT(ack, s->recover);
         bool fin_acked = s->fin_seq_set && SEQ_GT(ack, s->fin_seq);
         uint32_t data_acked = acked - (fin_acked ? 1U : 0U);
         if (data_acked > s->tx_length)
@@ -529,7 +669,7 @@ static void handle_ack(struct tcp_socket *s, uint32_t ack, uint32_t window,
         if (s->in_recovery)
         {
             s->cwnd = s->ssthresh;
-            s->in_recovery = false;
+            s->in_recovery = partial;
         }
         else if (s->cwnd < s->ssthresh)
         {
@@ -546,6 +686,10 @@ static void handle_ack(struct tcp_socket *s, uint32_t ack, uint32_t window,
             s->timer_armed = false;
         else
             arm_timer(s);
+        /* Подтвердили не всё, что было в пути: потерялся не один сегмент.
+         * Следующую дырку закрываем сразу, а не ждём таймера на каждую. */
+        if (partial)
+            retransmit_head(s);
         if (fin_acked)
         {
             if (s->state == TCP_STATE_FIN_WAIT_1)
@@ -564,19 +708,21 @@ static void handle_ack(struct tcp_socket *s, uint32_t ack, uint32_t window,
     }
     else if (ack == s->snd_una && !has_data && s->snd_una != s->snd_max && window == s->snd_wnd)
     {
-        s->dup_acks++;
-        if (s->dup_acks == 3)
+        if (s->dup_acks < UINT8_MAX)
+            s->dup_acks++;
+        if (s->in_recovery)
+        {
+            s->cwnd += s->mss;
+        }
+        else if (s->dup_acks == 3)
         {
             uint32_t flight = s->snd_nxt - s->snd_una;
             s->ssthresh = max_u32(flight / 2, 2U * s->mss);
             s->cwnd = s->ssthresh + 3U * s->mss;
             s->in_recovery = true;
+            s->recover = s->snd_max;
             stats.fast_retransmits++;
             retransmit_head(s);
-        }
-        else if (s->dup_acks > 3 && s->in_recovery)
-        {
-            s->cwnd += s->mss;
         }
     }
     if (SEQ_LT(s->snd_wl1, sequence) || (s->snd_wl1 == sequence && SEQ_LEQ(s->snd_wl2, ack)))
@@ -587,10 +733,54 @@ static void handle_ack(struct tcp_socket *s, uint32_t ack, uint32_t window,
     }
 }
 
+static void receive_advance(struct tcp_socket *s, uint32_t length)
+{
+    s->rx_length += length;
+    s->rcv_nxt += length;
+}
+
+/* sequence не раньше rcv_nxt. Раньше всё, что пришло не строго по порядку,
+ * летело нахуй: потерялся один сегмент, и серверу приходилось слать заново
+ * весь хвост окна, хотя он уже был у нас в руках. */
+static void receive_data(struct tcp_socket *s, uint32_t sequence,
+                         const uint8_t *data, uint32_t length)
+{
+    uint32_t offset = sequence - s->rcv_nxt;
+    uint32_t space = TCP_BUFFER_SIZE - s->rx_length;
+    if (offset >= space)
+        return;
+    uint32_t take = min_u32(length, space - offset);
+    if (offset)
+    {
+        stats.out_of_order++;
+        if (!ranges_add(s, sequence, sequence + take))
+            return;
+        s->recent_sequence = sequence;
+        ring_write(s->rx_buffer, s->rx_start, s->rx_length + offset, data, take);
+        return;
+    }
+    ring_write(s->rx_buffer, s->rx_start, s->rx_length, data, take);
+    receive_advance(s, take);
+    /* Дырка закрылась, дальше может лежать уже готовый кусок. */
+    while (s->ranges && SEQ_LEQ(s->ranges->start, s->rcv_nxt))
+    {
+        struct rx_range *range = s->ranges;
+        if (SEQ_GT(range->end, s->rcv_nxt))
+            receive_advance(s, range->end - s->rcv_nxt);
+        s->ranges = range->next;
+        kfree(range);
+    }
+}
+
+static bool can_receive_state(const struct tcp_socket *s)
+{
+    return s->state == TCP_STATE_ESTABLISHED || s->state == TCP_STATE_FIN_WAIT_1 || s->state == TCP_STATE_FIN_WAIT_2;
+}
+
 static void process_segment(struct tcp_socket *s, const struct ipv4_packet *packet,
                             uint32_t sequence, uint32_t ack, uint8_t flags,
                             uint32_t window, const uint8_t *data,
-                            uint32_t data_length, uint32_t peer_mss)
+                            uint32_t data_length, struct syn_options peer)
 {
     bool syn = flags & TCP_FLAG_SYN, fin = flags & TCP_FLAG_FIN, rst = flags & TCP_FLAG_RST;
     bool has_ack = flags & TCP_FLAG_ACK;
@@ -614,7 +804,8 @@ static void process_segment(struct tcp_socket *s, const struct ipv4_packet *pack
             return;
         s->irs = sequence;
         s->rcv_nxt = sequence + 1;
-        s->mss = peer_mss;
+        s->mss = peer.mss;
+        s->sack_ok = peer.sack;
         s->snd_wnd = window;
         s->snd_wl1 = sequence;
         s->snd_wl2 = ack;
@@ -722,23 +913,21 @@ static void process_segment(struct tcp_socket *s, const struct ipv4_packet *pack
     }
 
     bool need_ack = false;
-    if (data_length && (s->state == TCP_STATE_ESTABLISHED || s->state == TCP_STATE_FIN_WAIT_1 || s->state == TCP_STATE_FIN_WAIT_2))
+    if (data_length && can_receive_state(s))
     {
-        if (sequence == s->rcv_nxt)
-        {
-            uint32_t space = TCP_BUFFER_SIZE - s->rx_length;
-            uint32_t take = min_u32(data_length, space);
-            if (take)
-            {
-                ring_write(s->rx_buffer, s->rx_start, s->rx_length, data, take);
-                s->rx_length += take;
-                s->rcv_nxt += take;
-            }
-        }
+        receive_data(s, sequence, data, data_length);
         need_ack = true;
     }
-    if (fin && fin_sequence == s->rcv_nxt && (s->state == TCP_STATE_ESTABLISHED || s->state == TCP_STATE_FIN_WAIT_1 || s->state == TCP_STATE_FIN_WAIT_2))
+    /* FIN тоже может обогнать данные. Запоминаем, сработает, когда дойдём. */
+    if (fin && can_receive_state(s) && SEQ_LEQ(s->rcv_nxt, fin_sequence))
     {
+        s->early_fin = true;
+        s->early_fin_sequence = fin_sequence;
+        need_ack = true;
+    }
+    if (s->early_fin && s->early_fin_sequence == s->rcv_nxt && can_receive_state(s))
+    {
+        s->early_fin = false;
         s->rcv_nxt++;
         s->fin_received = true;
         need_ack = true;
@@ -782,8 +971,9 @@ static void receive_segment(const struct ipv4_packet *packet)
     uint32_t window = net_read_be16(segment + 14);
     const uint8_t *data = segment + header_length;
     uint32_t data_length = (uint32_t)(packet->payload_length - header_length);
-    uint32_t peer_mss = (flags & TCP_FLAG_SYN) ? parse_mss(segment, header_length)
-                                               : TCP_DEFAULT_MSS;
+    struct syn_options peer = {TCP_DEFAULT_MSS, false};
+    if (flags & TCP_FLAG_SYN)
+        peer = parse_syn(segment, header_length);
     if (!destination_port || !source_port)
         return;
     stats.segments_received++;
@@ -823,7 +1013,7 @@ static void receive_segment(const struct ipv4_packet *packet)
         struct tcp_socket *child = socket_allocate();
         if (!child)
             return;
-        child->parent = (int8_t)parent;
+        child->parent = parent;
         child->owner = s->owner;
         child->device = packet->device;
         child->local_address = packet->destination;
@@ -832,7 +1022,8 @@ static void receive_segment(const struct ipv4_packet *packet)
         child->remote_port = source_port;
         child->irs = sequence;
         child->rcv_nxt = sequence + 1;
-        child->mss = peer_mss;
+        child->mss = peer.mss;
+        child->sack_ok = peer.sack;
         child->snd_wnd = window;
         child->iss = generate_isn();
         child->snd_una = child->iss;
@@ -845,7 +1036,7 @@ static void receive_segment(const struct ipv4_packet *packet)
         arm_timer(child);
         return;
     }
-    process_segment(s, packet, sequence, ack, flags, window, data, data_length, peer_mss);
+    process_segment(s, packet, sequence, ack, flags, window, data, data_length, peer);
     socket_wake(s);
 }
 
@@ -915,6 +1106,10 @@ void tcp_poll(uint64_t now)
             enter_closed(s, 0);
             continue;
         }
+        if (s->send_blocked)
+            tcp_output(s);
+        if (s->ack_blocked)
+            send_ack(s);
         if (s->timer_armed && now >= s->timer_deadline)
         {
             handle_timeout(s);
@@ -1101,7 +1296,7 @@ int32_t tcp_connect(int32_t handle, uint32_t address, uint16_t port,
     return result;
 }
 
-int32_t tcp_listen(int32_t handle, uint16_t port, uint8_t backlog)
+int32_t tcp_listen(int32_t handle, uint16_t port, uint32_t backlog)
 {
     if (!port)
         return TCP_ERR_INVALID;
@@ -1143,7 +1338,7 @@ int32_t tcp_accept(int32_t handle, uint32_t timeout_ms)
         if (s->accept_count)
         {
             result = s->accept_queue[0];
-            for (uint8_t index = 1; index < s->accept_count; index++)
+            for (uint32_t index = 1; index < s->accept_count; index++)
                 s->accept_queue[index - 1] = s->accept_queue[index];
             s->accept_count--;
             (*slots[result]).parent = -1;
@@ -1249,13 +1444,15 @@ int32_t tcp_receive(int32_t handle, void *data, uint32_t length,
         }
         if (s->rx_length)
         {
-            uint32_t window_before = receive_window(s);
             uint32_t take = min_u32(length, s->rx_length);
             ring_read(s->rx_buffer, s->rx_start, 0, (uint8_t *)data, take);
             s->rx_start = (s->rx_start + take) % TCP_BUFFER_SIZE;
             s->rx_length -= take;
-            /* Tell the peer when a closed/small window has opened up. */
-            if (s->state != TCP_STATE_CLOSED && s->state != TCP_STATE_TIME_WAIT && (window_before < s->mss || receive_window(s) - window_before >= s->mss * 2U))
+            /* Сравниваем с тем, что знает сервер, а не с тем, что было до этого
+             * чтения. TLS читает мелочью, и по одному чтению окно «не росло»
+             * никогда, хотя буфер давно пустой. */
+            uint32_t opened = s->rcv_nxt + receive_window(s) - s->rcv_adv;
+            if (s->state != TCP_STATE_CLOSED && s->state != TCP_STATE_TIME_WAIT && opened >= s->mss * 2U)
                 send_ack(s);
             result = (int32_t)take;
             break;

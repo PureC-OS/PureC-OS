@@ -10,7 +10,7 @@ struct wait_queue;
 #define TCP_SOCKET_LIMIT 16384
 #define TCP_BUFFER_SIZE 65536
 #define TCP_MAX_MSS (IPV4_PAYLOAD_MAX_LENGTH-TCP_HEADER_LENGTH)
-#define TCP_ACCEPT_BACKLOG_MAX 4
+#define TCP_ACCEPT_BACKLOG_MAX 128
 #define TCP_TIMEOUT_NONE 0U
 #define TCP_TIMEOUT_FOREVER 0xFFFFFFFFU
 
@@ -49,6 +49,7 @@ struct tcp_stats {
     uint64_t bad_checksum;
     uint64_t retransmits;
     uint64_t fast_retransmits;
+    uint64_t out_of_order;
     uint64_t resets_sent;
     uint64_t connections_established;
     uint64_t connections_timed_out;
@@ -77,7 +78,7 @@ bool tcp_is_owner(int32_t handle, uint32_t owner);
 void tcp_release_owner(uint32_t owner);
 int32_t tcp_connect(int32_t handle, uint32_t address, uint16_t port,
                     uint32_t timeout_ms);
-int32_t tcp_listen(int32_t handle, uint16_t port, uint8_t backlog);
+int32_t tcp_listen(int32_t handle, uint16_t port, uint32_t backlog);
 int32_t tcp_accept(int32_t handle, uint32_t timeout_ms);
 int32_t tcp_send(int32_t handle, const void *data, uint32_t length,
                  uint32_t timeout_ms);

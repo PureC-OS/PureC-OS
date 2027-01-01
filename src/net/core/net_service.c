@@ -14,7 +14,7 @@
 #include <kernel/klog.h>
 #include "../../kernel/process/scheduler.h"
 
-#define NET_POLL_BUDGET 32U
+#define NET_POLL_BUDGET 64U
 #define NET_POLL_INTERVAL_MS 1U
 
 static bool ready;
@@ -62,11 +62,14 @@ void net_service_thread(void *argument){
     struct net_frame frame;
     uint64_t last_housekeeping=timer_ticks();
     for(;;){
+        uint32_t received=0;
         net_device_poll_all(NET_POLL_BUDGET);
         for(uint32_t device_index=0;device_index<net_device_count();device_index++){
             struct net_device *device=net_device_get(device_index);
-            while(net_device_dequeue(device,&frame))
+            while(net_device_dequeue(device,&frame)){
                 (void)ethernet_receive(device,frame.data,frame.length);
+                received++;
+            }
         }
         uint64_t now=timer_ticks();
         dhcp_poll(now);
@@ -76,6 +79,9 @@ void net_service_thread(void *argument){
             arp_poll(now);
             last_housekeeping=now;
         }
-        scheduler_sleep(NET_POLL_INTERVAL_MS);
+        /* Выбрали весь бюджет, значит, в карте лежит ещё. Уснём сейчас, и кольцо
+         * переполнится, пока мы дрыхнем. */
+        if(received>=NET_POLL_BUDGET) scheduler_yield();
+        else scheduler_sleep(NET_POLL_INTERVAL_MS);
     }
 }

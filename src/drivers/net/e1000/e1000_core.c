@@ -45,7 +45,7 @@
 #define TX_COMMAND_CRC (1U << 1)
 #define TX_COMMAND_REPORT (1U << 3)
 
-#define RING_COUNT 64U
+#define RING_COUNT 256U
 #define BUFFER_SIZE 2048U
 #define RESET_SETTLE_MS 10U
 

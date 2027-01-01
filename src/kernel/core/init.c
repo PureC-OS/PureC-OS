@@ -82,7 +82,7 @@ void init_process_start(void)
    * вот тут мы проверяем права (net_service_thread, 0, "net-rx", 2, -1, SCHED_QOS_UTILITY, PROCESS_CAP_NET_ADMIN);
    */
   (void)iwx_start();
-  int32_t net_pid = process_spawn_service(net_service_thread, 0, "net-rx", 2, -1, SCHED_QOS_UTILITY, PROCESS_CAP_NET_ADMIN);
+  int32_t net_pid = process_spawn_service(net_service_thread, 0, "net-rx", 2, -1, SCHED_QOS_USER_INITIATED, PROCESS_CAP_NET_ADMIN);
   // вот опять нахуй тут if ну похуй
   if (net_pid < 0)
     klog(KLOG_WARN, "net: failed create service process");

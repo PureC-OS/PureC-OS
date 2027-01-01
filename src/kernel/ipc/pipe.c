@@ -7,7 +7,7 @@
 #include <uapi/kernel/errno.h>
 #include <uapi/kernel/fd.h>
 
-#define PIPE_MAX 128
+#define PIPE_MAX 4096
 #define PIPE_PAGES 4
 #define PIPE_CAPACITY (PIPE_PAGES * 4096U)
 

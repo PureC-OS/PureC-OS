@@ -33,6 +33,7 @@
 #define STATUS_RUNNING (STATUS_TX_ON | STATUS_RX_ON)
 #define STATUS_INIT_DONE 0x0100U
 #define STATUS_EVENTS 0xFF00U
+#define STATUS_MISSED 0x1000U
 
 /* Режим с 32-битными дескрипторами, именно таких, как ниже. */
 #define BCR_STYLE 20
@@ -45,8 +46,10 @@
 #define DESC_LAST 0x0100U
 #define DESC_WHOLE_FRAME (DESC_FIRST | DESC_LAST)
 
-#define RING_COUNT 16U
-#define RING_COUNT_LOG2 4U
+/* Одно соединение может прислать 45 кадров залпом, и не одно оно такое. На 16
+ * местах всё лишнее терялось. Больше 512 карта не умеет. */
+#define RING_COUNT 256U
+#define RING_COUNT_LOG2 8U
 #define BUFFER_SIZE 1548U
 #define FRAME_MIN 60U
 #define CRC_SIZE 4U
@@ -211,6 +214,9 @@ static void poll(void *context, uint32_t budget) {
   uint16_t events = csr_read(card, CSR_STATUS) & STATUS_EVENTS;
   if (events)
     csr_write(card, CSR_STATUS, events);
+  /* Карта говорит только "было", а не сколько. Но хоть видно, что теряем. */
+  if (events & STATUS_MISSED)
+    card->net.stats.rx_dropped++;
   spin_unlock_irqrestore(&card->net.tx_lock, flags);
   while (budget--) {
     volatile struct rx_descriptor *descriptor =
