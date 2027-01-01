@@ -18,6 +18,8 @@
 #define DOT11_RATES_MAX 32
 #define DOT11_RSN_IE_MAX 64
 
+struct net_buffer;
+
 #define DOT11_FTYPE_MGMT 0x00
 #define DOT11_FTYPE_CTRL 0x01
 #define DOT11_FTYPE_DATA 0x02
@@ -164,9 +166,9 @@ uint16_t dot11_build_probe_req(const uint8_t sa[DOT11_ADDR_LEN], uint8_t *out,
                                uint16_t out_cap);
 bool dot11_parse_bss(const uint8_t *frame, uint16_t len, struct dot11_bss *bss_out);
 
-uint16_t dot11_data_to_ethernet(const uint8_t *frame, uint16_t len,
-                                const uint8_t bssid[DOT11_ADDR_LEN],
-                                uint8_t *eth_out, uint16_t eth_cap);
+/* Кадр от точки в виде готового Ethernet. 0, если он не наш или нет памяти. */
+struct net_buffer *dot11_data_to_buffer(const uint8_t *frame, uint16_t len,
+                                        const uint8_t bssid[DOT11_ADDR_LEN]);
 uint16_t dot11_ethernet_to_data(const uint8_t *eth, uint16_t eth_len,
                                 const uint8_t bssid[DOT11_ADDR_LEN],
                                 uint16_t seq_ctrl, uint8_t *out, uint16_t out_cap);

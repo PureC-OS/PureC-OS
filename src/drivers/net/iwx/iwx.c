@@ -1434,9 +1434,7 @@ static void iwx_rx_tx_resp(struct iwx_sc *sc, const struct iwx_rx_packet *pkt, u
         sc->mq_tail_hw = (int)le32toh(ssn);
     sc->mq_txresp++;
     bool ok = st == IWX_TX_STATUS_SUCCESS || st == IWX_TX_STATUS_DIRECT_DONE;
-    if (ok)
-        sc->net.stats.tx_packets += sc->link_up ? 1 : 0;
-    else if (sc->link_up)
+    if (!ok && sc->link_up)
         sc->net.stats.tx_errors++;
     if (ok && sc->link_up)
         return;
@@ -3607,21 +3605,18 @@ static int iwx_wifi_security(const struct iwx_bss *b)
     return WIFI_SECURITY_OPEN;
 }
 
-static bool iwx_net_transmit(void *ctx, const uint8_t *frame, uint16_t length)
+static bool iwx_net_transmit(void *ctx, struct net_buffer *buffer)
 {
     struct iwx_sc *sc = ctx;
-    if (!sc->link_up || !iwx_swq_put(&iwx_txsw, frame, length)) {
-        sc->net.stats.tx_dropped++;
+    if (!sc->link_up || !iwx_swq_put(&iwx_txsw, buffer->data, buffer->length))
         return false;
-    }
-    sc->net.stats.tx_bytes += length;
+    net_buffer_release(buffer);
     return true;
 }
 
 static void iwx_net_poll(void *ctx, uint32_t budget)
 {
     struct iwx_sc *sc = ctx;
-    static uint8_t eth[IWX_SWQ_BYTES];
     uint32_t n = 0;
     while (n < (budget ? budget : 32)) {
         uint32_t len = 0;
@@ -3629,16 +3624,12 @@ static void iwx_net_poll(void *ctx, uint32_t budget)
         if (!frame)
             break;
         const struct iwx_bss *ap = sc->ap;
-        uint16_t elen = ap ? dot11_data_to_ethernet(frame, (uint16_t)len, ap->bssid, eth, sizeof(eth)) : 0;
+        struct net_buffer *buffer = ap ? dot11_data_to_buffer(frame, (uint16_t)len, ap->bssid) : 0;
         iwx_swq_pop(&iwx_rxsw);
         n++;
-        if (!elen) {
-            sc->net.stats.rx_dropped++;
-            continue;
-        }
-        sc->net.stats.rx_packets++;
-        sc->net.stats.rx_bytes += elen;
-        if (!net_device_receive(&sc->net, eth, elen))
+        if (buffer)
+            (void)net_device_receive(&sc->net, buffer);
+        else
             sc->net.stats.rx_dropped++;
     }
 }

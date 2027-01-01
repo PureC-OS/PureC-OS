@@ -7,7 +7,6 @@
  */
 #include "e1000.h"
 #include <drivers/interrupts/timer.h>
-#include <lib/string.h>
 #include <uapi/kernel/errno.h>
 
 #define REG_ICR 0x00C0
@@ -238,13 +237,16 @@ int e1000_probe(struct pci_dev *pdev, const struct pci_device_id *id) {
   load_mac(card);
   if (chip->setup_link)
     chip->setup_link(card);
-  if (!setup_rings(card))
+  if (!setup_rings(card)) {
+    net_ring_free(&card->rx);
     return -KERR_NOMEM;
+  }
   start(card);
   card->net.ops = &ops;
   card->net.driver_context = card;
   if (!netdev_register(card->dev, &card->net)) {
     stop(card);
+    net_ring_free(&card->rx);
     return -KERR_IO;
   }
   return 0;

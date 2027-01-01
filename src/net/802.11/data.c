@@ -7,6 +7,7 @@
  */
 #include <lib/string.h>
 #include <net/ieee80211.h>
+#include <net/netdev.h>
 
 #define ETH_HDR_LEN 14
 #define DOT11_DATA_HDR_LEN 24
@@ -26,9 +27,9 @@ static uint16_t data_header_len(uint16_t frame_control) {
     return hdr;
 }
 
-uint16_t dot11_data_to_ethernet(const uint8_t *frame, uint16_t len,
-                                const uint8_t bssid[DOT11_ADDR_LEN],
-                                uint8_t *eth_out, uint16_t eth_cap) {
+static uint16_t data_to_ethernet(const uint8_t *frame, uint16_t len,
+                                 const uint8_t bssid[DOT11_ADDR_LEN],
+                                 uint8_t *eth_out, uint16_t eth_cap) {
     uint16_t fc, hdr, payload;
 
     if (!frame || !bssid || !eth_out || len < DOT11_DATA_HDR_LEN) return 0;
@@ -51,6 +52,20 @@ uint16_t dot11_data_to_ethernet(const uint8_t *frame, uint16_t len,
     memcpy(eth_out + 12, frame + hdr + 6, 2);
     memcpy(eth_out + ETH_HDR_LEN, frame + hdr + DOT11_LLC_SNAP_LEN, payload);
     return (uint16_t)(payload + ETH_HDR_LEN);
+}
+
+struct net_buffer *dot11_data_to_buffer(const uint8_t *frame, uint16_t len,
+                                        const uint8_t bssid[DOT11_ADDR_LEN]) {
+    struct net_buffer *buffer = net_buffer_alloc(NET_ETHERNET_MAX_FRAME_SIZE);
+    if (!buffer) return 0;
+    uint16_t length = data_to_ethernet(frame, len, bssid, buffer->data,
+                                       NET_ETHERNET_MAX_FRAME_SIZE);
+    if (!length) {
+        net_buffer_release(buffer);
+        return 0;
+    }
+    (void)net_buffer_append(buffer, length);
+    return buffer;
 }
 
 uint16_t dot11_ethernet_to_data(const uint8_t *eth, uint16_t eth_len,

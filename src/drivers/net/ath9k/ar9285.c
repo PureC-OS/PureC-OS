@@ -264,16 +264,15 @@ static void handle_mgmt(struct ar9285_device *dev, const uint8_t *frame, uint16_
 static void handle_data(struct ar9285_device *dev, const uint8_t *frame, uint16_t len,
                         int8_t rssi)
 {
-    uint8_t eth[NET_ETHERNET_MAX_FRAME_SIZE];
-    uint16_t eth_len = 0;
+    struct net_buffer *buffer = 0;
 
     dev->data_rx++;
     if (dev->mlme_active && dev->mlme.state == DOT11_MLME_ASSOCIATED)
-        eth_len = dot11_data_to_ethernet(frame, len, dev->target_bssid, eth, sizeof(eth));
-    if (eth_len) {
+        buffer = dot11_data_to_buffer(frame, len, dev->target_bssid);
+    if (buffer) {
         dev->last_rssi = rssi;
         wifi_update_rssi(rssi);
-        if (net_device_receive(&dev->net, eth, eth_len))
+        if (net_device_receive(&dev->net, buffer))
             return;
     }
     dev->data_rx_dropped++;
@@ -301,31 +300,26 @@ static void rx_poll(struct ar9285_device *dev, uint64_t now_ms)
     }
 }
 
-static bool ar9285_transmit(void *context, const uint8_t *frame, uint16_t length)
+static bool ar9285_transmit(void *context, struct net_buffer *buffer)
 {
     struct ar9285_device *dev = context;
     uint8_t out[ATH9K_MAX_TX_LEN];
     uint16_t total;
 
-    if (!dev || !dev->initialized || !frame || length < 14)
+    if (!dev || !dev->initialized || !dev->mlme_active ||
+        dev->mlme.state != DOT11_MLME_ASSOCIATED)
         return false;
-    if (!dev->mlme_active || dev->mlme.state != DOT11_MLME_ASSOCIATED) {
-        dev->net.stats.tx_dropped++;
-        return false;
-    }
 
-    total = dot11_ethernet_to_data(frame, length, dev->target_bssid,
+    total = dot11_ethernet_to_data(buffer->data, (uint16_t)buffer->length, dev->target_bssid,
                                    (uint16_t)(dev->tx_seq << 4), out, sizeof(out));
-    if (!total) {
-        dev->net.stats.tx_dropped++;
+    if (!total)
         return false;
-    }
     dev->tx_seq = (uint16_t)((dev->tx_seq + 1) & 0x0FFF);
 
-    if (!hw_send(dev, out, total, dev->data_rate, addr_is_multicast(frame))) {
-        dev->net.stats.tx_dropped++;
+    if (!hw_send(dev, out, total, dev->data_rate, addr_is_multicast(buffer->data)))
         return false;
-    }
+    /* Кадр скопирован в кольцо карты, пакет больше не нужен. */
+    net_buffer_release(buffer);
     return true;
 }
 
