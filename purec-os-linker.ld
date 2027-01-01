@@ -29,6 +29,9 @@ SECTIONS
         __initcall_driver_start = .;
         KEEP(*(.initcall.driver))
         __initcall_driver_end = .;
+        __display_drivers_start = .;
+        KEEP(*(.drivers.display))
+        __display_drivers_end = .;
     } :rodata
 
     . = ALIGN(4096);

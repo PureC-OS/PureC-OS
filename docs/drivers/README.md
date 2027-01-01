@@ -19,6 +19,7 @@
 | Framebuffer (устаревший) | [fb.md](fb.md) | `src/drivers/display/gop/fb.c` |
 | GOP (framebuffer и поверхность VT-консоли) | [gop.md](gop.md) | `src/drivers/display/gop/gop.c` |
 | VBE (Bochs DISPI) | [vbe.md](vbe.md) | `src/drivers/display/vbe.c` |
+| Интерфейс драйвера экрана | [display.md](display.md) | `include/drivers/display.h`, `src/drivers/display/video.c` |
 | VMware SVGA II | [svga.md](svga.md) | `src/drivers/gpu/virtual/svga_drv.c` |
 | SVGA 3D (VGPU10) | описания пока нет | `src/drivers/gpu/virtual/svga3d_drv.c` |
 | Владелец экрана | описания пока нет | `src/drivers/display/display_owner.c` |

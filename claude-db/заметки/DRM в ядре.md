@@ -2,7 +2,7 @@
 тип: заметка
 тема: графика
 статус: в работе
-обновлено: 2026-12-30
+обновлено: 2027-01-01
 суть: '/dev/dri/card0 собран: буферы, режимы, page flip, PRIME, ABI как в Linux. Проверено в VirtualBox 2026-12-29. Дальше свойства, atomic, курсор, libdrm, Mesa'
 ---
 # DRM в ядре
@@ -14,7 +14,7 @@
 - `src/drivers/drm/`: `drm_device.c` (открытие, права, раздача команд), `drm_buffer.c` (буферы, PRIME), `drm_framebuffer.c` (показ), `drm_mode.c` (режимы), `drm_vblank.c` (перелистывание и события), `screen.c` (драйвер поверх `video.c` и `gop`).
 - `src/drivers/gpu/virtual/`: VMware SVGA, перенесён из `display/` и разбит на 15 файлов `.c` 2026-12-30 (список в `docs/drivers/svga.md`). `Makefile` подключается через `include` из `src/drivers/Kbuild`, пути в нём от `src/`.
   - Проверено на хосте: поток команд 3D и FIFO сверен со старым кодом на поддельной карте, совпал, включая отказы карты. Собрано с 3D, без 3D, без SVGA. **В ВМ не запускалось.**
-  - `video.c` и `drm/screen.c` всё ещё зовут `svga_*` по имени. Дальше общий интерфейс драйвера экрана, под него же ляжет Intel (i915, карта `8086:46a8`, исходники Linux в `~/linux`).
+  - Общий интерфейс драйвера экрана сделан 2027-01-01: `include/drivers/display.h`, секция `.drivers.display`, описание в `docs/drivers/display.md`. Собрано с 3D, без 3D, без SVGA, **в ВМ не запускалось**. `svga3d_panic` никто не звал с удаления оконного менеджера (`3c7aac28`), теперь зовёт `bugcheck.c` через `video_panic`. Под этот интерфейс ляжет Intel (i915, карта `8086:46a8`, исходники Linux в `~/linux`).
   - Старый `src/kernel/diagnostics/klog.h` это переходник ради подмодуля `acpi`: его сборка не видит `include/`.
 - `include/drivers/drm.h`: что нужно от драйвера экрана. `include/uapi/drivers/drm.h`: ABI, сверен с `/usr/include/drm` (141 проверка).
 - Буфер это shm-объект, PRIME отдаёт его fd.
