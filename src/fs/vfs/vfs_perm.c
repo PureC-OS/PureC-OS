@@ -1,16 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Права и владельцы для файловых систем, которые сами их не хранят, в первую
+ * очередь tmpfs. Ключ это полный путь.
+ * Раньше тут была таблица на 512 путей на всю систему. Кончилась она, и новый
+ * файл в /tmp молча становился рутовым и читаемым для всех, даже если его
+ * создали с правами 600. Поэтому никаких потолков, пока есть память.
+ */
 #include "vfs_perm.h"
+#include "../../kernel/sync/mutex.h"
+#include "../../lib/string.h"
+#include "../../mm/kmalloc.h"
 #include <uapi/fs/fs_types.h>
 
-#define PERM_TABLE_MAX 512
-#define PERM_PATH_MAX 256
+#define PERM_BUCKETS_INITIAL 64u
 
-struct perm_slot {
-  bool used;
-  char path[PERM_PATH_MAX];
+struct perm_entry {
+  struct perm_entry *next;
+  uint32_t hash;
   struct vfs_perm_meta meta;
+  char path[];
 };
 
-static struct perm_slot table[PERM_TABLE_MAX];
+static mutex_t perm_mutex;
+static struct perm_entry **buckets;
+static uint32_t bucket_count; /* всегда степень двойки */
+static uint32_t entry_count;
 
 static uint32_t text_length(const char *text) {
   uint32_t length = 0;
@@ -35,21 +51,89 @@ static bool path_has_prefix(const char *path, const char *prefix) {
   return path[length] == '\0' || path[length] == '/';
 }
 
-static bool copy_text(char *destination, uint32_t capacity,
-                      const char *source) {
-  uint32_t length = text_length(source);
-  if (length >= capacity)
-    return false;
-  for (uint32_t i = 0; i <= length; i++)
-    destination[i] = source[i];
+static uint32_t hash_path(const char *path) {
+  uint32_t hash = 2166136261u;
+  for (; *path; path++)
+    hash = (hash ^ (uint8_t)*path) * 16777619u;
+  return hash;
+}
+
+static void link_entry(struct perm_entry *entry) {
+  struct perm_entry **bucket = &buckets[entry->hash & (bucket_count - 1)];
+  entry->next = *bucket;
+  *bucket = entry;
+}
+
+/* Не хватило памяти на рост, не страшно: цепочки станут длиннее, и всё. */
+static bool make_room(void) {
+  if (buckets && entry_count < bucket_count)
+    return true;
+  uint32_t old_count = bucket_count;
+  struct perm_entry **old = buckets;
+  uint32_t grown_count = old_count ? old_count * 2 : PERM_BUCKETS_INITIAL;
+  struct perm_entry **grown = kcalloc(grown_count, sizeof(*grown));
+  if (!grown)
+    return old != 0;
+  buckets = grown;
+  bucket_count = grown_count;
+  for (uint32_t i = 0; i < old_count; i++)
+    while (old[i]) {
+      struct perm_entry *entry = old[i];
+      old[i] = entry->next;
+      link_entry(entry);
+    }
+  kfree(old);
   return true;
 }
 
-static struct perm_slot *find_slot(const char *path) {
-  for (uint32_t i = 0; i < PERM_TABLE_MAX; i++)
-    if (table[i].used && text_equal(table[i].path, path))
-      return &table[i];
+static struct perm_entry *find_entry(const char *path) {
+  if (!buckets)
+    return 0;
+  uint32_t hash = hash_path(path);
+  for (struct perm_entry *entry = buckets[hash & (bucket_count - 1)]; entry;
+       entry = entry->next)
+    if (entry->hash == hash && text_equal(entry->path, path))
+      return entry;
   return 0;
+}
+
+/* Путь из двух кусков: при переименовании к новому началу цепляется старый
+ * хвост. */
+static struct perm_entry *add_entry(const char *head, const char *tail,
+                                    const struct vfs_perm_meta *meta) {
+  if (!make_room())
+    return 0;
+  uint32_t head_length = text_length(head);
+  uint32_t tail_length = text_length(tail);
+  struct perm_entry *entry =
+      kmalloc(sizeof(*entry) + head_length + tail_length + 1);
+  if (!entry)
+    return 0;
+  memcpy(entry->path, head, head_length);
+  memcpy(entry->path + head_length, tail, tail_length + 1);
+  entry->hash = hash_path(entry->path);
+  entry->meta = *meta;
+  link_entry(entry);
+  entry_count++;
+  return entry;
+}
+
+/* Вынуть path и всё, что под ним. Вернётся списком, освобождает вызывающий. */
+static struct perm_entry *take_subtree(const char *path) {
+  struct perm_entry *taken = 0;
+  for (uint32_t i = 0; i < bucket_count; i++)
+    for (struct perm_entry **link = &buckets[i]; *link;) {
+      struct perm_entry *entry = *link;
+      if (!path_has_prefix(entry->path, path)) {
+        link = &entry->next;
+        continue;
+      }
+      *link = entry->next;
+      entry->next = taken;
+      taken = entry;
+      entry_count--;
+    }
+  return taken;
 }
 
 bool vfs_perm_allowed(uint32_t uid, uint32_t gid,
@@ -73,30 +157,26 @@ void vfs_perm_default(struct vfs_perm_meta *meta, bool directory) {
 }
 
 int32_t vfs_perm_set(const char *path, const struct vfs_perm_meta *meta) {
-  if (!path || !meta || text_length(path) >= PERM_PATH_MAX)
+  if (!path || !meta)
     return FS_ERROR_INVALID;
-  struct perm_slot *slot = find_slot(path);
-  if (!slot) {
-    for (uint32_t i = 0; i < PERM_TABLE_MAX; i++)
-      if (!table[i].used) {
-        slot = &table[i];
-        break;
-      }
-    if (!slot)
-      return FS_ERROR_NO_SPACE;
-    copy_text(slot->path, PERM_PATH_MAX, path);
-    slot->used = true;
-  }
-  slot->meta = *meta;
-  slot->meta.mode &= VFS_MODE_MASK;
+  MUTEX_SCOPE(&perm_mutex);
+  struct perm_entry *entry = find_entry(path);
+  if (entry)
+    entry->meta = *meta;
+  else
+    entry = add_entry(path, "", meta);
+  if (!entry)
+    return FS_ERROR_NO_SPACE;
+  entry->meta.mode &= VFS_MODE_MASK;
   return 0;
 }
 
 bool vfs_perm_get(const char *path, struct vfs_perm_meta *meta) {
-  struct perm_slot *slot = find_slot(path);
-  if (!slot)
+  MUTEX_SCOPE(&perm_mutex);
+  const struct perm_entry *entry = find_entry(path);
+  if (!entry)
     return false;
-  *meta = slot->meta;
+  *meta = entry->meta;
   return true;
 }
 
@@ -119,34 +199,37 @@ int32_t vfs_perm_chown(const char *path, uint32_t uid, uint32_t gid) {
   return vfs_perm_set(path, &meta);
 }
 
+static void free_list(struct perm_entry *entry) {
+  while (entry) {
+    struct perm_entry *next = entry->next;
+    kfree(entry);
+    entry = next;
+  }
+}
+
 void vfs_perm_forget(const char *path) {
-  for (uint32_t i = 0; i < PERM_TABLE_MAX; i++)
-    if (table[i].used && path_has_prefix(table[i].path, path))
-      table[i].used = false;
+  MUTEX_SCOPE(&perm_mutex);
+  free_list(take_subtree(path));
 }
 
 void vfs_perm_rename(const char *from, const char *to) {
+  if (text_equal(from, to))
+    return;
+  MUTEX_SCOPE(&perm_mutex);
   uint32_t from_length = text_length(from);
-  for (uint32_t i = 0; i < PERM_TABLE_MAX; i++) {
-    if (!table[i].used || !path_has_prefix(table[i].path, from))
-      continue;
-    char moved[PERM_PATH_MAX];
-    if (!copy_text(moved, PERM_PATH_MAX, to))
-      continue;
-    uint32_t to_length = text_length(moved);
-    const char *tail = table[i].path + from_length;
-    if (to_length + text_length(tail) >= PERM_PATH_MAX) {
-      table[i].used = false;
-      continue;
-    }
-    copy_text(moved + to_length, PERM_PATH_MAX - to_length, tail);
-    copy_text(table[i].path, PERM_PATH_MAX, moved);
+  struct perm_entry *entry = take_subtree(from);
+  /* На этом месте мог лежать другой файл, его права новому ни к чему. */
+  free_list(take_subtree(to));
+  while (entry) {
+    struct perm_entry *next = entry->next;
+    (void)add_entry(to, entry->path + from_length, &entry->meta);
+    kfree(entry);
+    entry = next;
   }
 }
 
 void vfs_perm_reset(void) {
-  for (uint32_t i = 0; i < PERM_TABLE_MAX; i++)
-    table[i].used = false;
+  vfs_perm_forget("");
 }
 
 static bool next_field(const char **cursor, char *out, uint32_t capacity) {
