@@ -8,10 +8,10 @@
 
 | Файл | Назначение |
 |------|------------|
-| `svga.h`, `svga3d.h` | Публичный API 2D- и 3D-части |
+| `svga3d.h` | То, что 2D-часть знает о 3D. Без `CONFIG_VMSVGA_3D` это заглушки |
 | `svga_reg.h` | Номера регистров, FIFO и возможностей |
 | `svga_internal.h` | Состояние карты и внутренние функции |
-| `svga_drv.c` | Запуск, связь с `video.c` |
+| `svga_drv.c` | Запуск и `struct display_driver` |
 | `svga_pci.c` | Поиск карты, порты, подбор версии, перенос портов |
 | `svga_fifo.c` | Кольцо команд FIFO |
 | `svga_mode.c` | Смена разрешения |
@@ -31,18 +31,19 @@
 
 Память для карты берётся через `dma_alloc` и `dma_free` из `include/drivers/device.h`, порты через `struct io_region`, лог через `<kernel/klog.h>`.
 
-## Публичный API
+## Связь с ядром
 
-| Функция | Что делает |
-|---------|------------|
-| `bool svga_is_available(void)` | Карта запущена и готова |
-| `void *svga_fb_virt(void)` | Виртуальный адрес framebuffer (с учётом смещения `FB_OFFSET`) |
-| `uint32_t svga_pitch_pixels(void)` | Шаг строки в пикселях |
-| `bool svga_mode_fits(w, h)` | Влезет ли режим в карту |
-| `bool svga_set_mode(w, h, &aw, &ah)` | Сменить разрешение, вернуть фактическое |
-| `bool svga_fill(color, x, y, w, h)` | Команда `RECT_FILL`, если поддерживается |
-| `bool svga_copy(sx, sy, dx, dy, w, h)` | Команда `RECT_COPY`, если поддерживается |
-| `void svga_sync(void)` | Ждёт, пока хост закончит обработку FIFO (`SYNC` + `BUSY`) |
+Наружу драйвер отдаёт одну структуру `struct display_driver` из `include/drivers/display.h` (см. [display.md](display.md)). Она лежит в конце `svga_drv.c`. Остальные функции внутренние и описаны в `svga_internal.h`.
+
+| Поле | Что делает у SVGA |
+|------|-------------------|
+| `probe` | Ищет карту на шине PCI |
+| `start` | Запускает карту и, если можно, 3D |
+| `mode_fits` | Влезет ли режим в карту |
+| `set_mode` | Снимает 3D, меняет режим, поднимает 3D обратно. Не получилось, возвращает прежний экран |
+| `update` | Команда `UPDATE` или перерисовка через 3D |
+| `panic` | Выключает 3D и показывает обычный framebuffer |
+| `log_status` | Пишет состояние карты в лог |
 
 ## Инициализация (`svga_init` в `svga_drv.c`)
 
@@ -65,8 +66,7 @@
 
 ## Где используется
 
-- `src/drivers/display/video.c`: выбирает драйвер через `svga_video_driver` и меняет режим.
-- `src/drivers/drm/screen.c`: список режимов для DRM.
+- `src/drivers/display/video.c`: находит драйвер в секции `.drivers.display` и зовёт его через структуру. По имени SVGA больше никто не вызывает.
 - `src/arch/x86_64/boot/boot.c`: `video=gop`, `nogpu`, `video=safe` запрещают SVGA, `video=svga` и `video=gpu` требуют его, `video=2d` и `no3d` выключают 3D.
 
 ## Ограничения
