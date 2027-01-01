@@ -1,8 +1,6 @@
 #include "../include/aarch64.h"
 #include "../../x86_64/boot/limine.h"
 
-/* Железо берём из ACPI. Адреса QEMU virt — только запасной вариант, если
- * прошивка не дала таблиц (тогда об этом громко пишем). */
 #define QEMU_VIRT_PL011 0x09000000ull
 #define QEMU_VIRT_GICD 0x08000000ull
 #define QEMU_VIRT_GICR 0x080a0000ull
