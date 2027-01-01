@@ -7,7 +7,6 @@
  * в байтах от начала. Команду сначала пишем целиком и только потом двигаем
  * NEXT_CMD, чтобы карта не увидела огрызок.
  */
-#include "svga.h"
 #include "svga_internal.h"
 #include "svga_reg.h"
 

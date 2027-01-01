@@ -7,6 +7,7 @@
 #include "panic/drm/panic_screen.h"
 #include "../../arch/x86_64/gdt/include/gdt.h"
 #include "../../drivers/display/gop/include/gop.h"
+#include "../../drivers/display/video.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../drivers/serial/serial.h"
 #include "../../lib/format.h"
@@ -440,6 +441,7 @@ static __attribute__((noreturn)) void bc_run(void)
   const struct pm_regs_x86_64 *r = &me->regs;
   bool trap = pm->kind == PM_KIND_TRAP;
 
+  video_panic();
   gop_kernel_reclaim();
   gop_cancel_compose();
   int64_t theme_kind = trap ? (int64_t)(r->vector < 32 ? r->vector : 255)

@@ -5,7 +5,6 @@
  * VMware SVGA: простые команды экрану через FIFO.
  * Без UPDATE карта не узнает, что мы что-то нарисовали в кадровом буфере.
  */
-#include "svga.h"
 #include "svga3d.h"
 #include "svga_internal.h"
 #include "svga_reg.h"

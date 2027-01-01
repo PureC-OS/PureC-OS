@@ -2,14 +2,14 @@
 /*
  * Copyright (C) 2026 pablaofficeal, PureC OS
  *
- * VMware SVGA II, видеокарта VirtualBox и VMware: запуск и связь с video.c.
+ * VMware SVGA II, видеокарта VirtualBox и VMware: запуск и описание для video.c.
  * Не завелась карта, не беда: останемся на кадровом буфере от загрузчика.
  */
-#include "svga.h"
 #include "svga3d.h"
 #include "svga_internal.h"
 #include "svga_reg.h"
 #include <arch/x86_64/mmio.h>
+#include <drivers/display.h>
 #include <kernel/klog.h>
 #include <lib/format.h>
 #include <lib/string.h>
@@ -94,37 +94,60 @@ static void log_card(void) {
         (unsigned long long)(card->fifo.size / 1024), card->caps, card->id);
 }
 
-bool svga_is_available(void) { return svga_card.ready; }
 void *svga_fb_virt(void) { return (void *)svga_card.fb; }
-uint32_t svga_pitch_pixels(void) { return svga_card.pitch_pixels; }
 
-static bool video_probe(void) { return svga_pci_find() != 0; }
+/* front3d это память, которую показывает 3D. Её нет, показываем кадровый
+ * буфер самой карты. */
+static void describe(struct display_surface *out, void *front3d) {
+  out->address = front3d ? front3d : svga_fb_virt();
+  out->width = svga_card.width;
+  out->height = svga_card.height;
+  out->pitch_pixels = front3d ? svga_card.width : svga_card.pitch_pixels;
+  out->bpp = 32;
+  out->label = front3d ? "VMware SVGA 3D (screen target)"
+                       : "VMware SVGA II (FIFO UPDATE)";
+}
 
-static bool video_start(int pref, struct video_surface *out) {
+static bool probe(void) { return svga_pci_find() != 0; }
+
+static bool start(bool allow_3d, struct display_surface *out) {
   if (!mmio_is_ready() || !svga_init())
     return false;
   void *front = 0;
-  if (pref != VIDEO_PREF_2D && svga3d_start())
+  if (allow_3d && svga3d_start())
     front = svga3d_screen_setup(svga_card.width, svga_card.height);
   log_card();
-  out->address = front ? front : svga_fb_virt();
-  out->width = svga_card.width;
-  out->height = svga_card.height;
-  out->pitch_pixels = front ? svga_card.width : svga_card.pitch_pixels;
-  out->bpp = 32;
-  out->label = front ? "VMware SVGA 3D (screen target)"
-                     : "VMware SVGA II (FIFO UPDATE)";
+  describe(out, front);
   return true;
 }
 
-static void video_log(void) {
+static bool set_mode(uint32_t width, uint32_t height,
+                     struct display_surface *out) {
+  /* Проверить до того, как сносить 3D: раньше просьба с дурацким размером
+   * роняла его насовсем. */
+  if (!svga_mode_clamp(&width, &height))
+    return false;
+  bool was3d = svga3d_active();
+  svga3d_screen_teardown();
+  bool changed = svga_set_mode(width, height);
+  /* Не вышло, в svga_card прежний размер, и 3D поднимется на нём же. */
+  describe(out, was3d ? svga3d_screen_setup(svga_card.width, svga_card.height)
+                      : 0);
+  return changed;
+}
+
+static void log_status(void) {
   klogf(KLOG_INFO, "video late: %s %s", status, svga3d_status());
 }
 
-const struct video_driver svga_video_driver = {
+static const struct display_driver svga = {
     .name = "vmware-svga",
-    .probe = video_probe,
-    .start = video_start,
+    .probe = probe,
+    .start = start,
+    .mode_fits = svga_mode_fits,
+    .set_mode = set_mode,
     .update = svga_update,
-    .log_status = video_log,
+    .panic = svga3d_panic,
+    .log_status = log_status,
 };
+builtin_display_driver(svga);

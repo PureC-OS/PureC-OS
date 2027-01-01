@@ -3,7 +3,7 @@
  * Copyright (C) 2026 pablaofficeal, PureC OS
  *
  * Внутренности драйвера VMware SVGA. Кроме файлов этой папки никому не нужно,
- * наружу торчит только svga.h.
+ * наружу торчит только struct display_driver из svga_drv.c.
  */
 #pragma once
 #include <drivers/io.h>
@@ -54,15 +54,25 @@ bool svga_fifo_reset(struct svga_fifo *fifo);
 bool svga_fifo_submit(struct svga_fifo *fifo, uint32_t command,
                       const uint32_t *args, uint32_t count);
 bool svga_wait_idle(void);
+void svga_sync(void);
 
 /* svga_mode.c */
 void svga_mode_program(uint32_t width, uint32_t height,
                        struct svga_geometry *out);
 bool svga_geometry_ok(const struct svga_geometry *geometry);
 bool svga_legacy_restore(uint32_t width, uint32_t height);
+bool svga_mode_fits(uint32_t width, uint32_t height);
+/* Ужать до того, что карта вообще умеет. false, если и так не влезет. */
+bool svga_mode_clamp(uint32_t *width, uint32_t *height);
+/* Что карта включила на самом деле, смотреть в svga_card. */
+bool svga_set_mode(uint32_t width, uint32_t height);
 
 /* svga_2d.c */
 void svga_update(uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+bool svga_fill(uint32_t color, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
+bool svga_copy(uint32_t sx, uint32_t sy, uint32_t dx, uint32_t dy, uint32_t w,
+               uint32_t h);
 
 /* svga_drv.c */
+void *svga_fb_virt(void);
 void svga_status_ok(void);

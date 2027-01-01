@@ -2,12 +2,11 @@
 /*
  * Copyright (C) 2026 pablaofficeal, PureC OS
  *
- * Экран для DRM поверх того, что уже завёл video.c: VMware SVGA или обычный
- * фреймбуфер от загрузчика. Сменить разрешение умеет только SVGA.
+ * Экран для DRM поверх того, что уже завёл video.c: видеокарта или обычный
+ * фреймбуфер от загрузчика. У второго разрешение не меняется.
  */
 #include <drivers/display/display_owner.h>
 #include <drivers/display/gop/include/gop.h>
-#include <drivers/gpu/virtual/svga.h>
 #include <drivers/display/video.h>
 #include <drivers/drm.h>
 #include <kernel/init.h>
@@ -25,7 +24,7 @@ static struct drm_size current(void) {
 
 static bool mode(uint32_t index, struct drm_size *out) {
   for (uint32_t i = 0; i < sizeof(common) / sizeof(common[0]); i++) {
-    if (!svga_mode_fits(common[i].width, common[i].height) || index--)
+    if (!video_mode_fits(common[i].width, common[i].height) || index--)
       continue;
     *out = common[i];
     return true;

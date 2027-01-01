@@ -4,7 +4,6 @@
  *
  * VMware SVGA: разрешение экрана.
  */
-#include "svga.h"
 #include "svga_internal.h"
 #include "svga_reg.h"
 #include <arch/x86_64/mmio.h>
@@ -80,22 +79,22 @@ static volatile void *map_framebuffer(const struct svga_geometry *geometry,
   return mmio_map(svga_card.fb_phys, need < least ? least : need);
 }
 
-bool svga_set_mode(uint32_t width, uint32_t height, uint32_t *actual_width,
-                   uint32_t *actual_height) {
-  struct svga_card *card = &svga_card;
-  *actual_width = 0;
-  *actual_height = 0;
-  if (!card->ready || width < MODE_WIDTH_MIN || width > MODE_WIDTH_MAX ||
-      height < MODE_HEIGHT_MIN || height > MODE_HEIGHT_MAX)
+bool svga_mode_clamp(uint32_t *width, uint32_t *height) {
+  if (!svga_card.ready || *width < MODE_WIDTH_MIN || *width > MODE_WIDTH_MAX ||
+      *height < MODE_HEIGHT_MIN || *height > MODE_HEIGHT_MAX)
     return false;
   uint32_t max_width = svga_reg_read(SVGA_REG_MAX_WIDTH);
   uint32_t max_height = svga_reg_read(SVGA_REG_MAX_HEIGHT);
-  if (max_width && width > max_width)
-    width = max_width;
-  if (max_height && height > max_height)
-    height = max_height;
-  uint64_t vram = vram_size();
-  if ((uint64_t)width * height * 4 > vram)
+  if (max_width && *width > max_width)
+    *width = max_width;
+  if (max_height && *height > max_height)
+    *height = max_height;
+  return (uint64_t)*width * *height * 4 <= vram_size();
+}
+
+bool svga_set_mode(uint32_t width, uint32_t height) {
+  struct svga_card *card = &svga_card;
+  if (!svga_mode_clamp(&width, &height))
     return false;
 
   /* Пока режим меняется, в FIFO никто писать не должен. */
@@ -103,7 +102,7 @@ bool svga_set_mode(uint32_t width, uint32_t height, uint32_t *actual_width,
   struct svga_geometry now;
   svga_reg_write(SVGA_REG_CONFIG_DONE, 0);
   svga_mode_program(width, height, &now);
-  volatile void *fb = svga_geometry_ok(&now) ? map_framebuffer(&now, vram) : 0;
+  volatile void *fb = svga_geometry_ok(&now) ? map_framebuffer(&now, vram_size()) : 0;
   if (!fb) {
     klogf(KLOG_WARN,
           "svga: mode %ux%u rejected (card %ux%ux%u bpl=%u), restoring %ux%u",
@@ -122,8 +121,6 @@ bool svga_set_mode(uint32_t width, uint32_t height, uint32_t *actual_width,
   card->ready = true;
   if (!fifo_ok)
     return false;
-  *actual_width = now.width;
-  *actual_height = now.height;
   svga_status_ok();
   klogf(KLOG_OK, "svga: mode %ux%u pitch=%u fboff=0x%x", now.width, now.height,
         card->pitch_pixels, now.fb_offset);

@@ -7,10 +7,10 @@
  * его. Нет шейдеров: показываем сам front. Сдохло всё: возвращаемся на обычный
  * кадровый буфер, чтобы человек не остался с чёрным экраном.
  */
-#include "svga.h"
 #include "svga3d.h"
 #include "svga3d_internal.h"
 #include "svga_internal.h"
+#include <drivers/display.h>
 #include <kernel/klog.h>
 #include <lib/string.h>
 
@@ -47,7 +47,7 @@ void svga3d_screen_update(uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
 static void show_framebuffer(void) {
   void *fb = svga_fb_virt();
   if (fb)
-    video_retarget_front(fb, svga_pitch_pixels());
+    display_front_moved(fb, svga_card.pitch_pixels);
 }
 
 void svga3d_fail_to_legacy(void) {
@@ -58,7 +58,7 @@ void svga3d_fail_to_legacy(void) {
   if (!fb || !svga_legacy_restore(svga3d.width, svga3d.height))
     return;
   uint64_t row = (uint64_t)svga3d.width * 4;
-  uint64_t pitch = (uint64_t)svga_pitch_pixels() * 4;
+  uint64_t pitch = (uint64_t)svga_card.pitch_pixels * 4;
   if (svga3d.front.cpu)
     for (uint32_t y = 0; y < svga3d.height; y++)
       memcpy(fb + y * pitch, (uint8_t *)svga3d.front.cpu + y * row, row);
