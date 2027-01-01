@@ -3,12 +3,13 @@
  * Copyright (C) 2026 pablaofficeal, PureC OS
  *
  * Сетевой интерфейс, каким его видит стек.
- * От драйвера нужны три функции: отправить кадр, забрать принятое, сказать про
+ * От драйвера нужны три функции: отправить пакет, забрать принятое, сказать про
  * кабель. Имена, статистика, очередь приёма и блокировки живут в ядре.
  */
 #pragma once
 #include <drivers/device.h>
 #include <kernel/sync/spinlock.h>
+#include <net/buffer.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -20,7 +21,9 @@
 struct net_device;
 
 struct net_device_ops {
-    bool (*transmit)(void *context, const uint8_t *frame, uint16_t length);
+    /* true: пакет теперь твой, освободить его тоже тебе. false: не взял, его
+     * освободит ядро. Зовётся под tx_lock с выключенными прерываниями. */
+    bool (*transmit)(void *context, struct net_buffer *buffer);
     void (*poll)(void *context, uint32_t budget);
     bool (*link_up)(void *context);
 };
@@ -36,11 +39,6 @@ struct net_device_stats {
     uint64_t tx_errors;
 };
 
-struct net_frame {
-    uint16_t length;
-    uint8_t data[NET_ETHERNET_MAX_FRAME_SIZE];
-};
-
 struct net_device {
     char name[NET_DEVICE_NAME_CAPACITY];
     uint8_t mac[6];
@@ -49,26 +47,25 @@ struct net_device {
     void *driver_context;
     struct net_device_stats stats;
     bool registered;
-    bool serialize_tx; /* отправку по одной сторожит ядро, а не драйвер */
-    spinlock_t tx_lock;
+    spinlock_t tx_lock; /* отправку по одной сторожит ядро, а не драйвер */
+    struct net_buffer_queue rx_queue;
     bool cached_link_up;
     bool loopback;
 };
 
 void net_device_registry_init(void);
 
-/* Для драйверов. Проверит MAC, даст имя ethN, включит блокировку отправки,
- * зарегистрирует и напишет в лог. До вызова нужны mac, ops, driver_context. */
+/* Для драйверов. Проверит MAC, даст имя ethN, зарегистрирует
+ * и напишет в лог. До вызова нужны mac, ops, driver_context. */
 bool netdev_register(struct device *parent, struct net_device *device);
 
 /* Голая регистрация без имени и проверок: lo и Wi-Fi. */
 bool net_device_register(struct net_device *device);
 uint32_t net_device_count(void);
 struct net_device *net_device_get(uint32_t index);
-bool net_device_transmit(struct net_device *device,
-                         const uint8_t *frame, uint16_t length);
+
+/* Обе забирают пакет себе в любом случае, даже если вернули false. */
+bool net_device_transmit(struct net_device *device, struct net_buffer *buffer);
+bool net_device_receive(struct net_device *device, struct net_buffer *buffer);
 void net_device_poll_all(uint32_t budget_per_device);
-bool net_device_receive(struct net_device *device,
-                        const uint8_t *frame, uint16_t length);
-bool net_device_dequeue(struct net_device *device, struct net_frame *frame);
 struct net_device *net_device_default(void);

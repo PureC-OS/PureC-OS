@@ -59,15 +59,16 @@ bool net_service_is_ready(void){ return ready; }
 
 void net_service_thread(void *argument){
     (void)argument;
-    struct net_frame frame;
     uint64_t last_housekeeping=timer_ticks();
     for(;;){
         uint32_t received=0;
         net_device_poll_all(NET_POLL_BUDGET);
         for(uint32_t device_index=0;device_index<net_device_count();device_index++){
             struct net_device *device=net_device_get(device_index);
-            while(net_device_dequeue(device,&frame)){
-                (void)ethernet_receive(device,frame.data,frame.length);
+            struct net_buffer *buffer;
+            while((buffer=net_buffer_queue_pop(&device->rx_queue))){
+                ethernet_receive(buffer);
+                net_buffer_release(buffer);
                 received++;
             }
         }

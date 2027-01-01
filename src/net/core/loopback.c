@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * lo: что отправили, то и приняли. Тот же самый буфер, без копий.
+ */
 #include "loopback.h"
 #include "../network/ipv4.h"
 #include <kernel/klog.h>
@@ -5,9 +11,12 @@
 
 static struct net_device loopback;
 
-static bool loopback_transmit(void *context, const uint8_t *frame, uint16_t length){
+static bool loopback_transmit(void *context, struct net_buffer *buffer){
     (void)context;
-    return net_device_receive(&loopback,frame,length);
+    /* Приём забирает буфер в любом случае. Вернём false, и ядро освободит его
+     * второй раз. */
+    (void)net_device_receive(&loopback,buffer);
+    return true;
 }
 
 static void loopback_poll(void *context, uint32_t budget){

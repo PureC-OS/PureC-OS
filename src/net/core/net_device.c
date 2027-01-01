@@ -1,49 +1,29 @@
-#include <arch/arch.h>
-#include <net/netdev.h>
-#include "../../lib/string.h"
-#include "../../lib/format.h"
-#include "../../mm/kmalloc.h"
-
-/* RX-очередь без потолка: раньше было кольцо на 16 кадров при бюджете опроса 32,
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Список сетевых интерфейсов, отправка и очередь приёма.
+ * Очередь без потолка: раньше было кольцо на 16 кадров при бюджете опроса 32,
  * драйвер за проход вталкивал больше, чем влезало, и лишнее тихо улетало в
- * rx_dropped (вместе с ARP-ответами шлюза, сука). Теперь каждый кадр — свой
- * узел из kmalloc ровно по длине, разбирает их тот же поток сразу после опроса. */
-struct net_rx_node {
-    struct net_rx_node *next;
-    uint16_t length;
-    uint8_t data[];
-};
+ * rx_dropped (вместе с ARP-ответами шлюза, сука). Разбирает её тот же поток
+ * сразу после опроса.
+ */
+#include <lib/format.h>
+#include <lib/string.h>
+#include <net/netdev.h>
 
-struct net_rx_queue {
-    struct net_rx_node *head;
-    struct net_rx_node *tail;
-    volatile bool locked;
-};
+#define FRAME_MIN 14U
 
 static struct net_device *devices[NET_DEVICE_MAX_COUNT];
-static struct net_rx_queue rx_queues[NET_DEVICE_MAX_COUNT];
 static uint32_t device_count;
 static uint32_t ethernet_count;
 
-static void queue_lock(struct net_rx_queue *queue){
-    while(__atomic_test_and_set(&queue->locked,__ATOMIC_ACQUIRE))
-        arch_cpu_relax();
-}
-
-static void queue_unlock(struct net_rx_queue *queue){
-    __atomic_clear(&queue->locked,__ATOMIC_RELEASE);
-}
-
-static int32_t device_index(const struct net_device *device){
-    for(uint32_t index=0;index<device_count;index++){
-        if(devices[index]==device) return (int32_t)index;
-    }
-    return -1;
+static void count(uint64_t *counter, uint64_t amount){
+    __atomic_fetch_add(counter,amount,__ATOMIC_RELAXED);
 }
 
 void net_device_registry_init(void){
     memset(devices,0,sizeof(devices));
-    memset(rx_queues,0,sizeof(rx_queues));
     device_count=0;
     ethernet_count=0;
 }
@@ -76,7 +56,6 @@ bool netdev_register(struct device *parent, struct net_device *device){
         return false;
     }
     kformat(device->name,sizeof(device->name),"eth%u",ethernet_count);
-    device->serialize_tx=true;
     device->cached_link_up=device->ops->link_up
         && device->ops->link_up(device->driver_context);
     if(!net_device_register(device)){
@@ -96,27 +75,29 @@ struct net_device *net_device_get(uint32_t index){
     return index<device_count ? devices[index] : 0;
 }
 
-bool net_device_transmit(struct net_device *device,
-                         const uint8_t *frame, uint16_t length){
-    if(!device || !device->registered || !frame || length<14
-       || length>NET_ETHERNET_MAX_FRAME_SIZE){
-        if(device) device->stats.tx_dropped++;
-        return false;
-    }
-    bool sent;
-    if(device->serialize_tx){
+static bool frame_is_sane(const struct net_device *device,
+                          const struct net_buffer *buffer){
+    return device && device->registered && buffer->length>=FRAME_MIN
+        && buffer->length<=NET_ETHERNET_MAX_FRAME_SIZE;
+}
+
+bool net_device_transmit(struct net_device *device, struct net_buffer *buffer){
+    if(!buffer) return false;
+    /* Длину запоминаем сразу: после transmit пакет уже не наш. */
+    uint32_t length=buffer->length;
+    bool sent=false;
+    if(frame_is_sane(device,buffer)){
         uint64_t flags=spin_lock_irqsave(&device->tx_lock);
-        sent=device->ops->transmit(device->driver_context,frame,length);
+        sent=device->ops->transmit(device->driver_context,buffer);
         spin_unlock_irqrestore(&device->tx_lock,flags);
-    } else {
-        sent=device->ops->transmit(device->driver_context,frame,length);
     }
     if(!sent){
-        device->stats.tx_dropped++;
+        net_buffer_release(buffer);
+        if(device) count(&device->stats.tx_dropped,1);
         return false;
     }
-    device->stats.tx_packets++;
-    device->stats.tx_bytes+=length;
+    count(&device->stats.tx_packets,1);
+    count(&device->stats.tx_bytes,length);
     return true;
 }
 
@@ -130,47 +111,17 @@ void net_device_poll_all(uint32_t budget_per_device){
     }
 }
 
-bool net_device_receive(struct net_device *device,
-                        const uint8_t *frame, uint16_t length){
-    int32_t index=device_index(device);
-    if(index<0 || !frame || length<14 || length>NET_ETHERNET_MAX_FRAME_SIZE){
-        if(device) device->stats.rx_errors++;
+bool net_device_receive(struct net_device *device, struct net_buffer *buffer){
+    if(!buffer) return false;
+    if(!frame_is_sane(device,buffer)){
+        net_buffer_release(buffer);
+        if(device) count(&device->stats.rx_errors,1);
         return false;
     }
-    struct net_rx_node *node=kmalloc(sizeof(*node)+length);
-    if(!node){
-        device->stats.rx_dropped++;
-        return false;
-    }
-    node->next=0;
-    node->length=length;
-    memcpy(node->data,frame,length);
-    struct net_rx_queue *queue=&rx_queues[index];
-    queue_lock(queue);
-    if(queue->tail) queue->tail->next=node;
-    else queue->head=node;
-    queue->tail=node;
-    queue_unlock(queue);
-    device->stats.rx_packets++;
-    device->stats.rx_bytes+=length;
-    return true;
-}
-
-bool net_device_dequeue(struct net_device *device, struct net_frame *frame){
-    int32_t index=device_index(device);
-    if(index<0 || !frame) return false;
-    struct net_rx_queue *queue=&rx_queues[index];
-    queue_lock(queue);
-    struct net_rx_node *node=queue->head;
-    if(node){
-        queue->head=node->next;
-        if(!queue->head) queue->tail=0;
-    }
-    queue_unlock(queue);
-    if(!node) return false;
-    frame->length=node->length;
-    memcpy(frame->data,node->data,node->length);
-    kfree(node);
+    buffer->device=device;
+    count(&device->stats.rx_packets,1);
+    count(&device->stats.rx_bytes,buffer->length);
+    net_buffer_queue_push(&device->rx_queue,buffer);
     return true;
 }
 

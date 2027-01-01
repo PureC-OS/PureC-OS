@@ -1,5 +1,6 @@
 obj-y += net/wifi/wifi.c \
 	net/wifi/wpa.c \
+	net/core/net_buffer.c \
 	net/core/net_device.c \
 	net/core/ring.c \
 	net/link/ethernet.c \
