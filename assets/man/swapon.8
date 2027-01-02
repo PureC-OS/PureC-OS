@@ -1,0 +1,30 @@
+NAME
+       swapon, swapoff - turn swap on and off
+
+SYNOPSIS
+       swapon [-s] [-p PRIORITY] [DEVICE|FILE...]
+       swapoff -a | DEVICE|FILE...
+
+DESCRIPTION
+       swapon starts using the swap space prepared by mkswap(8). With no
+       arguments it prints /proc/swaps.
+
+       While a file is used as swap it cannot be written, truncated or
+       removed.
+
+       swapoff reads every page back into memory first, so it fails when
+       there is not enough free memory. Requires root.
+
+OPTIONS
+       -p PRIORITY
+           0 to 32767. Space with a higher priority is used first. Without
+           it every new space gets a lower priority than the ones before
+
+       -s, --show
+           print /proc/swaps
+
+       -a, --all
+           swapoff: turn off everything
+
+SEE ALSO
+       mkswap(8), free(1)

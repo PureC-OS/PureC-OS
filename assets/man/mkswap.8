@@ -1,0 +1,29 @@
+NAME
+       mkswap - prepare a partition, a disk or a file for swap
+
+SYNOPSIS
+       mkswap [-f] [-L LABEL] [-s SIZE] DEVICE|FILE
+
+DESCRIPTION
+       Write a swap header. The format is the one Linux uses. The space is
+       not used until swapon(8) turns it on. Requires root for devices.
+
+       mkswap refuses a device that is mounted or already used as swap.
+
+OPTIONS
+       -f
+           overwrite a file system or a partition table
+
+       -L LABEL
+           set the label, up to 16 bytes
+
+       -s SIZE
+           create FILE with this size first. K, M and G are accepted. The
+           file must not exist
+
+EXAMPLES
+       mkswap -s 1G /swapfile && swapon /swapfile
+       mkswap /dev/sdb2
+
+SEE ALSO
+       swapon(8), fdisk(8)
