@@ -15,6 +15,7 @@
 #include <fs/vfs/fs_registry.h>
 #include <lib/string.h>
 #include <mm/pmm.h>
+#include <mm/swap.h>
 #include <kernel/klog.h>
 #include <kernel/process/process.h>
 #include <kernel/process/scheduler.h>
@@ -182,6 +183,10 @@ long sys_disk_io(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
     return -KERR_INVAL;
   if (req.write && !info.writable)
     return -KERR_ACCES;
+  if (req.write &&
+      (fs_instance_overlaps(info.name, (uint32_t)req.lba, req.count) ||
+       swap_overlaps((uint32_t)index, (uint32_t)req.lba, req.count)))
+    return -KERR_BUSY;
   uint64_t pages = (bytes + 4095) / 4096;
   uint64_t phys = pmm_allocate_contiguous(pages);
   if (!phys)

@@ -119,55 +119,86 @@ const struct vfs_fs_ops vfs_initramfs_ops = {
     .is_ready = initramfs_ready,
 };
 
+#define ESP_IMAGE_MODULE "/boot/esp.img"
+
 struct kernelfs_file {
-  const char *path;
   const char *name;
   const char *content;
+  const char *module;
 };
 
 static const struct kernelfs_file kernelfs_files[] = {
-    {"/version", "version", kernel_banner},
-    {"/panic", "panic.cfg", "panic-screan=classic\n #panic-screan=qr\n"},
-    {"/init", "init",
-     "pid1=/bin/init shell=/bin/program/terminal editor=/bin/program/nano\n"},
-    {"/abi", "abi",
+    {"version", kernel_banner, 0},
+    {"panic.cfg", "panic-screan=classic\n #panic-screan=qr\n", 0},
+    {"init",
+     "pid1=/bin/init shell=/bin/program/terminal editor=/bin/program/nano\n", 0},
+    {"abi",
      "syscall=int80 process=exec,args,env,wait,exit fd=per-process "
-     "vfs=ext2\n"}};
+     "vfs=ext2\n",
+     0},
+    {"esp.img", 0, ESP_IMAGE_MODULE}};
 
 #define KERNELFS_COUNT (sizeof(kernelfs_files) / sizeof(kernelfs_files[0]))
 
-static const struct kernelfs_file *kernelfs_find(const char *path) {
+static bool kernelfs_data(const struct kernelfs_file *file, const void **data,
+                          uint32_t *size) {
+  if (!file->module) {
+    *data = file->content;
+    *size = (uint32_t)strlen(file->content);
+    return true;
+  }
+  uint64_t length;
+  if (!boot_get_module(file->module, data, &length) || length > UINT32_MAX)
+    return false;
+  *size = (uint32_t)length;
+  return true;
+}
+
+static const struct kernelfs_file *kernelfs_find(const char *path,
+                                                 const void **data,
+                                                 uint32_t *size) {
+  if (path[0] != '/')
+    return 0;
   for (uint32_t i = 0; i < KERNELFS_COUNT; i++)
-    if (strcmp(path, kernelfs_files[i].path) == 0)
-      return &kernelfs_files[i];
+    if (strcmp(path + 1, kernelfs_files[i].name) == 0)
+      return kernelfs_data(&kernelfs_files[i], data, size) ? &kernelfs_files[i]
+                                                           : 0;
   return 0;
 }
 
 static int32_t kernelfs_op_map(void *context, const char *path,
                                const void **data, uint32_t *size) {
   (void)context;
-  const struct kernelfs_file *file = kernelfs_find(path);
-  if (!file)
-    return FS_ERROR_NOT_FOUND;
-  *data = file->content;
-  *size = (uint32_t)strlen(file->content);
-  return 0;
+  return kernelfs_find(path, data, size) ? 0 : FS_ERROR_NOT_FOUND;
 }
 
 static int32_t kernelfs_op_stat(void *context, const char *path,
                                 struct file_stat_info *out) {
   (void)context;
   out->reserved = 0;
-  if (strcmp(path, "/") == 0) {
-    out->size = 0;
-    out->is_directory = 1;
+  out->size = 0;
+  out->is_directory = strcmp(path, "/") == 0;
+  if (out->is_directory)
     return 0;
-  }
-  const struct kernelfs_file *file = kernelfs_find(path);
+  const void *data;
+  uint32_t size;
+  if (!kernelfs_find(path, &data, &size))
+    return FS_ERROR_NOT_FOUND;
+  out->size = size;
+  return 0;
+}
+
+static int32_t kernelfs_op_get_meta(void *context, const char *path,
+                                    struct vfs_perm_meta *out) {
+  (void)context;
+  const void *data;
+  uint32_t size;
+  const struct kernelfs_file *file = kernelfs_find(path, &data, &size);
   if (!file)
     return FS_ERROR_NOT_FOUND;
-  out->size = (uint64_t)strlen(file->content);
-  out->is_directory = 0;
+  out->uid = 0;
+  out->gid = 0;
+  out->mode = file->module ? 0400 : 0444;
   return 0;
 }
 
@@ -177,13 +208,17 @@ static int32_t kernelfs_op_list(void *context, const char *path,
   (void)context;
   if (strcmp(path, "/") != 0)
     return FS_ERROR_NOT_DIR;
-  uint32_t count = KERNELFS_COUNT < capacity ? (uint32_t)KERNELFS_COUNT : capacity;
-  for (uint32_t i = 0; i < count; i++) {
-    strncpy(entries[i].name, kernelfs_files[i].name,
+  uint32_t count = 0;
+  for (uint32_t i = 0; i < KERNELFS_COUNT && count < capacity; i++) {
+    const void *data;
+    uint32_t size;
+    if (!kernelfs_data(&kernelfs_files[i], &data, &size))
+      continue;
+    strncpy(entries[count].name, kernelfs_files[i].name,
             FS_DIRECTORY_NAME_CAPACITY - 1);
-    entries[i].name[FS_DIRECTORY_NAME_CAPACITY - 1] = '\0';
-    entries[i].size = (uint32_t)strlen(kernelfs_files[i].content);
-    entries[i].attributes = 0;
+    entries[count].name[FS_DIRECTORY_NAME_CAPACITY - 1] = '\0';
+    entries[count].size = size;
+    entries[count++].attributes = 0;
   }
   return (int32_t)count;
 }
@@ -194,12 +229,17 @@ static int32_t kernelfs_op_list_long(void *context, const char *path,
   (void)context;
   if (strcmp(path, "/") != 0)
     return FS_ERROR_NOT_DIR;
-  uint32_t count = KERNELFS_COUNT < capacity ? (uint32_t)KERNELFS_COUNT : capacity;
-  for (uint32_t i = 0; i < count; i++) {
-    strncpy(entries[i].name, kernelfs_files[i].name, FS_LONG_NAME_CAPACITY - 1);
-    entries[i].name[FS_LONG_NAME_CAPACITY - 1] = '\0';
-    entries[i].size = (uint32_t)strlen(kernelfs_files[i].content);
-    entries[i].attributes = 0;
+  uint32_t count = 0;
+  for (uint32_t i = 0; i < KERNELFS_COUNT && count < capacity; i++) {
+    const void *data;
+    uint32_t size;
+    if (!kernelfs_data(&kernelfs_files[i], &data, &size))
+      continue;
+    strncpy(entries[count].name, kernelfs_files[i].name,
+            FS_LONG_NAME_CAPACITY - 1);
+    entries[count].name[FS_LONG_NAME_CAPACITY - 1] = '\0';
+    entries[count].size = size;
+    entries[count++].attributes = 0;
   }
   return (int32_t)count;
 }
@@ -208,6 +248,7 @@ const struct vfs_fs_ops vfs_kernelfs_ops = {
     .name = "kernelfs",
     .map = kernelfs_op_map,
     .stat = kernelfs_op_stat,
+    .get_meta = kernelfs_op_get_meta,
     .list = kernelfs_op_list,
     .list_long = kernelfs_op_list_long,
 };

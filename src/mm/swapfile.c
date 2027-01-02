@@ -323,8 +323,8 @@ static bool probe_partition(const struct block_partition *partition, void *arg) 
                              .lba = partition->lba,
                              .sectors = partition->sectors};
   strncpy(source.device, probe->info->name, sizeof(source.device) - 1);
-  char name[sizeof(source.device) + 20];
-  kformat(name, sizeof(name), "/dev/%s%u", source.device, partition->number);
+  char name[sizeof(source.device) + 12];
+  kformat(name, sizeof(name), "%s%u", source.device, partition->number);
   (void)device_on(name, &source, -1, true);
   return false;
 }

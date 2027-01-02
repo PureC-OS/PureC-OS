@@ -2,7 +2,7 @@ NAME
        swapon, swapoff - turn swap on and off
 
 SYNOPSIS
-       swapon [-s] [-p PRIORITY] [DEVICE|FILE...]
+       swapon [-as] [-p PRIORITY] [DEVICE|FILE...]
        swapoff -a | DEVICE|FILE...
 
 DESCRIPTION
@@ -24,6 +24,7 @@ OPTIONS
            print /proc/swaps
 
        -a, --all
+           swapon: turn on every swap line of /etc/fstab, except noauto
            swapoff: turn off everything
 
 SEE ALSO

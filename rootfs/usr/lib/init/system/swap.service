@@ -1,0 +1,10 @@
+[Unit]
+Description=Swap from /etc/fstab
+After=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/sbin/swapon -a
+
+[Install]
+WantedBy=multi-user.target

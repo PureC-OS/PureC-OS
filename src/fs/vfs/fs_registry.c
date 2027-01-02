@@ -559,7 +559,7 @@ static int32_t check_target(const char *device, const char *serial,
     return -3;
   if (!info.operational || !info.writable)
     return -10;
-  if (!info.serial[0] || strcmp(info.serial, serial) != 0 ||
+  if (strcmp(info.serial, serial) != 0 ||
       strcmp(erase, "ERASE") != 0)
     return -11;
   if (info.sector_size != BLOCK_SECTOR_SIZE)
