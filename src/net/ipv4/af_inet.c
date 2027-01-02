@@ -9,6 +9,7 @@
 #include <net/inet.h>
 #include <net/inetdevice.h>
 #include <net/ip.h>
+#include <net/ipconfig.h>
 #include <net/ping.h>
 #include <net/raw.h>
 #include <net/route.h>
@@ -21,8 +22,6 @@
 
 void ip_input_init(void);
 void ipv4_proc_init(void);
-void ipconfig_init(void);
-void ipconfig_start_all(void);
 
 static const struct inet_protosw protosw[] = {
     {SOCK_STREAM, IPPROTO_TCP, &tcp_prot, &inet_stream_ops, false},

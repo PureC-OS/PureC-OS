@@ -7,6 +7,10 @@ config NET_DEBUG
 	  Lets the stack log state changes, routes and ARP to the kernel log.
 	  Off at run time until "1" is written to /proc/net/debug.
 
+menu "TCP/IP networking"
+source "$(srctree)/src/net/ipv4/Kconfig"
+endmenu
+
 config WLAN_80211
 	bool
 

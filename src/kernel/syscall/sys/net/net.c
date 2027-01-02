@@ -2,6 +2,7 @@
 /*
  * Copyright (C) 2026 pablaofficeal, PureC OS
  */
+#include <lib/kconfig.h>
 #include <lib/string.h>
 #include <uapi/kernel/errno.h>
 #include <uapi/kernel/fd.h>
@@ -1052,10 +1053,14 @@ long sys_net_configure(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
   case NET_CFG_SET_DNS:
     return inet_set_dns(dev, cfg.dns) ? 0 : -KERR_INVAL;
   case NET_CFG_DHCP_START:
+    if (!IS_ENABLED(CONFIG_IP_PNP_DHCP))
+      return -KERR_NOSYS;
     if (netif_is_loopback(dev))
       return -KERR_INVAL;
     return dhcp_start(dev) ? 0 : -KERR_BUSY;
   case NET_CFG_DHCP_STOP:
+    if (!IS_ENABLED(CONFIG_IP_PNP_DHCP))
+      return -KERR_NOSYS;
     return dhcp_stop(dev) ? 0 : -KERR_INVAL;
   default:
     return -KERR_INVAL;

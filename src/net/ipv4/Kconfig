@@ -1,3 +1,21 @@
-menu "Networking"
+config IP_PNP
+	bool "IP: kernel level autoconfiguration"
+	default y
+	help
+	  Lets the kernel configure the address, mask, gateway and DNS of a
+	  network card by itself. The main client is dhcpc in userspace,
+	  this one is the fallback for cards nobody else configures and
+	  for Wi-Fi after association.
 
-config NET_DEBUG
+	  If unsure, say Y.
+
+config IP_PNP_DHCP
+	bool "IP: DHCP support"
+	depends on IP_PNP
+	default y
+	help
+	  Kernel DHCP client (RFC 2131): DISCOVER, OFFER, REQUEST, ACK,
+	  lease renewal. Without it SYS_NET_CONFIGURE DHCP requests return
+	  ENOSYS and Wi-Fi waits for dhcpc.
+
+	  If unsure, say Y.
