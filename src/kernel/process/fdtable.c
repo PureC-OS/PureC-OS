@@ -32,10 +32,7 @@ static int32_t object_get(int32_t fd)
   struct process *process = process_current();
   if (!process || fd < 0 || fd >= PROCESS_FD_COUNT)
     return -1;
-  process_table_lock();
-  int32_t object = process->descriptors[fd];
-  process_table_unlock();
-  return object;
+  return __atomic_load_n(&process->descriptors[fd], __ATOMIC_ACQUIRE);
 }
 
 int32_t fd_install_handle(int32_t handle)
