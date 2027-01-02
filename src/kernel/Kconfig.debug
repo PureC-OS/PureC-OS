@@ -1,11 +1,5 @@
 menu "Debugging and crash handling"
 
-config KMEM_DEBUG
-	bool "Check kernel heap objects"
-	default n
-	help
-	  Poisons freed objects and checks them on allocation. Slow.
-
 config BUGCHECK_SYSRQ
 	bool "/proc/sysrq-trigger"
 	default y

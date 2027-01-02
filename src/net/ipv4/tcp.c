@@ -794,7 +794,7 @@ static void show_tcp(struct seq_out *out) {
   kfree(list);
 }
 
-static struct proc_net_entry tcp_entry = {.name = "tcp", .show = show_tcp};
+static struct proc_dir_entry tcp_entry = {.name = "tcp", .show = show_tcp};
 
 void tcp_init(void) {
   tcp_v4_init();

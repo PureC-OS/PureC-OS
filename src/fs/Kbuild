@@ -1,5 +1,6 @@
 obj-y += fs/vfs/vfs.c fs/vfs/vfs_path.c fs/vfs/vfs_alias.c fs/vfs/vfs_perm.c \
 	fs/vfs/vfs_mount.c fs/vfs/vfs_backends.c fs/vfs/fs_registry.c fs/vfs/rootfs.c
+obj-y += fs/procfs/proc_dir.c
 obj-$(CONFIG_DEVFS) += fs/devfs/devfs.c
 obj-$(CONFIG_PROC_FS) += fs/procfs/procfs.c
 obj-$(CONFIG_SYSFS) += fs/sysfs/sysfs.c

@@ -4,6 +4,7 @@ config MODULES
 	def_bool y
 	option modules
 
+source "$(srctree)/src/mm/Kconfig"
 source "$(srctree)/src/fs/Kconfig"
 source "$(srctree)/src/io/storage/Kconfig"
 source "$(srctree)/src/net/Kconfig"

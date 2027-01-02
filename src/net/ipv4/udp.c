@@ -578,7 +578,7 @@ static void show_udp(struct seq_out *out) {
 
 static const struct net_protocol udp_protocol = {.handler = udp_rcv,
                                                  .err_handler = udp_err};
-static struct proc_net_entry udp_entry = {.name = "udp", .show = show_udp};
+static struct proc_dir_entry udp_entry = {.name = "udp", .show = show_udp};
 
 void udp_init(void) {
   (void)inet_add_protocol(&udp_protocol, IPPROTO_UDP);

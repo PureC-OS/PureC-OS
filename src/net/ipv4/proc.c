@@ -79,9 +79,9 @@ static void show_sockstat(struct seq_out *out) {
   seq_printf(out, "FRAG: memory %u\n", ip_frag_memory());
 }
 
-static struct proc_net_entry snmp_entry = {.name = "snmp", .show = show_snmp};
-static struct proc_net_entry netstat_entry = {.name = "netstat", .show = show_netstat};
-static struct proc_net_entry sockstat_entry = {.name = "sockstat", .show = show_sockstat};
+static struct proc_dir_entry snmp_entry = {.name = "snmp", .show = show_snmp};
+static struct proc_dir_entry netstat_entry = {.name = "netstat", .show = show_netstat};
+static struct proc_dir_entry sockstat_entry = {.name = "sockstat", .show = show_sockstat};
 
 void ipv4_proc_init(void) {
   proc_net_register(&snmp_entry);

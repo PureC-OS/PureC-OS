@@ -382,6 +382,6 @@ static void show_icmp(struct seq_out *out) {
   spin_unlock_irqrestore(&ping_lock, irq);
 }
 
-static struct proc_net_entry icmp_entry = {.name = "icmp", .show = show_icmp};
+static struct proc_dir_entry icmp_entry = {.name = "icmp", .show = show_icmp};
 
 void ping_init(void) { proc_net_register(&icmp_entry); }

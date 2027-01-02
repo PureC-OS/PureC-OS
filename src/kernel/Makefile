@@ -69,12 +69,6 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/process/ofd.c \
 	kernel/tty/tty.c \
 	kernel/tty/vtcon.c \
-	mm/pmm.c \
-	mm/slab.c \
-	mm/kmalloc.c \
-	mm/shm.c \
-	mm/vmm.c \
-	mm/oom.c \
 	kernel/syscall/syscall.c \
 	kernel/syscall/sys/common.c \
 	kernel/syscall/sys/fs/fs.c \
@@ -124,6 +118,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/devices/chardev.c
 
 obj-y :=
+include $(ROOT_DIR)/src/mm/Makefile
 include $(ROOT_DIR)/src/fs/Kbuild
 include $(ROOT_DIR)/src/net/Kbuild
 include $(ROOT_DIR)/src/drivers/Kbuild

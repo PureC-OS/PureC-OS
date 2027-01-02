@@ -268,6 +268,6 @@ static void show_raw(struct seq_out *out) {
   spin_unlock_irqrestore(&raw_lock, irq);
 }
 
-static struct proc_net_entry raw_entry = {.name = "raw", .show = show_raw};
+static struct proc_dir_entry raw_entry = {.name = "raw", .show = show_raw};
 
 void raw_init(void) { proc_net_register(&raw_entry); }

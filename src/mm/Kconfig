@@ -1,0 +1,74 @@
+menu "Memory management"
+
+config DEBUG_STACK
+	bool
+
+config DEBUG_PAGE
+	bool "Debug physical pages"
+	select DEBUG_STACK
+	default y
+	help
+	  /proc/mm/debug_page. Fills freed pages with a pattern and checks it
+	  when the page is handed out again, remembers who allocated and who
+	  freed every page, reports bad and double frees.
+
+	  Costs 40 bytes per page and a page fill per free, but only while it
+	  is on. Switch with debug_page=on in the kernel command line or by
+	  writing "on" to the file.
+
+	  If unsure, say Y.
+
+config DEBUG_PAGE_DEFAULT_ON
+	bool "On from boot"
+	depends on DEBUG_PAGE
+	default n
+	help
+	  debug_page=off still turns it off.
+
+config DEBUG_ALLOC
+	bool "Debug kernel heap objects"
+	select DEBUG_STACK
+	default y
+	help
+	  /proc/mm/debug_alloc. Surrounds every kmalloc and kmem_cache object
+	  with guard bytes, poisons freed objects, remembers who allocated and
+	  who freed them, and lists live memory by call stack.
+
+	  The layout of objects is chosen when the heap starts, so it is
+	  switched only from the command line: debug_alloc=on.
+
+	  If unsure, say Y.
+
+config DEBUG_ALLOC_DEFAULT_ON
+	bool "On from boot"
+	depends on DEBUG_ALLOC
+	default n
+	help
+	  debug_alloc=off still turns it off. Makes the heap slower and larger.
+
+config DEBUG_STACK_DEPTH
+	int "Call stack depth to remember"
+	depends on DEBUG_STACK
+	range 4 64
+	default 16
+
+config DEBUG_MEMORY
+	bool "Memory overview and consistency check"
+	default y
+	help
+	  /proc/mm/debug_memory. Shows what physical memory is used for and how
+	  fragmented it is, checks the page map and the heap on request, and
+	  tells what any address belongs to.
+
+	  debug_memory=panic stops the machine on the first error found.
+
+config DEBUG_MEMORY_POKE
+	bool "Allow root to allocate, free and damage kernel memory"
+	depends on DEBUG_MEMORY
+	default n
+	help
+	  Adds the alloc, page, free and write commands to
+	  /proc/mm/debug_memory, to see how the checks react to a broken
+	  kernel. Root can corrupt the kernel with it. Say N.
+
+endmenu

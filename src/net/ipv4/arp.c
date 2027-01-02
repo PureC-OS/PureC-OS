@@ -253,7 +253,7 @@ static void show_arp(struct seq_out *out) {
 static void arp_periodic_run(uint64_t now) { neigh_periodic(&arp_tbl, now); }
 
 static struct packet_type arp_packet_type = {.type = ETH_P_ARP, .func = arp_rcv};
-static struct proc_net_entry arp_entry = {.name = "arp", .show = show_arp};
+static struct proc_dir_entry arp_entry = {.name = "arp", .show = show_arp};
 static struct net_periodic arp_periodic = {.name = "arp", .run = arp_periodic_run,
                                            .period_ms = 100};
 

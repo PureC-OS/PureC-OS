@@ -1,16 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ */
 #include "pmm.h"
 #include <arch/arch.h>
 #include "../kernel/process/scheduler.h"
 #include "../kernel/sync/spinlock.h"
-static spinlock_t pmm_lock = SPINLOCK_INIT;
-static uint64_t pmm_allocate_page_locked(bool zero);
-static uint64_t pmm_allocate_contiguous_locked(uint64_t page_count);
-static void pmm_free_contiguous_locked(uint64_t physical_address,
-                                       uint64_t page_count);
-static void pmm_free_page_locked(uint64_t physical_address);
-static uint64_t pmm_free_bytes_locked(void);
 #include <kernel/klog.h>
 #include "../lib/string.h"
+#include <mm/debug_page.h>
+#include <mm/page.h>
+
+static spinlock_t pmm_lock = SPINLOCK_INIT;
 
 #define PMM_MAX_PHYSICAL_BYTES (32ULL * 1024ULL * 1024ULL * 1024ULL)
 #define PMM_MAX_PAGES (PMM_MAX_PHYSICAL_BYTES / PMM_PAGE_SIZE)
@@ -21,10 +22,10 @@ static uint64_t pmm_free_bytes_locked(void);
 #define PMM_RECLAIM_MAX 256ULL
 
 static uint8_t frame_bitmap[PMM_BITMAP_BYTES];
-static uint16_t *frame_refs;
 static uint64_t direct_map_offset;
 static uint64_t frame_limit;
 static uint64_t free_frames;
+static uint64_t managed_frames;
 static uint64_t allocation_cursor;
 static bool ready;
 static uint64_t cache_pages;
@@ -33,6 +34,8 @@ static uint64_t watermark_min;
 static uint64_t watermark_low;
 static uint64_t watermark_high;
 static pmm_reclaim_fn reclaim_hook;
+
+static uint64_t take_frames_locked(uint64_t count, enum page_type type);
 
 static void set_frame(uint64_t frame) {
   frame_bitmap[frame >> 3] |= (uint8_t)(1U << (frame & 7));
@@ -52,6 +55,28 @@ static uint64_t excluded_end;
 void pmm_exclude_range(uint64_t physical_base, uint64_t size) {
   excluded_base = physical_base & ~(PMM_PAGE_SIZE - 1);
   excluded_end = (physical_base + size + PMM_PAGE_SIZE - 1) & ~(PMM_PAGE_SIZE - 1);
+}
+
+static bool page_map_build(void) {
+  page_map = 0;
+  page_map_count = 0;
+  uint64_t pages =
+      (frame_limit * sizeof(struct page) + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
+  uint64_t first = take_frames_locked(pages, PAGE_MAP);
+  if (!first) {
+    klogf(KLOG_ERROR, "pmm: no room for the page map, %llu pages",
+          (unsigned long long)pages);
+    return false;
+  }
+  struct page *map = pmm_physical_to_virtual(first * PMM_PAGE_SIZE);
+  memset(map, 0, pages * PMM_PAGE_SIZE);
+  for (uint64_t frame = 0; frame < frame_limit; frame++)
+    map[frame].type = frame >= first && frame < first + pages ? PAGE_MAP
+                      : frame_is_used(frame)                  ? PAGE_RESERVED
+                                                              : PAGE_FREE;
+  page_map = map;
+  page_map_count = frame_limit;
+  return true;
 }
 
 void pmm_init(const struct limine_memmap_response *memory_map,
@@ -99,113 +124,142 @@ void pmm_init(const struct limine_memmap_response *memory_map,
   if (reserve > PMM_RESERVE_MAX_PAGES)
     reserve = PMM_RESERVE_MAX_PAGES;
   pmm_set_watermarks(reserve, reserve + reserve / 2, reserve * 2);
-  frame_refs = 0;
-  if (ready) {
-    uint64_t ref_pages = (frame_limit * sizeof(uint16_t) + PMM_PAGE_SIZE - 1) /
-                         PMM_PAGE_SIZE;
-    uint64_t ref_phys = pmm_allocate_contiguous_locked(ref_pages);
-    if (ref_phys)
-      frame_refs = (uint16_t *)pmm_physical_to_virtual(ref_phys);
-    else
-      klogf(KLOG_ERROR, "pmm: frame reference table unavailable, COW disabled%s", "");
-  }
+  managed_frames = free_frames;
+  ready = ready && page_map_build();
   klogf(ready ? KLOG_OK : KLOG_ERROR,
-        "pmm: managed=%llu MiB free=%llu MiB page=%u",
-        (frame_limit * PMM_PAGE_SIZE) / (1024 * 1024),
-        (free_frames * PMM_PAGE_SIZE) / (1024 * 1024), (uint32_t)PMM_PAGE_SIZE);
+        "pmm: managed=%llu MiB free=%llu MiB page=%u map=%llu KiB",
+        (managed_frames * PMM_PAGE_SIZE) / (1024 * 1024),
+        (free_frames * PMM_PAGE_SIZE) / (1024 * 1024), (uint32_t)PMM_PAGE_SIZE,
+        (page_map_count * sizeof(struct page)) / 1024);
+  if (ready)
+    debug_page_init();
 }
 
-static uint64_t pmm_allocate_page_locked(bool zero) {
-  if (!ready || !free_frames)
-    return 0;
-  for (uint64_t pass = 0; pass < 2; pass++) {
-    uint64_t end = pass == 0 ? frame_limit : allocation_cursor;
-    uint64_t begin = pass == 0 ? allocation_cursor : 1;
-    for (uint64_t frame = begin; frame < end; frame++) {
-      if (frame_is_used(frame))
-        continue;
-      set_frame(frame);
-      free_frames--;
-      allocation_cursor = frame + 1;
-      if (zero)
-        memset(pmm_physical_to_virtual(frame * PMM_PAGE_SIZE), 0,
-               PMM_PAGE_SIZE);
-      return frame * PMM_PAGE_SIZE;
+static uint64_t find_free_run(uint64_t begin, uint64_t end, uint64_t count) {
+  uint64_t run = 0;
+  for (uint64_t frame = begin; frame < end; frame++) {
+    if (frame_is_used(frame)) {
+      run = 0;
+      continue;
     }
+    if (++run == count)
+      return frame + 1 - count;
   }
   return 0;
 }
 
-static uint64_t pmm_allocate_contiguous_locked(uint64_t page_count) {
-  if (!ready || !free_frames || !page_count)
+static uint64_t take_frames_locked(uint64_t count, enum page_type type) {
+  if (!free_frames || !count || count > free_frames)
     return 0;
-  if (page_count == 1)
-    return pmm_allocate_page_locked(true);
-  if (page_count > free_frames)
+  uint64_t first = find_free_run(allocation_cursor, frame_limit, count);
+  if (!first) {
+    uint64_t end = allocation_cursor + count - 1;
+    first = find_free_run(1, end < frame_limit ? end : frame_limit, count);
+  }
+  if (!first)
     return 0;
-  for (uint64_t pass = 0; pass < 2; pass++) {
-    uint64_t end = pass == 0 ? frame_limit : allocation_cursor;
-    uint64_t begin = pass == 0 ? allocation_cursor : 1;
-    if (end < begin + page_count)
-      continue;
-    for (uint64_t frame = begin; frame + page_count <= end; frame++) {
-      bool ok = true;
-      for (uint64_t off = 0; off < page_count; off++) {
-        if (frame_is_used(frame + off)) {
-          ok = false;
-          frame += off;
-          break;
-        }
-      }
-      if (!ok)
-        continue;
-      for (uint64_t off = 0; off < page_count; off++)
-        set_frame(frame + off);
-      free_frames -= page_count;
-      allocation_cursor = frame + page_count;
-      for (uint64_t off = 0; off < page_count; off++) {
-        void *page = pmm_physical_to_virtual((frame + off) * PMM_PAGE_SIZE);
-        memset(page, 0, PMM_PAGE_SIZE);
-      }
-      return frame * PMM_PAGE_SIZE;
+  for (uint64_t frame = first; frame < first + count; frame++) {
+    set_frame(frame);
+    struct page *page = page_of_frame(frame);
+    if (page) {
+      page->references = 0;
+      page->head = 0;
+      page->type = type;
     }
   }
-  return 0;
+  free_frames -= count;
+  allocation_cursor = first + count;
+  return first;
 }
 
-static void pmm_free_contiguous_locked(uint64_t physical_address,
-                                       uint64_t page_count) {
-  if ((physical_address & (PMM_PAGE_SIZE - 1)) != 0 || !page_count)
-    return;
-  uint64_t start_frame = physical_address / PMM_PAGE_SIZE;
-  if (start_frame == 0 || start_frame >= frame_limit ||
-      page_count > frame_limit - start_frame)
-    return;
-  for (uint64_t off = 0; off < page_count; off++) {
-    uint64_t frame = start_frame + off;
-    if (!frame_is_used(frame))
-      continue;
-    clear_frame(frame);
-    free_frames++;
-    if (frame < allocation_cursor)
-      allocation_cursor = frame;
-  }
+static uint64_t take_frames(uint64_t count, enum page_type type) {
+  if (!ready)
+    return 0;
+  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
+  uint64_t first = take_frames_locked(count, type);
+  spin_unlock_irqrestore(&pmm_lock, irq_flags);
+  return first;
 }
 
-static void pmm_free_page_locked(uint64_t physical_address) {
-  if ((physical_address & (PMM_PAGE_SIZE - 1)) != 0)
-    return;
-  uint64_t frame = physical_address / PMM_PAGE_SIZE;
-  if (frame == 0 || frame >= frame_limit || !frame_is_used(frame))
-    return;
-  if (frame_refs && frame_refs[frame]) {
-    frame_refs[frame]--;
-    return;
-  }
+static void clear_used_locked(uint64_t frame) {
+  page_map[frame].type = PAGE_FREE;
   clear_frame(frame);
   free_frames++;
   if (frame < allocation_cursor)
     allocation_cursor = frame;
+}
+
+enum drop_result { DROP_KEPT, DROP_LAST, DROP_BAD };
+
+static enum drop_result drop_frame_locked(uint64_t frame,
+                                          enum page_fault_kind *fault) {
+  struct page *page = frame ? page_of_frame(frame) : 0;
+  if (!page) {
+    *fault = PAGE_BAD_ADDRESS;
+    return DROP_BAD;
+  }
+  if (page->type == PAGE_RESERVED) {
+    *fault = PAGE_BAD_RESERVED;
+    return DROP_BAD;
+  }
+  if (!frame_is_used(frame) || page->type == PAGE_FREEING) {
+    *fault = PAGE_BAD_DOUBLE_FREE;
+    return DROP_BAD;
+  }
+  if (page->references) {
+    page->references--;
+    return DROP_KEPT;
+  }
+  page->type = PAGE_FREEING;
+  return DROP_LAST;
+}
+
+static void bad_free(uint64_t physical_address, enum page_fault_kind fault) {
+  static uint64_t seen;
+  uint64_t count = __atomic_add_fetch(&seen, 1, __ATOMIC_RELAXED);
+  if (!(count & (count - 1)))
+    klogf(KLOG_ERROR, "pmm: %s 0x%llx, %llu bad frees so far",
+          fault == PAGE_BAD_ADDRESS    ? "free of a bad address"
+          : fault == PAGE_BAD_RESERVED ? "free of reserved page"
+                                       : "double free of page",
+          (unsigned long long)physical_address, (unsigned long long)count);
+  debug_page_bad_free(physical_address, fault);
+}
+
+static void drop_frames(uint64_t physical_address, uint64_t count) {
+  if (!ready || !count)
+    return;
+  if (physical_address & (PMM_PAGE_SIZE - 1)) {
+    bad_free(physical_address, PAGE_BAD_ADDRESS);
+    return;
+  }
+  uint64_t first = physical_address / PMM_PAGE_SIZE;
+  if (first >= frame_limit || count > frame_limit - first) {
+    bad_free(physical_address, PAGE_BAD_ADDRESS);
+    return;
+  }
+  bool tracking = debug_page_tracking();
+  uint64_t frame = first;
+  while (frame < first + count) {
+    enum page_fault_kind fault = PAGE_BAD_ADDRESS;
+    enum drop_result result = DROP_KEPT;
+    uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
+    do {
+      result = drop_frame_locked(frame, &fault);
+      if (result == DROP_LAST && !tracking)
+        clear_used_locked(frame);
+      frame++;
+    } while (!tracking && result != DROP_BAD && frame < first + count);
+    spin_unlock_irqrestore(&pmm_lock, irq_flags);
+    if (result == DROP_BAD)
+      bad_free((frame - 1) * PMM_PAGE_SIZE, fault);
+    if (result == DROP_LAST && tracking) {
+      debug_page_freed(frame - 1);
+      irq_flags = spin_lock_irqsave(&pmm_lock);
+      clear_used_locked(frame - 1);
+      spin_unlock_irqrestore(&pmm_lock, irq_flags);
+    }
+  }
 }
 
 void *pmm_physical_to_virtual(uint64_t physical_address) {
@@ -219,10 +273,10 @@ uint64_t pmm_virtual_to_physical(uint64_t virtual_address) {
   return physical < (1ULL << 46) ? physical : 0;
 }
 
-uint64_t pmm_total_bytes(void) { return frame_limit * PMM_PAGE_SIZE; }
-static uint64_t pmm_free_bytes_locked(void) {
-  return free_frames * PMM_PAGE_SIZE;
+uint64_t pmm_total_bytes(void) {
+  return __atomic_load_n(&managed_frames, __ATOMIC_RELAXED) * PMM_PAGE_SIZE;
 }
+
 bool pmm_is_ready(void) { return ready; }
 
 static bool reclaim_context_allowed(void) {
@@ -249,40 +303,37 @@ static void pmm_refill(void) {
   (void)pmm_reclaim(floor - free_now + PMM_RECLAIM_BATCH);
 }
 
-static uint64_t pmm_allocate_one(bool zero) {
-  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
-  uint64_t result = pmm_allocate_page_locked(zero);
-  spin_unlock_irqrestore(&pmm_lock, irq_flags);
-  if (result) {
+static uint64_t allocate(uint64_t count, bool zero) {
+  uint64_t first = take_frames(count, PAGE_KERNEL);
+  if (first)
     pmm_refill();
-    return result;
-  }
-  if (!pmm_reclaim(PMM_RECLAIM_BATCH))
+  else if (count && pmm_reclaim(count == 1 ? PMM_RECLAIM_BATCH
+                                           : count + PMM_RECLAIM_BATCH))
+    first = take_frames(count, PAGE_KERNEL);
+  if (!first)
     return 0;
-  irq_flags = spin_lock_irqsave(&pmm_lock);
-  result = pmm_allocate_page_locked(zero);
-  spin_unlock_irqrestore(&pmm_lock, irq_flags);
-  return result;
+  debug_page_allocated(first, count);
+  if (zero)
+    memset(pmm_physical_to_virtual(first * PMM_PAGE_SIZE), 0,
+           count * PMM_PAGE_SIZE);
+  return first * PMM_PAGE_SIZE;
 }
 
-uint64_t pmm_allocate_page(void) { return pmm_allocate_one(true); }
+uint64_t pmm_allocate_page(void) { return allocate(1, true); }
 
-uint64_t pmm_allocate_page_nozero(void) { return pmm_allocate_one(false); }
+uint64_t pmm_allocate_page_nozero(void) { return allocate(1, false); }
 
 uint64_t pmm_allocate_contiguous(uint64_t page_count) {
-  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
-  uint64_t result = pmm_allocate_contiguous_locked(page_count);
-  spin_unlock_irqrestore(&pmm_lock, irq_flags);
-  if (result) {
-    pmm_refill();
-    return result;
-  }
-  if (!page_count || !pmm_reclaim(page_count + PMM_RECLAIM_BATCH))
+  return allocate(page_count, true);
+}
+
+uint64_t pmm_allocate_debug(uint64_t page_count) {
+  uint64_t first = take_frames(page_count, PAGE_DEBUG);
+  if (!first)
     return 0;
-  irq_flags = spin_lock_irqsave(&pmm_lock);
-  result = pmm_allocate_contiguous_locked(page_count);
-  spin_unlock_irqrestore(&pmm_lock, irq_flags);
-  return result;
+  memset(pmm_physical_to_virtual(first * PMM_PAGE_SIZE), 0,
+         page_count * PMM_PAGE_SIZE);
+  return first * PMM_PAGE_SIZE;
 }
 
 void pmm_set_watermarks(uint64_t min_pages, uint64_t low_pages,
@@ -327,80 +378,114 @@ uint64_t pmm_cache_shrink_target(void) {
 }
 
 uint64_t pmm_available_bytes(void) {
-  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
-  uint64_t pages = free_frames;
-  spin_unlock_irqrestore(&pmm_lock, irq_flags);
-  return (pages + __atomic_load_n(&cache_reclaimable, __ATOMIC_RELAXED)) *
+  return (__atomic_load_n(&free_frames, __ATOMIC_RELAXED) +
+          __atomic_load_n(&cache_reclaimable, __ATOMIC_RELAXED)) *
          PMM_PAGE_SIZE;
 }
 
 void pmm_free_contiguous(uint64_t physical_address, uint64_t page_count) {
-  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
-  pmm_free_contiguous_locked(physical_address, page_count);
-  spin_unlock_irqrestore(&pmm_lock, irq_flags);
+  drop_frames(physical_address, page_count);
 }
 
 void pmm_free_page(uint64_t physical_address) {
-  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
-  pmm_free_page_locked(physical_address);
-  spin_unlock_irqrestore(&pmm_lock, irq_flags);
+  drop_frames(physical_address, 1);
 }
 
 uint64_t pmm_free_bytes(void) {
-  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
-  uint64_t result = pmm_free_bytes_locked();
-  spin_unlock_irqrestore(&pmm_lock, irq_flags);
-  return result;
+  return __atomic_load_n(&free_frames, __ATOMIC_RELAXED) * PMM_PAGE_SIZE;
+}
+
+static bool frame_shareable(uint64_t frame) {
+  struct page *page = frame ? page_of_frame(frame) : 0;
+  return page && frame_is_used(frame) && page->type != PAGE_FREEING &&
+         page->type != PAGE_RESERVED;
 }
 
 bool pmm_frame_ref(uint64_t physical_address) {
   uint64_t frame = physical_address / PMM_PAGE_SIZE;
   uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
-  bool ok = false;
-  if (frame_refs && frame && frame < frame_limit && frame_is_used(frame) &&
-      frame_refs[frame] < UINT16_MAX) {
-    frame_refs[frame]++;
-    ok = true;
-  }
+  bool ok = frame_shareable(frame) && page_map[frame].references < UINT32_MAX;
+  if (ok)
+    page_map[frame].references++;
   spin_unlock_irqrestore(&pmm_lock, irq_flags);
   return ok;
 }
 
 uint32_t pmm_frame_shared(uint64_t physical_address) {
-  uint64_t frame = physical_address / PMM_PAGE_SIZE;
   uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
-  uint32_t shared = (frame_refs && frame < frame_limit) ? frame_refs[frame] : 0;
+  struct page *page = page_of_frame(physical_address / PMM_PAGE_SIZE);
+  uint32_t shared = page ? page->references : 0;
   spin_unlock_irqrestore(&pmm_lock, irq_flags);
   return shared;
 }
 
 uint64_t pmm_release_range(uint64_t physical_base, uint64_t size) {
-  if (!size || physical_base > UINT64_MAX - size)
+  if (!ready || !size || physical_base > UINT64_MAX - size)
     return 0;
-  uint64_t begin = (physical_base + PMM_PAGE_SIZE - 1) & ~(PMM_PAGE_SIZE - 1);
-  uint64_t end = (physical_base + size) & ~(PMM_PAGE_SIZE - 1);
-  if (end > PMM_MAX_PHYSICAL_BYTES)
-    end = PMM_MAX_PHYSICAL_BYTES;
-  if (begin >= end)
-    return 0;
+  uint64_t begin = (physical_base + PMM_PAGE_SIZE - 1) / PMM_PAGE_SIZE;
+  uint64_t end = (physical_base + size) / PMM_PAGE_SIZE;
+  if (end > frame_limit)
+    end = frame_limit;
   uint64_t released = 0;
   uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
-  if (ready) {
-    for (uint64_t address = begin; address < end; address += PMM_PAGE_SIZE) {
-      uint64_t frame = address / PMM_PAGE_SIZE;
-      if (frame == 0 || frame >= frame_limit || !frame_is_used(frame))
-        continue;
-      if (address >= excluded_base && address < excluded_end)
-        continue;
-      if (frame_refs)
-        frame_refs[frame] = 0;
-      clear_frame(frame);
-      free_frames++;
-      released++;
-      if (frame < allocation_cursor)
-        allocation_cursor = frame;
-    }
+  for (uint64_t frame = begin ? begin : 1; frame < end; frame++) {
+    uint64_t address = frame * PMM_PAGE_SIZE;
+    if (page_map[frame].type != PAGE_RESERVED ||
+        (address >= excluded_base && address < excluded_end))
+      continue;
+    clear_used_locked(frame);
+    managed_frames++;
+    released++;
   }
   spin_unlock_irqrestore(&pmm_lock, irq_flags);
   return released;
+}
+
+bool pmm_inspect_free(uint64_t frame,
+                      bool (*inspect)(uint64_t frame, void *context),
+                      void *context) {
+  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
+  bool ok = !page_of_frame(frame) || frame_is_used(frame) ||
+            inspect(frame, context);
+  spin_unlock_irqrestore(&pmm_lock, irq_flags);
+  return ok;
+}
+
+void pmm_audit(struct pmm_audit *audit) {
+  memset(audit, 0, sizeof(*audit));
+  uint64_t irq_flags = spin_lock_irqsave(&pmm_lock);
+  audit->free_recorded = free_frames;
+  for (uint64_t frame = 0; frame < page_map_count; frame++) {
+    bool free = !frame_is_used(frame);
+    audit->free_counted += free;
+    if (free == (page_map[frame].type == PAGE_FREE) &&
+        page_map[frame].type < PAGE_TYPES)
+      continue;
+    if (!audit->mismatched++)
+      audit->first_mismatch = frame;
+  }
+  spin_unlock_irqrestore(&pmm_lock, irq_flags);
+}
+
+void pmm_free_runs(uint64_t *runs, uint32_t orders) {
+  memset(runs, 0, orders * sizeof(*runs));
+  uint64_t run = 0;
+  for (uint64_t frame = 1; frame <= page_map_count; frame++) {
+    if (frame < page_map_count && !frame_is_used(frame)) {
+      run++;
+      continue;
+    }
+    if (!run)
+      continue;
+    uint32_t order = 63 - (uint32_t)__builtin_clzll(run);
+    runs[order < orders ? order : orders - 1]++;
+    run = 0;
+  }
+}
+
+void pmm_watermarks(uint64_t *min_pages, uint64_t *low_pages,
+                    uint64_t *high_pages) {
+  *min_pages = __atomic_load_n(&watermark_min, __ATOMIC_RELAXED);
+  *low_pages = __atomic_load_n(&watermark_low, __ATOMIC_RELAXED);
+  *high_pages = __atomic_load_n(&watermark_high, __ATOMIC_RELAXED);
 }

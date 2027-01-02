@@ -376,8 +376,8 @@ static void show_fib(struct seq_out *out) {
   kfree(list);
 }
 
-static struct proc_net_entry route_entry = {.name = "route", .show = show_route};
-static struct proc_net_entry fib_entry = {.name = "fib_trie", .show = show_fib};
+static struct proc_dir_entry route_entry = {.name = "route", .show = show_route};
+static struct proc_dir_entry fib_entry = {.name = "fib_trie", .show = show_fib};
 static struct net_periodic pmtu_periodic = {.name = "pmtu", .run = pmtu_expire,
                                             .period_ms = 10000};
 
