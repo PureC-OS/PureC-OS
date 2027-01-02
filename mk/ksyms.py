@@ -43,19 +43,25 @@ def ksyms_offset(kernel):
 
 def main():
     kernel = sys.argv[1]
-    entries = []
-    seen = set()
+    symbols = []
     for line in sys.stdin:
         cols = line.split()
         if len(cols) != 3:
             continue
-        addr, _type, name = cols
-        if name.startswith(".") or name in seen:
+        addr, kind, name = cols
+        if name.startswith(".") or len(name) > NAME_LEN - 1:
             continue
-        if len(name) > NAME_LEN - 1:
-            continue
-        seen.add(name)
-        entries.append((name, int(addr, 16)))
+        symbols.append((kind.islower(), int(addr, 16), name))
+    symbols.sort()
+    entries = []
+    seen = {}
+    for _local, addr, name in symbols:
+        seen[name] = seen.get(name, 0) + 1
+        if seen[name] > 1:
+            name = "%s#%d" % (name, seen[name])
+            if len(name) > NAME_LEN - 1:
+                continue
+        entries.append((name, addr))
     entries.sort(key=lambda item: item[0])
     if len(entries) > CAP:
         raise SystemExit("ksyms.py: %d symbols exceed cap %d"
