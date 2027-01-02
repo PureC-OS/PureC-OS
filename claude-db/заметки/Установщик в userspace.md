@@ -23,5 +23,6 @@
 ## Осталось
 - ВМ: автоматическая раскладка, загрузка с диска, своп разделом и файлом, ручная раскладка рядом с чужим разделом, ноутбук не трогать.
 - После этого удалить из ядра `src/kernel/install`, вызовы `install_*`, `uapi/kernel/install.h` (типы `install_user` перенести в программу), `vfs_install_device`.
-- Пересобрать Test-DIST: образ `out/purec-test-dist.iso` от 17 декабря, поэтому в нём ядро 2.2.0. `build.sh` берёт ядро из нашего дерева.
+- Дистрибутив с новым ядром и установщиком собран 2027-01-02: `PureC-OS-Test-DIST/out/purec-new.iso` (`ISO_NAME=purec-new ./build.sh`). Старый `purec-test-dist.iso` от 17 декабря, в нём ядро 2.2.0.
+- curl 8.24 переименовал `HAVE_POSIX_STRERROR_R` в `HAVE_STRERROR_R_POSIX`, поправлено в `mk/curl/curl_config.h` Test-DIST, не закоммичено.
 - Не умеет: ставить загрузчик в чужой раздел EFI (нет записи в NVRAM, пришлось бы затереть `EFI/BOOT/BOOTX64.EFI`), загрузку через BIOS, диски больше 2 ТиБ целиком.
