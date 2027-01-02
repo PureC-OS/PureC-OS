@@ -208,7 +208,7 @@ long sys_memory_info(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
       (struct memory_monitor_info *)(uintptr_t)a1;
   if (!writable(info, sizeof(*info)))
     return -1;
-  info->total_bytes = system_info_total_ram_bytes();
+  info->total_bytes = pmm_total_bytes();
   info->available_bytes = pmm_available_bytes();
   info->used_bytes = info->total_bytes > info->available_bytes
                          ? info->total_bytes - info->available_bytes

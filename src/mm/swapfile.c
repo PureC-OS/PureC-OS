@@ -198,6 +198,8 @@ static int64_t file_error(int32_t status) {
     return -KERR_ACCES;
   case FS_ERROR_BUSY:
     return -KERR_BUSY;
+  case FS_ERROR_UNSUPPORTED:
+    return -KERR_OPNOTSUPP;
   case FS_ERROR_NO_SPACE:
     return -KERR_NOMEM;
   case FS_ERROR_IO:
