@@ -1,8 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ */
 #include "kmalloc.h"
 #include <kernel/klog.h>
 #include "../lib/string.h"
 #include "pmm.h"
 #include "slab.h"
+#include <mm/debug_alloc.h>
 #include <stdint.h>
 
 #define KMALLOC_CLASSES 12
@@ -13,7 +18,15 @@
 struct kmalloc_large {
   struct kmem_head head;
   uint64_t size;
+  struct alloc_track track;
 };
+
+_Static_assert(sizeof(struct kmalloc_large) <= KMALLOC_LARGE_HEADER,
+               "large block header does not fit");
+
+static uint64_t large_room(const struct kmem_head *head) {
+  return head->pages * PMM_PAGE_SIZE - KMALLOC_LARGE_HEADER;
+}
 
 static const uint64_t class_sizes[KMALLOC_CLASSES] = {
     16, 32, 64, 96, 128, 192, 256, 512, 1024, 2048, 4096, 8192};
@@ -47,21 +60,24 @@ void *kmalloc(size_t size) {
   if (size <= KMALLOC_MAX_SMALL) {
     for (int index = 0; index < KMALLOC_CLASSES; index++) {
       if (size <= class_sizes[index])
-        return kmem_cache_alloc(class_caches[index]);
+        return kmem_cache_alloc_sized(class_caches[index], size);
     }
   }
   if (size > KMALLOC_MAX_LARGE)
     return NULL;
   uint64_t pages =
-      ((uint64_t)size + KMALLOC_LARGE_HEADER + PMM_PAGE_SIZE - 1) /
+      ((uint64_t)size + KMALLOC_LARGE_HEADER + debug_alloc_large_tail() +
+       PMM_PAGE_SIZE - 1) /
       PMM_PAGE_SIZE;
-  struct kmalloc_large *block = kmem_pages_alloc(pages);
+  struct kmalloc_large *block = kmem_pages_alloc(pages, PAGE_KMALLOC);
   if (!block)
     return NULL;
   block->head.magic = KMEM_MAGIC_LARGE;
   block->head.pages = pages;
   block->size = size;
-  return (uint8_t *)block + KMALLOC_LARGE_HEADER;
+  void *data = (uint8_t *)block + KMALLOC_LARGE_HEADER;
+  debug_alloc_large_take(&block->track, data, size, large_room(&block->head));
+  return data;
 }
 
 void *kzalloc(size_t size) {
@@ -85,6 +101,7 @@ void kfree(void *pointer) {
   if (!head) {
     klogf(KLOG_ERROR, "kfree: pointer 0x%llx is not kernel heap memory",
           (unsigned long long)(uintptr_t)pointer);
+    debug_alloc_bad_pointer("free of a pointer outside the heap", NULL, pointer);
     return;
   }
   if (head->magic == KMEM_MAGIC_SLAB) {
@@ -95,8 +112,12 @@ void kfree(void *pointer) {
     if ((uint8_t *)pointer != (uint8_t *)head + KMALLOC_LARGE_HEADER) {
       klogf(KLOG_ERROR, "kfree: bad large block pointer 0x%llx",
             (unsigned long long)(uintptr_t)pointer);
+      debug_alloc_bad_pointer("free inside a large block", NULL, pointer);
       return;
     }
+    struct kmalloc_large *block = (struct kmalloc_large *)head;
+    debug_alloc_large_give(&block->track, pointer, block->size,
+                           large_room(head));
     uint64_t pages = head->pages;
     head->magic = KMEM_MAGIC_DEAD;
     kmem_pages_free(head, pages);
@@ -118,9 +139,10 @@ size_t ksize(const void *pointer) {
   if (!head)
     return 0;
   if (head->magic == KMEM_MAGIC_SLAB)
-    return kmem_slab_object_size(head);
+    return kmem_slab_object_size(head, pointer);
   if (head->magic == KMEM_MAGIC_LARGE)
-    return head->pages * PMM_PAGE_SIZE - KMALLOC_LARGE_HEADER;
+    return debug_alloc_enabled() ? ((const struct kmalloc_large *)head)->size
+                                 : large_room(head);
   return 0;
 }
 

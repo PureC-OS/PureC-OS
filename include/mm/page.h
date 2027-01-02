@@ -36,3 +36,4 @@ static inline struct page *page_of_frame(uint64_t frame) {
 const char *page_type_name(enum page_type type);
 void page_mark(uint64_t physical_address, uint64_t page_count,
                enum page_type type);
+void page_mark_user(uint64_t physical_address);

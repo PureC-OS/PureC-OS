@@ -7,6 +7,7 @@
 #include "kmalloc.h"
 #include "oom.h"
 #include "pmm.h"
+#include <mm/page.h>
 #include "../io/swap.h"
 
 static spinlock_t vmm_lock = SPINLOCK_INIT;
@@ -111,6 +112,7 @@ static bool cow_resolve_slot(uint64_t *slot, uint64_t virtual_address)
     return false;
   memcpy(pmm_physical_to_virtual(copy), pmm_physical_to_virtual(frame),
          PMM_PAGE_SIZE);
+  page_mark_user(copy);
   *slot = (entry & ~(PAGE_ADDRESS_MASK | VMM_PAGE_COW)) | copy |
           VMM_PAGE_WRITABLE;
   arch_tlb_flush_page(virtual_address);
@@ -215,6 +217,8 @@ static bool vmm_map_page_locked(uint64_t address_space,
     return false;
   if (*slot & (VMM_PAGE_PRESENT | VMM_PAGE_SWAPENT))
     return false;
+  if ((flags & (VMM_PAGE_USER | VMM_PAGE_DEVICE)) == VMM_PAGE_USER)
+    page_mark_user(physical_address);
   *slot = (physical_address & PAGE_ADDRESS_MASK) | VMM_PAGE_PRESENT |
           (flags & (VMM_PAGE_WRITABLE | VMM_PAGE_USER | VMM_PAGE_ANON |
                     VMM_PAGE_SHARED | VMM_PAGE_DEVICE)) |
@@ -497,6 +501,7 @@ bool vmm_absorb_fault(uint64_t address_space, uint64_t page, bool write,
       {
         memcpy(pmm_physical_to_virtual(copy), pmm_physical_to_virtual(frame),
                PMM_PAGE_SIZE);
+        page_mark_user(copy);
         *slot = (entry & ~(PAGE_ADDRESS_MASK | VMM_PAGE_COW | VMM_PAGE_SHARED)) |
                 copy | VMM_PAGE_WRITABLE | VMM_PAGE_ANON;
         replaced = frame;
@@ -872,6 +877,8 @@ static bool swap_in_page(uint64_t address_space, uint64_t virtual_address)
   slot = user_slot_locked(address_space, virtual_address);
   bool installed = slot && *slot == entry;
   if (installed)
+    page_mark_user(frame);
+  if (installed)
     *slot = (frame & PAGE_ADDRESS_MASK) | VMM_PAGE_PRESENT | VMM_PAGE_ACCESSED |
             (entry & SWAP_ENTRY_KEEP);
   spin_unlock_irqrestore(&vmm_lock, irq_flags);
@@ -1053,6 +1060,7 @@ static void kvmap_init(void)
     uint64_t table = pmm_allocate_page();
     if (!table)
       break;
+    page_mark(table, 1, PAGE_TABLE);
     pml4[index] = table | VMM_PAGE_PRESENT | VMM_PAGE_WRITABLE;
     kvmap_base = 0xFFFF000000000000ULL | (index << 39);
     kvmap_cursor = kvmap_base;

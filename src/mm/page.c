@@ -29,3 +29,11 @@ void page_mark(uint64_t physical_address, uint64_t page_count,
       __atomic_store_n(&page->type, type, __ATOMIC_RELAXED);
   }
 }
+
+void page_mark_user(uint64_t physical_address) {
+  struct page *page = page_of_frame(physical_address / PMM_PAGE_SIZE);
+  uint32_t expected = PAGE_KERNEL;
+  if (page)
+    __atomic_compare_exchange_n(&page->type, &expected, PAGE_USER, false,
+                                __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+}

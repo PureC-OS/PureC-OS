@@ -1,10 +1,19 @@
 #include <arch/arch.h>
+#include <mm/page.h>
 #include <mm/pmm.h>
 
 #define MMU_INDEX_MASK 0x1FF
 #define MMU_LEAF_LEVEL 1
 
 static bool nx_enabled;
+
+static uint64_t table_new(void)
+{
+    uint64_t physical = pmm_allocate_page();
+    if (physical)
+        page_mark(physical, 1, PAGE_TABLE);
+    return physical;
+}
 
 static uint64_t *table_from_entry(uint64_t entry)
 {
@@ -18,7 +27,7 @@ static uint64_t *next_table(uint64_t *table, uint16_t index, bool create,
         return table_from_entry(table[index]);
     if (!create)
         return 0;
-    uint64_t physical = pmm_allocate_page();
+    uint64_t physical = table_new();
     if (!physical)
         return 0;
     table[index] = physical | ARCH_PTE_PRESENT | ARCH_PTE_WRITABLE |
@@ -122,7 +131,7 @@ uint64_t *arch_mmu_walk_skip(uint64_t root, uint64_t virtual_address,
 
 uint64_t arch_mmu_root_new(uint64_t kernel_root)
 {
-    uint64_t physical = pmm_allocate_page();
+    uint64_t physical = table_new();
     if (!physical)
         return 0;
     uint64_t *destination = (uint64_t *)pmm_physical_to_virtual(physical);
@@ -154,7 +163,7 @@ static void destroy_table_level(uint64_t physical, unsigned level,
 static uint64_t clone_table_level(uint64_t source_physical, unsigned level,
                                   const struct arch_mmu_leaf_ops *ops)
 {
-    uint64_t physical = pmm_allocate_page();
+    uint64_t physical = table_new();
     if (!physical)
         return 0;
     uint64_t *source = (uint64_t *)pmm_physical_to_virtual(source_physical);
