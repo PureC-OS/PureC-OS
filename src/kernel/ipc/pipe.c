@@ -242,3 +242,12 @@ uint64_t pipe_generation(int32_t id)
   mutex_unlock(&pipe_mutex);
   return value;
 }
+
+int32_t pipe_pending(int32_t id)
+{
+  mutex_lock(&pipe_mutex);
+  struct pipe *pipe = pipe_get(id);
+  int32_t value = pipe ? (int32_t)pipe->count : -KERR_BADF;
+  mutex_unlock(&pipe_mutex);
+  return value;
+}

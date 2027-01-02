@@ -819,3 +819,12 @@ void unix_poll_register(int32_t id, struct wait_set *set)
   if (id >= 0 && id < UNIX_MAX)
     wait_set_add(set, &unix_waits[id]);
 }
+
+int32_t unix_pending(int32_t id)
+{
+  mutex_lock(&unix_mutex);
+  struct usock *s = sock_get(id);
+  int32_t value = !s ? -KERR_BADF : s->listening ? -KERR_INVAL : (int32_t)s->count;
+  mutex_unlock(&unix_mutex);
+  return value;
+}

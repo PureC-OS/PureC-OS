@@ -480,6 +480,45 @@ int32_t ofd_flags_set(int32_t index, uint32_t flags)
   return ok ? 0 : -KERR_BADF;
 }
 
+static int32_t file_pending(int32_t handle)
+{
+  if (!filesystem_syscall_acquire())
+    return -KERR_AGAIN;
+  struct file_stat_info info;
+  memset(&info, 0, sizeof(info));
+  int32_t status = vfs_handle_stat(handle, &info);
+  int64_t position = vfs_seek(handle, 0, 1);
+  filesystem_syscall_unlock();
+  if (status < 0)
+    return kerr_from_vfs(status);
+  if (position < 0)
+    return kerr_from_vfs((int32_t)position);
+  if ((uint64_t)position >= info.size)
+    return 0;
+  uint64_t left = info.size - (uint64_t)position;
+  return left > INT32_MAX ? INT32_MAX : (int32_t)left;
+}
+
+int32_t ofd_pending(int32_t index)
+{
+  struct ofd o;
+  if (!snapshot(index, &o))
+    return -KERR_BADF;
+  switch (o.kind)
+  {
+  case OFD_PIPE:
+    return pipe_pending(o.object);
+  case OFD_UNIX:
+    return unix_pending(o.object);
+  case OFD_SOCKET:
+    return sock_pending(o.object);
+  case OFD_FILE:
+    return file_pending(o.object);
+  default:
+    return -KERR_NOTTY;
+  }
+}
+
 int32_t ofd_poll(int32_t index)
 {
   struct ofd o;

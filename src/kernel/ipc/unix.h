@@ -35,12 +35,9 @@ int32_t unix_accept(int32_t id, bool nonblock, int32_t *new_id);
 int32_t unix_name(int32_t id, bool peer, uint8_t *out, uint32_t capacity);
 int32_t unix_shutdown(int32_t id, int32_t how);
 int32_t unix_peer_cred(int32_t id, struct unix_cred *out);
-int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count,
-                  const int32_t *ofds, uint32_t ofd_count, bool nonblock,
-                  uint32_t flags);
-int32_t unix_recv(int32_t id, const struct unix_iov *iov, uint32_t count,
-                  int32_t *ofds, uint32_t *ofd_count, bool *truncated,
-                  uint32_t ofd_capacity, bool nonblock, uint32_t flags);
+int32_t unix_send(int32_t id, const struct unix_iov *iov, uint32_t count, const int32_t *ofds, uint32_t ofd_count, bool nonblock, uint32_t flags);
+int32_t unix_recv(int32_t id, const struct unix_iov *iov, uint32_t count, int32_t *ofds, uint32_t *ofd_count, bool *truncated, uint32_t ofd_capacity, bool nonblock, uint32_t flags);
 int32_t unix_poll(int32_t id);
+int32_t unix_pending(int32_t id);
 uint64_t unix_generation(int32_t id);
 void unix_poll_register(int32_t id, struct wait_set *set);

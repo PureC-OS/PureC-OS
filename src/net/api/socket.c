@@ -571,6 +571,19 @@ int32_t sock_poll(int32_t id)
     return out;
 }
 
+int32_t sock_pending(int32_t id)
+{
+    struct sock s;
+    if (!lookup(id, &s))
+        return -KERR_BADF;
+    if (s.dgram)
+        return udpe_pending(s.udp);
+    struct tcp_socket_info info;
+    if (!tcp_get_info(s.tcp, &info))
+        return -KERR_BADF;
+    return info.state == TCP_STATE_LISTEN ? -KERR_INVAL : (int32_t)info.bytes_unread;
+}
+
 int32_t sock_name(int32_t id, bool peer, struct sock_addr_in *out)
 {
     struct sock s;

@@ -510,3 +510,12 @@ int32_t udpe_poll(int32_t id)
   spin_unlock_irqrestore(&udpe_lock, flags);
   return out;
 }
+
+int32_t udpe_pending(int32_t id)
+{
+  uint64_t flags = spin_lock_irqsave(&udpe_lock);
+  struct udpe *e = get(id);
+  int32_t value = !e ? -KERR_BADF : e->queue.head ? (int32_t)e->queue.head->length : 0;
+  spin_unlock_irqrestore(&udpe_lock, flags);
+  return value;
+}
