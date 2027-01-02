@@ -37,6 +37,7 @@ struct epoll_watch
   uint32_t last;
   uint64_t last_generation;
   uint64_t data;
+  uint64_t serial;
 };
 
 struct epoll_probe
@@ -64,6 +65,7 @@ struct evobj
   struct epoll_watch *watches;
   uint32_t watch_capacity;
   uint32_t watch_cursor;
+  uint64_t watch_serial;
 };
 
 static mutex_t ev_mutex;
@@ -555,6 +557,7 @@ int32_t evfd_epoll_ctl(int32_t id, int32_t op, int32_t fd,
       spare->data = event->data;
       spare->last = 0;
       spare->last_generation = 0;
+      spare->serial = ++epoll->watch_serial;
     }
     break;
   case EPOLL_OP_MOD:
@@ -567,6 +570,7 @@ int32_t evfd_epoll_ctl(int32_t id, int32_t op, int32_t fd,
       found->disabled = false;
       found->last = 0;
       found->last_generation = 0;
+      found->serial = ++epoll->watch_serial;
     }
     break;
   case EPOLL_OP_DEL:
@@ -669,8 +673,7 @@ static void epoll_commit(int32_t id, const struct epoll_probe *probes,
       continue;
     }
     struct epoll_watch *live = &epoll->watches[probe->slot];
-    if (!live->used || live->fd != probe->watch.fd ||
-        live->ofd != probe->watch.ofd)
+    if (!live->used || live->serial != probe->watch.serial)
       continue;
     if (probe->dead)
     {

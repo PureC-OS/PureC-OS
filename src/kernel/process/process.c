@@ -825,13 +825,10 @@ uint32_t process_path_capabilities(const char *path)
   return 0;
 }
 
-static uint32_t spawn_capabilities;
-static char spawn_exe[PROCESS_EXE_CAPACITY];
-
-int32_t process_spawn_elf(const void *image, uint64_t image_size,
-                          const char *name, const char *command_line)
+static int32_t spawn_elf(const void *image, uint64_t image_size,
+                         const char *name, const char *command_line,
+                         const char *exe, uint32_t capabilities)
 {
-  MUTEX_SCOPE(&process_mutex);
   struct process *parent = process_current();
   if (!oom_can_spawn())
   {
@@ -839,28 +836,34 @@ int32_t process_spawn_elf(const void *image, uint64_t image_size,
     klog(KLOG_WARN, "oom: spawn denied, kernel reserve kept");
     return -1;
   }
+  uint64_t space = vmm_create_address_space();
+  if (!space)
+  {
+    last_spawn_error = "cannot create process address space";
+    return -1;
+  }
+  struct built_image built;
+  if (!build_user_image(image, image_size, space, USER_STACK_PAGES, &built))
+  {
+    vmm_destroy_address_space(space);
+    return -1;
+  }
+
+  MUTEX_SCOPE(&process_mutex);
+  if (parent && process_exit_pending())
+  {
+    last_spawn_error = "parent is exiting";
+    vmm_destroy_address_space(space);
+    return -1;
+  }
   struct process *process = allocate_process();
   if (!process)
   {
     last_spawn_error = "cannot allocate process descriptor";
+    vmm_destroy_address_space(space);
     return -1;
   }
-  process->address_space = vmm_create_address_space();
-  if (!process->address_space)
-  {
-    last_spawn_error = "cannot create process address space";
-    process_node_free(process);
-    return -1;
-  }
-  struct built_image built;
-  if (!build_user_image(image, image_size, process->address_space,
-                        USER_STACK_PAGES, &built))
-  {
-    vmm_destroy_address_space(process->address_space);
-    process->address_space = 0;
-    process_node_free(process);
-    return -1;
-  }
+  process->address_space = space;
   struct elf_load_result loaded = {.entry = built.entry};
   uint64_t heap_base = built.heap_base;
   uint64_t heap_limit = built.heap_limit;
@@ -893,8 +896,7 @@ int32_t process_spawn_elf(const void *image, uint64_t image_size,
   environment_initialize(process, parent);
   if (parent)
     memcpy(process->cwd, parent->cwd, sizeof(process->cwd));
-  exe_set(process, spawn_exe);
-  spawn_exe[0] = '\0';
+  exe_set(process, exe);
   process->sig_blocked = 0;
   process->ruid = process->euid = process->suid = parent ? parent->euid : 0;
   process->rgid = process->egid = process->sgid = parent ? parent->egid : 0;
@@ -911,8 +913,7 @@ int32_t process_spawn_elf(const void *image, uint64_t image_size,
     process->command_line[sizeof(process->command_line) - 1] = '\0';
   }
   strncpy(process->name, name ? name : "process", sizeof(process->name) - 1);
-  process->capabilities |= spawn_capabilities;
-  spawn_capabilities = 0;
+  process->capabilities |= capabilities;
   if (built.interp)
   {
     const char *execfn = name ? name : "process";
@@ -1062,7 +1063,6 @@ int32_t process_fork_ns(const struct syscall_regs *regs, uint32_t ns_flags)
 
 int32_t process_spawn_module(const char *path, const char *command_line)
 {
-  MUTEX_SCOPE(&process_mutex);
   last_spawn_error = "unknown process load failure";
   const char *module_path = path;
   if (!path)
@@ -1086,21 +1086,19 @@ int32_t process_spawn_module(const char *path, const char *command_line)
   uint32_t initramfs_size = 0;
   char canonical[512];
   const char *resolved = canonical_path(path, canonical, sizeof(canonical));
-  spawn_capabilities = process_path_capabilities(resolved);
-  strncpy(spawn_exe, resolved, sizeof(spawn_exe) - 1);
-  spawn_exe[sizeof(spawn_exe) - 1] = '\0';
+  uint32_t capabilities = process_path_capabilities(resolved);
   if (program_alias_resolve(path, &module_path) && module_path)
-    spawn_capabilities |= process_path_capabilities(module_path);
+    capabilities |= process_path_capabilities(module_path);
   module_path = path;
   struct file_stat_info disk = {0};
   bool on_disk = vfs_root_on_disk() && vfs_stat(resolved, &disk) >= 0 && !disk.is_directory && disk.size;
   if (!on_disk && initramfs_find(resolved, &initramfs_image, &initramfs_size))
-    return process_spawn_elf(initramfs_image, initramfs_size, name,
-                             command_line);
+    return spawn_elf(initramfs_image, initramfs_size, name, command_line,
+                     resolved, capabilities);
   if (!on_disk && program_alias_resolve(path, &module_path) &&
       initramfs_find(module_path, &initramfs_image, &initramfs_size))
-    return process_spawn_elf(initramfs_image, initramfs_size, name,
-                             command_line);
+    return spawn_elf(initramfs_image, initramfs_size, name, command_line,
+                     resolved, capabilities);
 
   int32_t fd = vfs_open(path);
   const char *used_path = (fd >= 0) ? path : 0;
@@ -1158,7 +1156,8 @@ int32_t process_spawn_module(const char *path, const char *command_line)
       vfs_close(fd);
       if (!failed)
       {
-        int32_t pid = process_spawn_elf(vbuf, done, name, command_line);
+        int32_t pid = spawn_elf(vbuf, done, name, command_line, resolved,
+                                capabilities);
         pmm_free_contiguous(phys, pages);
         if (pid < 0)
           klogf(KLOG_ERROR, "process: ELF load failed for %s (%llu bytes)",
@@ -2279,7 +2278,6 @@ int32_t process_resolve_path(const char *path, char *out, uint32_t capacity)
 
 int32_t process_chdir(const char *path)
 {
-  MUTEX_SCOPE(&process_mutex);
   struct process *process = process_current();
   if (!process)
     return -KERR_INVAL;
@@ -2294,6 +2292,7 @@ int32_t process_chdir(const char *path)
     return -KERR_NOTDIR;
   if (vfs_access_dir(resolved) < 0)
     return -KERR_ACCES;
+  MUTEX_SCOPE(&process_mutex);
   strncpy(process->cwd, resolved, sizeof(process->cwd) - 1);
   process->cwd[sizeof(process->cwd) - 1] = '\0';
   environment_put(process, "PWD", process->cwd);
@@ -2567,7 +2566,6 @@ static int32_t exec_build_layout(const char *resolved,
 int32_t process_execve(struct syscall_regs *regs, const char *path,
                        const char *const *argv, const char *const *envp)
 {
-  MUTEX_SCOPE(&process_mutex);
   struct process *process = process_current();
   if (!process || !process_current_is_user() || !regs)
     return -KERR_INVAL;
@@ -2607,9 +2605,10 @@ int32_t process_execve(struct syscall_regs *regs, const char *path,
   }
 
   struct exec_layout layout;
-  mutex_unlock(&process_mutex);
   status = exec_build_layout(resolved, &args, &layout);
-  mutex_lock(&process_mutex);
+  /* Замок только отсюда. Выше сплошная ФС: путь, права, чтение файла. Если
+     держать его там, мы ждём чужой диск, а нас ждёт вся система. */
+  MUTEX_SCOPE(&process_mutex);
   /* Пока грузились, соседний поток мог начать завершать процесс. */
   if (status >= 0 && process_exit_pending())
   {
