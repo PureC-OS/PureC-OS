@@ -8,7 +8,7 @@
 #include <kernel/klog.h>
 #include "../../kernel/random/krandom.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 
 enum devfs_kind {
   DEVFS_NULL,

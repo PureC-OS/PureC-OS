@@ -1,8 +1,8 @@
 #include "unix.h"
 #include "../../fs/vfs/vfs.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
-#include "../../mm/pmm.h"
+#include <mm/kmalloc.h>
+#include <mm/pmm.h>
 #include "../process/ofd.h"
 #include "../process/process.h"
 #include "../process/signal.h"

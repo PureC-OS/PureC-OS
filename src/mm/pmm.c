@@ -2,7 +2,7 @@
 /*
  * Copyright (C) 2026 pablaofficeal, PureC OS
  */
-#include "pmm.h"
+#include <mm/pmm.h>
 #include <arch/arch.h>
 #include "../kernel/process/scheduler.h"
 #include "../kernel/sync/spinlock.h"

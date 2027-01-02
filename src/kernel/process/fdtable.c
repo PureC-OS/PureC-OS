@@ -7,7 +7,7 @@
 #include "../ipc/evfd.h"
 #include "../ipc/pipe.h"
 #include "../ipc/unix.h"
-#include "../../mm/shm.h"
+#include <mm/shm.h>
 #include <uapi/kernel/errno.h>
 #include <uapi/kernel/fd.h>
 #include <uapi/fs/stat.h>

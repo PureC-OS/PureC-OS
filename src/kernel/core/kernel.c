@@ -13,7 +13,7 @@
 #include "../devices/device_manager.h"
 #include "../diagnostics/boot_diag.h"
 #include "../../arch/x86_64/mmio.h"
-#include "../../mm/oom.h"
+#include <mm/oom.h>
 #include "../postmortem/bugcheck.h"
 #include "../postmortem/region.h"
 #include <kernel/klog.h>
@@ -22,13 +22,13 @@
 #include "../process/process.h"
 #include "../random/krandom.h"
 #include "../time/wallclock.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 #include "../../lib/string.h"
 #include "../tty/vtcon.h"
-#include "../../mm/pmm.h"
+#include <mm/pmm.h>
 #include "../../fs/vfs/vfs.h"
 #include "../module/kmod_so.h"
-#include "../../mm/vmm.h"
+#include <mm/vmm.h>
 #include "system_info.h"
 #include "../smp/cpu.h"
 #include <mm/debug_memory.h>

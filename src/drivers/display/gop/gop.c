@@ -4,8 +4,8 @@
 #include "../video.h"
 #include "../../../gfx/text.h"
 #include "../../../lib/string.h"
-#include "../../../mm/pmm.h"
-#include "../../../mm/vmm.h"
+#include <mm/pmm.h>
+#include <mm/vmm.h>
 #include "../../../drivers/interrupts/timer.h"
 #include "../../../kernel/process/scheduler.h"
 #include "../../../kernel/process/process.h"

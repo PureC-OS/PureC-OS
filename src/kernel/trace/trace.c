@@ -5,7 +5,7 @@
 #include "../process/scheduler.h"
 #include "../sync/spinlock.h"
 #include "../sync/waitqueue.h"
-#include "../../mm/pmm.h"
+#include <mm/pmm.h>
 #include "../../lib/string.h"
 #include "../../drivers/interrupts/timer.h"
 

@@ -6,9 +6,9 @@
 #include <kernel/klog.h>
 #include "../../../kernel/sync/mutex.h"
 #include "../../../lib/string.h"
-#include "../../../mm/kmalloc.h"
-#include "../../../mm/oom.h"
-#include "../../../mm/pmm.h"
+#include <mm/kmalloc.h>
+#include <mm/oom.h>
+#include <mm/pmm.h>
 #include <mm/page.h>
 
 #define BCACHE_RUN_BYTES (512u * 1024u)

@@ -2,10 +2,10 @@
 /*
  * Copyright (C) 2026 pablaofficeal, PureC OS
  */
-#include "kmalloc.h"
-#include "pmm.h"
-#include "slab.h"
-#include "vmm.h"
+#include <mm/kmalloc.h>
+#include <mm/pmm.h>
+#include <mm/slab.h>
+#include <mm/vmm.h>
 #include <kernel/diagnostics/ksym.h>
 #include <kernel/klog.h>
 #include <lib/string.h>

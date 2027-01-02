@@ -3,8 +3,8 @@
 #include <uapi/fs/stat.h>
 #include "../../lib/string.h"
 #include "../vfs/vfs_path.h"
-#include "../../mm/kmalloc.h"
-#include "../../mm/pmm.h"
+#include <mm/kmalloc.h>
+#include <mm/pmm.h>
 
 uint32_t wallclock_unix_seconds(void);
 

@@ -5,7 +5,7 @@
 #include "../../io/storage/storage_probe.h"
 #include "../../arch/x86_64/mmio.h"
 #include <kernel/klog.h>
-#include "../../mm/vmm.h"
+#include <mm/vmm.h>
 #include "../../lib/string.h"
 #include "../../io/storage/block_device.h"
 #include <uapi/drivers/disk.h>

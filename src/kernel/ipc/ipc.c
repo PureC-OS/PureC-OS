@@ -1,7 +1,7 @@
 #include "ipc.h"
 #include "../../drivers/interrupts/timer.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 #include "../process/process.h"
 #include "../sync/spinlock.h"
 #include "../sync/waitqueue.h"

@@ -4,7 +4,7 @@
 #include "../../fs/initramfs/initramfs.h"
 #include "../../fs/vfs/vfs.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 #include <kernel/klog.h>
 
 #define FIRMWARE_DIR "/lib/firmware/"

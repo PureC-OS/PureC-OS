@@ -1,6 +1,6 @@
 #include "pty.h"
 #include "../../lib/string.h"
-#include "../../mm/pmm.h"
+#include <mm/pmm.h>
 #include "../../drivers/interrupts/timer.h"
 #include "../process/process.h"
 #include "../process/signal.h"

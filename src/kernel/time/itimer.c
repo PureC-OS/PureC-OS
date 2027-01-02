@@ -1,7 +1,7 @@
 #include "itimer.h"
 #include <stdbool.h>
 #include "../../drivers/interrupts/timer.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 #include "../process/process.h"
 #include "../process/scheduler.h"
 #include "../process/signal.h"

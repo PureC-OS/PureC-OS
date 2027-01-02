@@ -8,7 +8,7 @@
 #include "../../kernel/smp/cpu.h"
 #include "../../lib/format.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 
 extern const char kernel_name[];
 extern const char kernel_version[];

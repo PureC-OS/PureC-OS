@@ -5,7 +5,7 @@
 #include <kernel/klog.h>
 #include "../../../kernel/sync/mutex.h"
 #include "../../../lib/string.h"
-#include "../../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 
 #define SECTOR 512u
 #define BURST 32u

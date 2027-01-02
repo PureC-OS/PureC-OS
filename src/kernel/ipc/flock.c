@@ -1,7 +1,7 @@
 #include "flock.h"
 #include "../../fs/vfs/vfs_path.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 #include "../process/ofd.h"
 #include "../process/signal.h"
 #include "../sync/mutex.h"

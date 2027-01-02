@@ -1,9 +1,9 @@
-#include "shm.h"
+#include <mm/shm.h>
 #include "../kernel/sync/spinlock.h"
 #include <uapi/kernel/errno.h>
 #include <uapi/kernel/fd.h>
 #include "../lib/string.h"
-#include "pmm.h"
+#include <mm/pmm.h>
 
 #define SHM_MAX 4096
 #define SHM_LEAF_ENTRIES 512U

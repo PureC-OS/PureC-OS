@@ -35,7 +35,7 @@
 
 #include "drivers/pci/pci.h"
 #include "arch/x86_64/mmio.h"
-#include "mm/pmm.h"
+#include <mm/pmm.h>
 #include "drivers/interrupts/timer.h"
 #include "kernel/process/scheduler.h"
 #include <kernel/klog.h>

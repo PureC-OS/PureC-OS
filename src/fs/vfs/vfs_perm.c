@@ -11,7 +11,7 @@
 #include "vfs_perm.h"
 #include "../../kernel/sync/mutex.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 #include <uapi/fs/fs_types.h>
 
 #define PERM_BUCKETS_INITIAL 64u

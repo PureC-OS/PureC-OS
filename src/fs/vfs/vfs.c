@@ -13,8 +13,8 @@ static mutex_t vfs_mutex;
 #include <uapi/kernel/user.h>
 #include "../../kernel/time/wallclock.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
-#include "../../mm/pmm.h"
+#include <mm/kmalloc.h>
+#include <mm/pmm.h>
 #include "fs_registry.h"
 #include "../initramfs/initramfs.h"
 #include "vfs.h"

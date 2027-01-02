@@ -7,7 +7,7 @@
 #include "../../drivers/pci/pci.h"
 #include "../../arch/x86_64/mmio.h"
 #include <kernel/klog.h>
-#include "../../mm/vmm.h"
+#include <mm/vmm.h>
 #include "../../lib/string.h"
 
 #define AHCI_DEVICE_LIMIT 8

@@ -3,7 +3,7 @@
 #include "../../kernel/ns/mnt.h"
 #include "../../kernel/sync/mutex.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 
 static mutex_t mnt_lock;
 

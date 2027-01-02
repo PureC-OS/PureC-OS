@@ -4,7 +4,7 @@
 #include <kernel/klog.h>
 #include "../../lib/string.h"
 #include "../vfs/vfs.h"
-#include "../../mm/pmm.h"
+#include <mm/pmm.h>
 
 #define CPIO_HEADER_SIZE 110u
 #define CPIO_ALIGNMENT 4u

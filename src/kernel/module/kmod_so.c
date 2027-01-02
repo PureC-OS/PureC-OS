@@ -1,8 +1,8 @@
 #include "kmod_so.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
-#include "../../mm/pmm.h"
-#include "../../mm/vmm.h"
+#include <mm/kmalloc.h>
+#include <mm/pmm.h>
+#include <mm/vmm.h>
 #include <kernel/klog.h>
 #include "../process/elf.h"
 

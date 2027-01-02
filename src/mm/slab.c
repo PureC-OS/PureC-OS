@@ -2,7 +2,7 @@
 /*
  * Copyright (C) 2026 pablaofficeal, PureC OS
  */
-#include "slab.h"
+#include <mm/slab.h>
 #include <kernel/klog.h>
 #include <arch/arch.h>
 #include <mm/debug_memory.h>
@@ -10,7 +10,7 @@
 #include "../kernel/smp/percpu.h"
 #include "../kernel/sync/spinlock.h"
 #include "../lib/string.h"
-#include "pmm.h"
+#include <mm/pmm.h>
 
 #define KMEM_MIN_OBJECT 16ULL
 #define KMEM_MIN_ALIGN 8ULL

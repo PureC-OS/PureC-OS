@@ -6,7 +6,7 @@
 #include <kernel/klog.h>
 #include "../../kernel/sync/sleeplock.h"
 #include "../../drivers/interrupts/timer.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 
 typedef void (*usb_status_fn)(struct usb_scan_status *status, bool verbose);
 

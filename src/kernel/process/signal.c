@@ -2,8 +2,8 @@
 #include <arch/x86_64/fpu/include/fpu.h>
 #include "signal.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
-#include "../../mm/vmm.h"
+#include <mm/kmalloc.h>
+#include <mm/vmm.h>
 #include <kernel/klog.h>
 #include <uapi/kernel/errno.h>
 #include <uapi/kernel/signal.h>

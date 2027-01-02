@@ -2,11 +2,11 @@
 /*
  * Copyright (C) 2026 pablaofficeal, PureC OS
  */
-#include "kmalloc.h"
+#include <mm/kmalloc.h>
 #include <kernel/klog.h>
 #include "../lib/string.h"
-#include "pmm.h"
-#include "slab.h"
+#include <mm/pmm.h>
+#include <mm/slab.h>
 #include <mm/debug_alloc.h>
 #include <stdint.h>
 

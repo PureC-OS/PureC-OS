@@ -2,7 +2,7 @@
 /*
  * Copyright (C) 2026 pablaofficeal, PureC OS
  */
-#include "slab.h"
+#include <mm/slab.h>
 #include <kernel/klog.h>
 #include <lib/string.h>
 #include <mm/debug_alloc.h>

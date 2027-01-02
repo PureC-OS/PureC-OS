@@ -1,8 +1,8 @@
 #include "vma.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
-#include "../../mm/pmm.h"
-#include "../../mm/shm.h"
+#include <mm/kmalloc.h>
+#include <mm/pmm.h>
+#include <mm/shm.h>
 #include "../sync/spinlock.h"
 #include <uapi/kernel/errno.h>
 

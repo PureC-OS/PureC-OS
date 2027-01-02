@@ -1,6 +1,6 @@
 #include "pipe.h"
 #include "../../lib/string.h"
-#include "../../mm/pmm.h"
+#include <mm/pmm.h>
 #include "../process/signal.h"
 #include "../sync/mutex.h"
 #include "../sync/waitqueue.h"

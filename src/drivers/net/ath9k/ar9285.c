@@ -7,7 +7,7 @@
 #include "kernel/core/system_info.h"
 #include <kernel/klog.h>
 #include "lib/string.h"
-#include "mm/pmm.h"
+#include <mm/pmm.h>
 #include <net/ieee80211.h>
 #include <net/netdevice.h>
 #include "net/wifi/wifi.h"

@@ -8,7 +8,7 @@
 #include "../../lib/format.h"
 #include "../../lib/string.h"
 #include "rootfs.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 
 #define FS_MODULE_PATH_PREFIX "/lib/modules/"
 #define FS_MODULE_PATH_SUFFIX ".elf"

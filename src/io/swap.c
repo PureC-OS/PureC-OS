@@ -5,9 +5,9 @@
 #include "../kernel/process/scheduler.h"
 #include "../kernel/sync/spinlock.h"
 #include "../lib/string.h"
-#include "../mm/oom.h"
-#include "../mm/pmm.h"
-#include "../mm/vmm.h"
+#include <mm/oom.h>
+#include <mm/pmm.h>
+#include <mm/vmm.h>
 
 #define SWAP_DAEMON_PERIOD_MS 200U
 #define SWAP_RECLAIM_BATCH 32U

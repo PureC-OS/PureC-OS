@@ -1,7 +1,7 @@
-#include "oom.h"
-#include "pmm.h"
-#include "slab.h"
-#include "vmm.h"
+#include <mm/oom.h>
+#include <mm/pmm.h>
+#include <mm/slab.h>
+#include <mm/vmm.h>
 #include "../drivers/interrupts/timer.h"
 #include "../io/swap.h"
 #include <kernel/klog.h>

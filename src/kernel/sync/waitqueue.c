@@ -1,7 +1,7 @@
 #include <arch/arch.h>
 #include "waitqueue.h"
 #include "../../drivers/interrupts/timer.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 #include "../process/scheduler.h"
 
 #define WAIT_SET_RETRY_MS 10

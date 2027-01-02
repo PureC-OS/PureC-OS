@@ -13,7 +13,7 @@
 #include "../ipc/flock.h"
 #include "../ipc/pipe.h"
 #include "../ipc/unix.h"
-#include "../../mm/shm.h"
+#include <mm/shm.h>
 #include <net/socket.h>
 #include "../sync/mutex.h"
 #include <uapi/kernel/errno.h>

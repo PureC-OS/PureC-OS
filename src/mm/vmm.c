@@ -1,12 +1,12 @@
-#include "vmm.h"
+#include <mm/vmm.h>
 #include <arch/arch.h>
 #include "../kernel/smp/smp.h"
 #include "../kernel/sync/spinlock.h"
 #include <kernel/klog.h>
 #include "../lib/string.h"
-#include "kmalloc.h"
-#include "oom.h"
-#include "pmm.h"
+#include <mm/kmalloc.h>
+#include <mm/oom.h>
+#include <mm/pmm.h>
 #include <mm/page.h>
 #include "../io/swap.h"
 

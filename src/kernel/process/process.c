@@ -12,10 +12,10 @@ static mutex_t process_mutex;
 #include "../../fs/vfs/vfs_path.h"
 #include "../../fs/vfs/vfs_perm.h"
 #include "../../lib/string.h"
-#include "../../mm/oom.h"
-#include "../../mm/pmm.h"
-#include "../../mm/shm.h"
-#include "../../mm/vmm.h"
+#include <mm/oom.h>
+#include <mm/pmm.h>
+#include <mm/shm.h>
+#include <mm/vmm.h>
 #include <kernel/klog.h>
 #include "../postmortem/bugcheck.h"
 #include <uapi/kernel/errno.h>

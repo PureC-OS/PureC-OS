@@ -8,8 +8,8 @@
 #include "include/ext2_meta.h"
 #include "../../../lib/string.h"
 #include <kernel/klog.h>
-#include "../../../mm/kmalloc.h"
-#include "../../../mm/pmm.h"
+#include <mm/kmalloc.h>
+#include <mm/pmm.h>
 
 static bool ext2_handles_ensure(struct ext2_volume *vol, uint32_t want)
 {

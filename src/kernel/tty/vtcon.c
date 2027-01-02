@@ -9,7 +9,7 @@
 #include "../../arch/x86_64/idt/include/idt.h"
 #include "../../io/storage/block_device.h"
 #include "../../lib/string.h"
-#include "../../mm/pmm.h"
+#include <mm/pmm.h>
 #include "../ipc/pty.h"
 #include "../process/scheduler.h"
 #include "../sync/mutex.h"

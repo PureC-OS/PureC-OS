@@ -1,7 +1,7 @@
 #include "kmod_so.h"
 #include "../../fs/initramfs/initramfs.h"
 #include "../../lib/string.h"
-#include "../../mm/kmalloc.h"
+#include <mm/kmalloc.h>
 #include <kernel/klog.h>
 
 #define KMOD_LIST_PATH "/etc/initramfs.modules"

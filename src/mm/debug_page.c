@@ -2,7 +2,7 @@
 /*
  * Copyright (C) 2026 pablaofficeal, PureC OS
  */
-#include "pmm.h"
+#include <mm/pmm.h>
 #include <kernel/klog.h>
 #include <lib/string.h>
 #include <mm/debug_memory.h>
