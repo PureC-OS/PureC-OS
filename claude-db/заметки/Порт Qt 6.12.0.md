@@ -3,12 +3,12 @@
 тема: порты
 статус: готово
 обновлено: 2026-11-08
-суть: 'статика, host tools с хоста, bundled 3rdparty; файлы mk/qt и mk/sysroot, статус и следующий шаг'
+суть: 'УСТАРЕЛО про статику, теперь .so (см. Порт Ladybird); host tools с хоста, host tools с хоста, bundled 3rdparty; файлы mk/qt и mk/sysroot, статус и следующий шаг'
 раньше: project_qt6_port
 ---
 # Порт Qt 6.12.0
 
-Цель пользователя: Qt 6 (потом Ladybird). Qt 6.12.0 (совпадает с хостовым Arch qt6-base 6.12.0-3, оттуда берутся moc/rcc/uic через QT_HOST_PATH=/usr). Qt собираем СТАТИЧЕСКИ (нет TLS в .so), без ICU/OpenGL/D-Bus/glib. Свои freetype/harfbuzz/pcre2/zlib/libpng/libjpeg у Qt в src/3rdparty (флаги -qt-*, отдельные рецепты НЕ нужны). zlib/png/jpeg/expat/curl по рецепту mk/netsurf/Makefile уже собираются в bin/ns-stage (+.pc).
+Цель пользователя: Qt 6 (потом Ladybird). Qt 6.12.0 (совпадает с хостовым Arch qt6-base 6.12.0-3, оттуда берутся moc/rcc/uic через QT_HOST_PATH=/usr). Qt собирали СТАТИЧЕСКИ (тогда не было TLS в .so; **устарело**: TLS в .so есть с V2.1.0, Qt уже собран общими библиотеками под Ladybird, статику не предлагать), без ICU/OpenGL/D-Bus/glib. Свои freetype/harfbuzz/pcre2/zlib/libpng/libjpeg у Qt в src/3rdparty (флаги -qt-*, отдельные рецепты НЕ нужны). zlib/png/jpeg/expat/curl по рецепту mk/netsurf/Makefile уже собираются в bin/ns-stage (+.pc).
 
 Файлы (2026-11-08): mk/sysroot/toolchain.cmake + mk/sysroot/cmake/Platform/PureC.cmake (clang --target=x86_64-unknown-elf, линковка напрямую x86_64-elf-ld со скриптом linker-userspace-cxx.ld, crt0.o, libc++/abi/unwind, libpurefs/libpurec, libgcc; UNIX TRUE; try_compile как STATIC_LIBRARY); tests/cmake + `make cmake-test` -> /usr/bin/cmaketest (проверено на хосте, в госте ждёт: должен печатать cmake-ok 17); mk/qt/{fetch.sh,patch.sh,configure.sh,mkspecs/purec-clang}: исходники в qt-src/qtbase (в .gitignore), patch.sh идемпотентно правит qtbase (PUREC в QtPlatformSupport/QtMkspecHelpers), configure.sh -> bin/qt-build, префикс bin/sysroot. libc++ собирать так: `CXX_THREADS=ON CXX_EXCEPTIONS=ON CXX_LOCALIZATION=ON CXX_WIDE_CHARACTERS=ON CXX_FILESYSTEM=ON CXX_RANDOM_DEVICE=ON sh mk/cxx/build.sh` (bin/cxx-stage).
 
