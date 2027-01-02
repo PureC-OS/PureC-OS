@@ -23,7 +23,7 @@ $(OBJ_DIR)/%.o: $(ROOT_DIR)/src/io/%.c
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(DEPFLAGS) $(KERNEL_CFLAGS) -c $< -o $@
 
-$(IO_OBJECT): $(OBJECTS)
+$(IO_OBJECT): $(OBJECTS) Makefile
 	@mkdir -p $(@D)
 	$(LD) -r -Map=$(IO_MAP) -o $@ $(OBJECTS)
 	@echo "io subsystem -> $@"
