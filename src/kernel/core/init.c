@@ -7,7 +7,7 @@
 #include "init.h"
 #include "../../drivers/input/i2c_hid_touchpad/i2c_hid_touchpad.h"
 #include "../../drivers/serial/serial.h"
-#include "../../net/core/net_service.h"
+#include <net/net.h>
 #include <arch/x86_64/boot/boot_options.h>
 #include "../diagnostics/klog_disk.h"
 #include "../diagnostics/boot_diag.h"

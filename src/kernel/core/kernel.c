@@ -8,7 +8,7 @@
 #include "../../arch/x86_64/fpu/include/fpu.h"
 #include "../../drivers/mouse/vbox_mouse.h"
 #include "../../drivers/serial/serial.h"
-#include "../../net/core/net_service.h"
+#include <net/net.h>
 #include "../../drivers/power/power.h"
 #include "../devices/device_manager.h"
 #include "../diagnostics/boot_diag.h"

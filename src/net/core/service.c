@@ -44,10 +44,16 @@ static void run_periodic(uint64_t now) {
   }
 }
 
+static void wifi_periodic_run(uint64_t now) { wifi_poll(now); }
+
+static struct net_periodic wifi_periodic = {.name = "wifi", .run = wifi_periodic_run,
+                                            .period_ms = 10};
+
 bool net_service_init(void) {
   net_proc_init();
   sock_init();
   wifi_system_init();
+  net_register_periodic(&wifi_periodic);
   if (!inet_init()) {
     klog(KLOG_ERROR, "net: IPv4 initialization failed");
     ready = false;
@@ -57,10 +63,7 @@ bool net_service_init(void) {
 }
 
 bool net_service_start(void) {
-  bool hardware = false;
-  for (struct net_device *d = net_device_first(); d; d = net_device_next(d))
-    hardware = true;
-  ready = hardware;
+  ready = net_device_first() != 0;
   (void)loopback_init();
   if (!ready)
     klog(KLOG_WARN, "net: no supported network adapter found");
