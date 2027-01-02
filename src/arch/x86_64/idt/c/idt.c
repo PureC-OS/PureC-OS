@@ -18,6 +18,7 @@
 #include <arch/x86_64/lapic.h>
 #include <kernel/smp/cpu.h>
 #include <arch/x86_64/gdt/include/gdt.h>
+#include <arch/x86_64/boot/boot_options.h>
 
 struct idt_entry {
     uint16_t offset_low;
@@ -215,7 +216,10 @@ bool arch_in_irq(void){
 int syscall_entry_c(struct syscall_regs *regs) {
     scheduler_enter_kernel();
     process_fault_begin();
+    bool irqs = !boot_kcall_irqs_off();
+    if (irqs) arch_irq_enable();
     int64_t ret = syscall_handler(regs);
+    if (irqs) arch_irq_disable();
     if (process_fault_finish()) ret = -KERR_FAULT;
     regs->rax = (uint64_t)ret;
     process_thread_checkpoint();
@@ -314,9 +318,15 @@ static void isr_dispatch(uint64_t vector, uint64_t err, uint64_t rip, uint64_t c
     ke_bugcheck_trap(BUGCHECK_SITE, &pr);
 }
 
+static bool irq_exit_may_preempt(uint64_t cs) {
+    if ((cs & 3) == 3) return true;
+    struct thread *t = scheduler_current_thread();
+    return !t || !t->user_mode;
+}
+
 void isr_handler(uint64_t vector, uint64_t err, uint64_t rip, uint64_t cs, uint64_t rflags, struct isr_regs *regs) {
     isr_dispatch(vector, err, rip, cs, rflags, regs);
-    if(vector>=32 && vector!=SMP_SPURIOUS_VECTOR) scheduler_irq_exit();
+    if(vector>=32 && vector!=SMP_SPURIOUS_VECTOR && irq_exit_may_preempt(cs)) scheduler_irq_exit();
 }
 
 void idt_init(void) {

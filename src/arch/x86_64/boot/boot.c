@@ -103,8 +103,10 @@ static bool boot_syscalls_on_cpu0;
 static bool boot_console_loud;
 static bool boot_idle_use_halt;
 static bool boot_nohz_disabled;
+static bool boot_kcall_irqs_disabled;
 bool boot_idle_halt(void) { return boot_idle_use_halt; }
 bool boot_nohz_off(void) { return boot_nohz_disabled; }
+bool boot_kcall_irqs_off(void) { return boot_kcall_irqs_disabled; }
 static char boot_cmdline_copy[256];
 bool boot_console_verbose(void) { return boot_console_loud; }
 const char *boot_cmdline(void) { return boot_cmdline_copy; }
@@ -115,6 +117,7 @@ static void boot_parse_video_cmdline(const char *cmd) {
     boot_console_loud = cmd_contains(cmd, "verbose") || cmd_contains(cmd, "loglevel=7");
     boot_idle_use_halt = cmd_contains(cmd, "idle=halt");
     boot_nohz_disabled = cmd_contains(cmd, "nohz=off");
+    boot_kcall_irqs_disabled = cmd_contains(cmd, "kcall_irqs=off");
     if (!cmd)
         return;
     strncpy(boot_cmdline_copy, cmd, sizeof(boot_cmdline_copy) - 1);
