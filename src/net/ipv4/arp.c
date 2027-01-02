@@ -2,6 +2,7 @@
 /*
  * Copyright (C) 2026 pablaofficeal, PureC OS
  */
+#include <lib/format.h>
 #include <lib/string.h>
 #include <mm/kmalloc.h>
 #include <net/arp.h>

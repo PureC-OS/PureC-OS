@@ -178,7 +178,10 @@ struct net_buffer *ip_defrag(struct net_buffer *buffer) {
     spin_unlock_irqrestore(&frag_lock, irq);
     kfree(fresh);
     result = assemble(q);
-    NET_INC(ip_statistics, result ? ReasmOKs : ReasmFails);
+    if (result)
+      NET_INC(ip_statistics, ReasmOKs);
+    else
+      NET_INC(ip_statistics, ReasmFails);
     destroy_queue(q);
     return result;
   }

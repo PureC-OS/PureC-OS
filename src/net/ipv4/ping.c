@@ -284,17 +284,18 @@ enum net_ping_status net_ping_target(const char *target, uint16_t sequence,
                                      struct net_ping_reply *reply) {
   if (!reply || !target || timeout_ms < 100)
     return NET_PING_INVALID;
-  const char *start = target;
+  const char *host_start = target;
   for (const char *c = target; *c; c++)
     if (c[0] == ':' && c[1] == '/' && c[2] == '/') {
-      start = c + 3;
+      host_start = c + 3;
       break;
     }
   char host[64];
   uint32_t n = 0;
-  while (start[n] && start[n] != '/' && start[n] != ':' && start[n] != '?' &&
-         start[n] != '#' && start[n] != ' ' && n + 1 < sizeof(host)) {
-    host[n] = start[n];
+  while (host_start[n] && host_start[n] != '/' && host_start[n] != ':' &&
+         host_start[n] != '?' && host_start[n] != '#' && host_start[n] != ' ' &&
+         n + 1 < sizeof(host)) {
+    host[n] = host_start[n];
     n++;
   }
   host[n] = '\0';
