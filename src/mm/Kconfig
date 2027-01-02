@@ -52,6 +52,14 @@ config DEBUG_STACK_DEPTH
 	range 4 64
 	default 16
 
+config DEBUG_STACK_TOP
+	int "Call stacks to list"
+	depends on DEBUG_STACK
+	range 1 1000
+	default 20
+	help
+	  How many of the largest memory users debug_page and debug_alloc show.
+
 config DEBUG_MEMORY
 	bool "Memory overview and consistency check"
 	default y

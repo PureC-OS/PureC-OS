@@ -75,11 +75,12 @@ static inline void debug_alloc_init(void) {}
 static inline bool debug_alloc_enabled(void) { return false; }
 static inline uint64_t debug_alloc_layout(struct alloc_layout *layout,
                                           uint64_t size, uint64_t align) {
+  size = (size + align - 1) & ~(align - 1);
   layout->left = 0;
   layout->size = (uint32_t)size;
   layout->track = 0;
   layout->link = 0;
-  return (size + align - 1) & ~(align - 1);
+  return size;
 }
 static inline struct stack_record *debug_alloc_stack(void) { return 0; }
 static inline void debug_alloc_prepare(const struct alloc_layout *layout,

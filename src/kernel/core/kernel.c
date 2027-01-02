@@ -31,6 +31,7 @@
 #include "../../mm/vmm.h"
 #include "system_info.h"
 #include "../smp/cpu.h"
+#include <mm/debug_memory.h>
 #include "../smp/smp.h"
 #include <arch/arch.h>
 #include "kernel.h"
@@ -80,6 +81,7 @@ void kernel_main(struct limine_framebuffer *fb) // Main kernel entry point
   
   // Initialize the out-of-memory gate
   oom_init();
+  debug_memory_init();
 
   // Initialize the virtual memory manager
   vmm_init();

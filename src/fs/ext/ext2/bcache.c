@@ -9,6 +9,7 @@
 #include "../../../mm/kmalloc.h"
 #include "../../../mm/oom.h"
 #include "../../../mm/pmm.h"
+#include <mm/page.h>
 
 #define BCACHE_RUN_BYTES (512u * 1024u)
 #define BCACHE_HASH_MIN_BITS 10u
@@ -233,6 +234,7 @@ static struct bpage *page_new(struct ext2_bcache *c) {
     }
   }
   memset(p, 0, page_desc_bytes(c));
+  page_mark(phys, 1, PAGE_CACHE);
   p->data = (uint8_t *)pmm_physical_to_virtual(phys);
   for (uint32_t i = 0; i < c->per_page; i++) {
     p->slots[i].page = p;

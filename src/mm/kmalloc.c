@@ -146,6 +146,19 @@ size_t ksize(const void *pointer) {
   return 0;
 }
 
+bool kmalloc_describe(const void *pointer) {
+  struct kmem_head *head = kmem_head_of(pointer);
+  if (!head || head->magic != KMEM_MAGIC_LARGE)
+    return false;
+  const struct kmalloc_large *block = (const struct kmalloc_large *)head;
+  klogf(KLOG_INFO, "  large block at 0x%llx, size %llu, %llu pages",
+        (unsigned long long)(uintptr_t)head + KMALLOC_LARGE_HEADER,
+        (unsigned long long)block->size, (unsigned long long)head->pages);
+  if (debug_alloc_enabled())
+    debug_alloc_describe(&block->track);
+  return true;
+}
+
 void *krealloc(void *pointer, size_t size) {
   if (!pointer)
     return kmalloc(size);

@@ -34,6 +34,7 @@ enum pm_subsystem
   X(MM, NO_USABLE_RAM, 0x0001)                         \
   X(MM, PMM_INIT_FAILED, 0x0002)                       \
   X(MM, HEAP_INIT_FAILED, 0x0003)                      \
+  X(MM, MEMORY_CORRUPTED, 0x0004)                      \
   X(SCHED, NULL_NEXT_THREAD, 0x0001)                   \
   X(SCHED, BAD_SWITCH_STACK, 0x0002)                   \
   X(SCHED, BAD_SWITCH_RETURN, 0x0003)                  \
