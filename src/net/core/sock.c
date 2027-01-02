@@ -339,6 +339,7 @@ int32_t sock_setsockopt(struct sock *sk, int32_t name, const void *value,
     if (name == SO_SNDBUFFORCE && !net_capable_admin())
       return -KERR_PERM;
     __atomic_store_n(&sk->sndbuf, clamp_buffer(number), __ATOMIC_RELAXED);
+    sock_set_flag(sk, SOCK_SNDBUF_LOCK, true);
     sk_wake(sk);
     return 0;
   case SO_RCVBUF:
@@ -346,6 +347,7 @@ int32_t sock_setsockopt(struct sock *sk, int32_t name, const void *value,
     if (name == SO_RCVBUFFORCE && !net_capable_admin())
       return -KERR_PERM;
     __atomic_store_n(&sk->rcvbuf, clamp_buffer(number), __ATOMIC_RELAXED);
+    sock_set_flag(sk, SOCK_RCVBUF_LOCK, true);
     return 0;
   case SO_RCVLOWAT:
     sk->rcvlowat = number <= 0 ? 1U : (uint32_t)number;
