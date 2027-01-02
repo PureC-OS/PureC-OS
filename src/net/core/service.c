@@ -34,7 +34,7 @@ void net_register_periodic(struct net_periodic *periodic) {
   spin_unlock_irqrestore(&periodic_lock, flags);
 }
 
-static void run_periodic(uint64_t now) {
+void net_run_periodic(uint64_t now) {
   for (struct net_periodic *p = __atomic_load_n(&periodic_head, __ATOMIC_ACQUIRE);
        p; p = p->next) {
     if (now < p->due_ms)
@@ -79,7 +79,7 @@ void net_service_thread(void *argument) {
     net_device_poll_all(NET_POLL_BUDGET);
     uint32_t received = net_rx_action(UINT32_MAX);
     net_tx_action();
-    run_periodic(timer_ticks());
+    net_run_periodic(timer_ticks());
     if (received >= NET_POLL_BUDGET)
       scheduler_yield();
     else

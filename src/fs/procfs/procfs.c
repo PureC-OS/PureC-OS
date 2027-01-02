@@ -24,6 +24,7 @@
 #include <mm/kmalloc.h>
 #include <mm/pmm.h>
 #include <mm/slab.h>
+#include <net/proc.h>
 
 
 struct pbuf {
@@ -148,6 +149,10 @@ static void emit_raw(struct pbuf *out, const void *data, uint32_t length) {
   memcpy(out->data + out->length, data, length);
   out->length += length;
   out->data[out->length] = '\0';
+}
+
+static void seq_sink(void *context, const char *text, uint32_t length) {
+  emit_raw(context, text, length);
 }
 
 static void generate_crashdump(struct pbuf *out, uint32_t pid) {
@@ -522,7 +527,7 @@ static const struct proc_entry pid_entries[] = {
 #define ROOT_COUNT (sizeof(root_entries) / sizeof(root_entries[0]))
 #define PID_COUNT (sizeof(pid_entries) / sizeof(pid_entries[0]))
 
-enum node_kind { NODE_NONE, NODE_ROOT, NODE_KERNEL_DIR, NODE_FILE, NODE_PID_DIR, NODE_NS_DIR, NODE_NS_FILE };
+enum node_kind { NODE_NONE, NODE_ROOT, NODE_KERNEL_DIR, NODE_FILE, NODE_PID_DIR, NODE_NS_DIR, NODE_NS_FILE, NODE_NET_DIR, NODE_NET_FILE };
 
 struct node {
   enum node_kind kind;
@@ -531,6 +536,7 @@ struct node {
   uint32_t pid;
   uint32_t ns_type;
   bool kernel;
+  struct proc_net_entry *net_entry;
 };
 
 static bool parse_pid(const char *text, uint32_t *pid, uint32_t *length) {
@@ -627,6 +633,19 @@ static struct node lookup(const char *path) {
       }
     return node;
   }
+  if (strcmp(name, "net") == 0) {
+    node.kind = NODE_NET_DIR;
+    return node;
+  }
+  if (strncmp(name, "net/", 4) == 0) {
+    struct proc_net_entry *entry = proc_net_find(name + 4);
+    if (entry) {
+      node.kind = NODE_NET_FILE;
+      node.net_entry = entry;
+      node.write = entry->write;
+    }
+    return node;
+  }
   for (uint32_t i = 0; i < ROOT_COUNT; i++)
     if (strcmp(name, root_entries[i].name) == 0) {
       node.kind = NODE_FILE;
@@ -665,7 +684,7 @@ static int32_t procfs_open(void *context, const char *path) {
   struct node node = lookup(path);
   if (node.kind == NODE_NONE)
     return FS_ERROR_NOT_FOUND;
-  if (node.kind != NODE_FILE && node.kind != NODE_NS_FILE)
+  if (node.kind != NODE_FILE && node.kind != NODE_NS_FILE && node.kind != NODE_NET_FILE)
     return FS_ERROR_NOT_FILE;
   struct ns_common *ns = 0;
   if (node.kind == NODE_NS_FILE) {
@@ -681,6 +700,10 @@ static int32_t procfs_open(void *context, const char *path) {
   out.data[0] = '\0';
   if (node.kind == NODE_FILE)
     node.generate(&out, node.pid);
+  if (node.kind == NODE_NET_FILE) {
+    struct seq_out sink = {seq_sink, &out};
+    node.net_entry->show(&sink);
+  }
   uint32_t slot = 0;
   while (slot < file_capacity && files[slot])
     slot++;
@@ -790,7 +813,8 @@ static int32_t procfs_stat(void *context, const char *path,
   if (node.kind == NODE_NONE)
     return FS_ERROR_NOT_FOUND;
   out->size = 0;
-  out->is_directory = node.kind != NODE_FILE && node.kind != NODE_NS_FILE;
+  out->is_directory = node.kind != NODE_FILE && node.kind != NODE_NS_FILE &&
+                      node.kind != NODE_NET_FILE;
   out->reserved = FS_NODE_FILE;
   return 0;
 }
@@ -828,7 +852,7 @@ static int32_t list_node(const char *path, void *entries, uint32_t capacity,
   struct node node = lookup(path);
   if (node.kind == NODE_NONE)
     return FS_ERROR_NOT_FOUND;
-  if (node.kind == NODE_FILE || node.kind == NODE_NS_FILE)
+  if (node.kind == NODE_FILE || node.kind == NODE_NS_FILE || node.kind == NODE_NET_FILE)
     return FS_ERROR_NOT_DIR;
   uint32_t count = 0;
   char name[16];
@@ -855,6 +879,10 @@ static int32_t list_node(const char *path, void *entries, uint32_t capacity,
     }
     kfree(list);
     ADD("kernel", FS_ATTRIBUTE_DIRECTORY);
+    ADD("net", FS_ATTRIBUTE_DIRECTORY);
+  } else if (node.kind == NODE_NET_DIR) {
+    for (struct proc_net_entry *e = proc_net_first(); e; e = e->next)
+      ADD(e->name, 0);
   } else if (node.kind == NODE_KERNEL_DIR) {
     struct kthread_info *list;
     uint32_t kthreads = snapshot_kthreads(&list);

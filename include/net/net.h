@@ -19,5 +19,6 @@ bool net_service_start(void);
 bool net_service_is_ready(void);
 void net_service_thread(void *argument);
 void net_register_periodic(struct net_periodic *periodic);
+void net_run_periodic(uint64_t now_ms);
 void net_wake_service(void);
 uint64_t net_now_ms(void);
