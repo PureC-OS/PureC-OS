@@ -4,6 +4,7 @@
 #include "../../io/storage/block_device.h"
 #include "../../kernel/diagnostics/build_stamp.h"
 #include "../../lib/string.h"
+#include <arch/x86_64/boot/install_source.h>
 #include "../initramfs/initramfs.h"
 #include "vfs_path.h"
 #include "vfs_perm.h"

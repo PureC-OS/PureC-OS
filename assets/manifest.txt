@@ -49,6 +49,7 @@
 /usr/lib/init/system/getty@.service /usr/lib/init/system/getty@.service - 0 rootfs/usr/lib/init/system/getty@.service
 /usr/lib/init/system/multi-user.target /usr/lib/init/system/multi-user.target - 0 rootfs/usr/lib/init/system/multi-user.target
 /usr/lib/init/system/netd.service /usr/lib/init/system/netd.service - 0 rootfs/usr/lib/init/system/netd.service
+/usr/lib/init/system/swap.service /usr/lib/init/system/swap.service - 0 rootfs/usr/lib/init/system/swap.service
 /usr/lib/init/system/rescue.target /usr/lib/init/system/rescue.target - 0 rootfs/usr/lib/init/system/rescue.target
 /usr/lib/init/system/sysinit.target /usr/lib/init/system/sysinit.target - 0 rootfs/usr/lib/init/system/sysinit.target
 /usr/lib/init/system/multi-user.target.wants/getty@tty1.service /usr/lib/init/system/multi-user.target.wants/getty@tty1.service - 0 rootfs/usr/lib/init/system/multi-user.target.wants/getty@tty1.service
@@ -58,6 +59,7 @@
 /usr/lib/init/system/multi-user.target.wants/getty@tty5.service /usr/lib/init/system/multi-user.target.wants/getty@tty5.service - 0 rootfs/usr/lib/init/system/multi-user.target.wants/getty@tty5.service
 /usr/lib/init/system/multi-user.target.wants/getty@tty6.service /usr/lib/init/system/multi-user.target.wants/getty@tty6.service - 0 rootfs/usr/lib/init/system/multi-user.target.wants/getty@tty6.service
 /usr/lib/init/system/multi-user.target.wants/netd.service /usr/lib/init/system/multi-user.target.wants/netd.service - 0 rootfs/usr/lib/init/system/multi-user.target.wants/netd.service
+/usr/lib/init/system/multi-user.target.wants/swap.service /usr/lib/init/system/multi-user.target.wants/swap.service - 0 rootfs/usr/lib/init/system/multi-user.target.wants/swap.service
 /usr/lib/init/system/rescue.target.wants/getty@tty1.service /usr/lib/init/system/rescue.target.wants/getty@tty1.service - 0 rootfs/usr/lib/init/system/rescue.target.wants/getty@tty1.service
 /etc/issue /etc/issue - 0 rootfs/etc/issue
 
