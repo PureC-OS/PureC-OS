@@ -15,6 +15,9 @@
 - Порядок в `target.c`: снять монтирование и своп с диска, записать GPT, записать `/kernel/esp.img` в раздел EFI и сверить, `mkswap`, форматировать корень, смонтировать в `/tmp/purec-install`, скопировать по `/manifest.txt`, учётки, `fstab`, смонтировать EFI в `boot`, `mkinitcpio` с `PKG_ROOT`, пакеты через `pkg --root`.
 - Имена дисков в ядре с полным путём: `/dev/sda`, а не `sda`.
 
+## Интерфейс
+- 2027-01-02 он не понял первый вариант: `Partitions` молча сбрасывал раскладку и требовал «EFI partition, root partition». Его правило: если не понял он, не поймёт никто. Любой путь по меню должен начинаться с готовой рабочей раскладки, подписи простыми словами.
+
 ## Проверка
 - Стенд `~/.cache/purec-stand/installer`: `build.sh`, `drive.py auto|manual` (настоящий установщик через псевдотерминал, диск в файле, разметку судит `sfdisk`), `fuzz` (случайные правки разметки).
 - ISO ядра вместе с `installer`, `memtest`, `memhog`: `~/.cache/purec-stand/installer/installer-test.iso`. Добавляются в `stage` руками, потом `make -o stage -o kernel -o programs iso`.

@@ -9,7 +9,7 @@ DESCRIPTION
        console. The main menu lists every setting with its current value;
        open any item in any order, change it, come back, then choose Install.
 
-           Disk configuration    /dev/sda 20.0 GiB, erase, automatic, swap partition 2.0 GiB
+           Disk configuration    /dev/sda 20.0 GiB, whole disk, swap partition 2.0 GiB
            Hostname              purec
            Root password         not set
            User accounts         none (only root)
@@ -34,10 +34,9 @@ KEYS
 MENU
        Disk configuration
               Disk: the disk to install to
-              Layout: erase it and lay it out automatically (GPT, EFI
-              partition with Limine, ext2 root, swap), or manual partitions
-              Partitions: make partitions in free space, delete them, choose
-              root, EFI boot and swap; the others are kept
+              Install to: the whole disk, or chosen partitions next to
+              another system. Both start with a layout that is ready to use
+              Partitions: shown for chosen partitions only
               Swap: off, a file /swapfile or a partition, and its size
               Nothing is written before Install is confirmed
        Root password, Hostname, Timezone
