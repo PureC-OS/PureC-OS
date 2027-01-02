@@ -33,7 +33,6 @@ struct neigh_table;
 struct neighbour {
   struct neighbour *next;
   struct neighbour *work_next;
-  uint32_t refcnt;
   struct neigh_table *table;
   struct net_device *device;
   uint8_t key[NEIGH_KEY_MAX];
