@@ -7,6 +7,7 @@
 #include <kernel/process/signal.h>
 #include <lib/string.h>
 #include <mm/kmalloc.h>
+#include <net/net.h>
 #include <net/netdevice.h>
 #include <net/sock.h>
 #include <uapi/kernel/errno.h>
@@ -99,14 +100,58 @@ void sock_hold(struct sock *sk) {
   __atomic_fetch_add(&sk->refcount, 1, __ATOMIC_RELAXED);
 }
 
+static spinlock_t zombie_lock = SPINLOCK_INIT;
+static struct sock *zombies;
+
+static bool waiters_present(struct sock *sk) {
+  uint64_t flags = spin_lock_irqsave(&sk->wq.lock);
+  bool busy = sk->wq.head != 0;
+  spin_unlock_irqrestore(&sk->wq.lock, flags);
+  return busy;
+}
+
 void sock_put(struct sock *sk) {
   if (!sk || __atomic_fetch_sub(&sk->refcount, 1, __ATOMIC_ACQ_REL) != 1)
     return;
   net_buffer_queue_clear(&sk->receive_queue);
   if (sk->prot->destroy)
     sk->prot->destroy(sk);
-  kfree(sk);
+  if (!waiters_present(sk)) {
+    kfree(sk);
+    return;
+  }
+  wait_queue_wake_all(&sk->wq);
+  uint64_t flags = spin_lock_irqsave(&zombie_lock);
+  sk->list_next = zombies;
+  zombies = sk;
+  spin_unlock_irqrestore(&zombie_lock, flags);
 }
+
+static void reap_zombies(uint64_t now) {
+  (void)now;
+  uint64_t flags = spin_lock_irqsave(&zombie_lock);
+  struct sock *list = zombies;
+  zombies = 0;
+  spin_unlock_irqrestore(&zombie_lock, flags);
+  while (list) {
+    struct sock *next = list->list_next;
+    if (waiters_present(list)) {
+      wait_queue_wake_all(&list->wq);
+      flags = spin_lock_irqsave(&zombie_lock);
+      list->list_next = zombies;
+      zombies = list;
+      spin_unlock_irqrestore(&zombie_lock, flags);
+    } else {
+      kfree(list);
+    }
+    list = next;
+  }
+}
+
+static struct net_periodic zombie_periodic = {.name = "sock-reap", .run = reap_zombies,
+                                              .period_ms = 100};
+
+void sock_core_init(void) { net_register_periodic(&zombie_periodic); }
 
 void sock_orphan(struct sock *sk) {
   sk->socket = 0;

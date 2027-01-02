@@ -17,7 +17,7 @@ static struct socket **table;
 static uint32_t table_capacity;
 static uint32_t table_hint;
 
-void sock_init(void) {}
+void sock_init(void) { sock_core_init(); }
 
 void sock_register(const struct net_proto_family *family) {
   if (family->family >= 0 && family->family < AF_MAX)

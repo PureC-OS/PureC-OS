@@ -220,6 +220,7 @@ struct sock {
   struct sock *list_prev;
 };
 
+void sock_core_init(void);
 struct sock *sk_alloc(int32_t family, struct proto *prot);
 void sock_init_data(struct socket *sock, struct sock *sk);
 void sock_hold(struct sock *sk);
