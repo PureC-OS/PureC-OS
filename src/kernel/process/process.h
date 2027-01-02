@@ -18,6 +18,7 @@
 #define PROCESS_CAP_DISPLAY (1U << 2)
 #define PROCESS_CAP_NET_BIND (1U << 3)
 #define PROCESS_CAP_SYS_TIME (1U << 4)
+#define PROCESS_CAP_NET_RAW (1U << 5)
 
 struct syscall_regs;
 
