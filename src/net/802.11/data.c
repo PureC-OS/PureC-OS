@@ -7,7 +7,7 @@
  */
 #include <lib/string.h>
 #include <net/ieee80211.h>
-#include <net/netdev.h>
+#include <net/netdevice.h>
 
 #define ETH_HDR_LEN 14
 #define DOT11_DATA_HDR_LEN 24

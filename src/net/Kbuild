@@ -1,22 +1,36 @@
-obj-y += net/wifi/wifi.c \
-	net/wifi/wpa.c \
-	net/core/net_buffer.c \
-	net/core/net_device.c \
+obj-y += net/socket.c \
+	net/core/skbuff.c \
+	net/core/dev.c \
 	net/core/ring.c \
-	net/link/ethernet.c \
-	net/link/arp.c \
-	net/network/ipv4.c \
-	net/transport/udp.c \
-	net/transport/udp_endpoint.c \
-	net/core/loopback.c \
-	net/transport/tcp.c \
-	net/name/dns.c \
-	net/config/dhcp.c \
-	net/diagnostics/icmp.c \
-	net/api/ping.c \
-	net/api/socket.c \
-	net/api/sockstat.c \
-	net/core/net_service.c
+	net/core/sock.c \
+	net/core/neighbour.c \
+	net/core/utils.c \
+	net/core/secure_seq.c \
+	net/core/proc.c \
+	net/core/service.c \
+	net/ethernet/eth.c \
+	net/ipv4/af_inet.c \
+	net/ipv4/devinet.c \
+	net/ipv4/route.c \
+	net/ipv4/arp.c \
+	net/ipv4/ip_input.c \
+	net/ipv4/ip_output.c \
+	net/ipv4/ip_fragment.c \
+	net/ipv4/ip_sockglue.c \
+	net/ipv4/icmp.c \
+	net/ipv4/ping.c \
+	net/ipv4/raw.c \
+	net/ipv4/udp.c \
+	net/ipv4/tcp.c \
+	net/ipv4/tcp_input.c \
+	net/ipv4/tcp_output.c \
+	net/ipv4/tcp_timer.c \
+	net/ipv4/tcp_ipv4.c \
+	net/ipv4/tcp_cong.c \
+	net/ipv4/ipconfig.c \
+	net/ipv4/proc.c \
+	net/wifi/wifi.c \
+	net/wifi/wpa.c
 
 obj-$(CONFIG_WLAN_80211) += net/802.11/frame.c \
 	net/802.11/mlme.c \

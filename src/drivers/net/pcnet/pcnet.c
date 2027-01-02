@@ -9,7 +9,7 @@
 #include <drivers/interrupts/timer.h>
 #include <drivers/pci.h>
 #include <lib/string.h>
-#include <net/netdev.h>
+#include <net/netdevice.h>
 #include <net/ring.h>
 #include <uapi/kernel/errno.h>
 

@@ -8,7 +8,7 @@
  */
 #pragma once
 #include <drivers/pci.h>
-#include <net/netdev.h>
+#include <net/netdevice.h>
 #include <net/ring.h>
 #include <stdbool.h>
 #include <stdint.h>

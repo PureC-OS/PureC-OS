@@ -1,2 +1,13 @@
+menu "Networking"
+
+config NET_DEBUG
+	bool "Network debug messages"
+	default y
+	help
+	  Lets the stack log state changes, routes and ARP to the kernel log.
+	  Off at run time until "1" is written to /proc/net/debug.
+
 config WLAN_80211
 	bool
+
+endmenu

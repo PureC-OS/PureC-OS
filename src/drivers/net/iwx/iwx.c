@@ -43,7 +43,7 @@
 #include "net/wifi/wpa.h"
 #include "lib/string.h"
 #include <net/ieee80211.h>
-#include <net/netdev.h>
+#include <net/netdevice.h>
 #include "net/wifi/wifi.h"
 #include "fs/vfs/vfs.h"
 #include "kernel/module/firmware.h"

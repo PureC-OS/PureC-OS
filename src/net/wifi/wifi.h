@@ -1,7 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-#include <net/netdev.h>
+#include <net/netdevice.h>
 
 #ifndef WIFI_SSID_MAX
 #define WIFI_SSID_MAX 32

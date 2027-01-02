@@ -10,8 +10,6 @@
 #include <net/loopback.h>
 #include <net/netdevice.h>
 
-#define LOOPBACK_MTU 65535U
-
 static struct net_device loopback;
 
 static bool loopback_transmit(void *context, struct net_buffer *buffer) {
