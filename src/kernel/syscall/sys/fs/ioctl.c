@@ -8,6 +8,7 @@
 #include <kernel/process/fdtable.h>
 #include <kernel/process/ofd.h>
 #include <lib/string.h>
+#include <net/socket.h>
 #include <uapi/kernel/errno.h>
 #include <uapi/kernel/fd.h>
 #include <uapi/kernel/tty.h>
@@ -29,6 +30,12 @@ long sys_ioctl(uint64_t fd, uint64_t request, uint64_t argument, uint64_t a4,
       return -KERR_FAULT;
     memcpy((void *)(uintptr_t)argument, &pending, sizeof(pending));
     return 0;
+  }
+  int32_t socket = ofd_socket_id(object);
+  if (socket >= 0) {
+    if (!writable((void *)(uintptr_t)argument, sizeof(int32_t)))
+      return -KERR_FAULT;
+    return sock_ioctl(socket, (uint32_t)request, argument);
   }
   int32_t device = ofd_device_hold(object);
   if (device < 0)

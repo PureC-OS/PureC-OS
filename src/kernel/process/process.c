@@ -16,7 +16,6 @@ static mutex_t process_mutex;
 #include "../../mm/pmm.h"
 #include "../../mm/shm.h"
 #include "../../mm/vmm.h"
-#include "../../net/transport/tcp.h"
 #include <kernel/klog.h>
 #include "../postmortem/bugcheck.h"
 #include <uapi/kernel/errno.h>
@@ -2130,7 +2129,6 @@ static void process_terminate(int32_t status, int32_t signal)
     }
     display_owner_release(process->pid);
     tty_process_exit(process->pid);
-    tcp_release_owner(process->pid);
     fd_close_all(process);
     klogf(KLOG_INFO, "process: pid=%u exited status=%d signal=%d", process->pid,
           status, signal);
