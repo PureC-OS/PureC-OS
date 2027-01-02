@@ -190,6 +190,7 @@ struct tcp_sock {
   struct tcp_sock *all_prev;
   bool hashed;
   bool bound;
+  bool autobind;
 
   uint64_t rcv_space_stamp;
   uint32_t rcv_space_copied;
@@ -298,3 +299,7 @@ void tcp_cong_on_dupack(struct tcp_sock *tp);
 void tcp_cong_exit_recovery(struct tcp_sock *tp, bool partial);
 
 void tcp_err(const struct icmp_error_info *error);
+void tcp_v4_init(void);
+void tcp_child_established(struct sock *child);
+int32_t tcp_init_sock(struct sock *sk);
+uint8_t tcp_select_wscale(struct sock *sk);
