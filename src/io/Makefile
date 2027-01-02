@@ -9,8 +9,7 @@ IO_MAP := $(BIN_DIR)/io/io.map
 SOURCES := \
 	storage/block_device.c \
 	storage/storage_probe.c \
-	io_sched.c \
-	swap.c
+	io_sched.c
 
 OBJECTS := $(SOURCES:%.c=$(OBJ_DIR)/%.o)
 DEPS := $(OBJECTS:.o=.d)

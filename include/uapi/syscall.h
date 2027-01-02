@@ -33,6 +33,7 @@
 #include "kernel/tty.h"
 #include "kernel/user.h"
 #include "mm/mman.h"
+#include "mm/swap.h"
 #include "net/net.h"
 #include "net/socket.h"
 #include "net/wifi.h"

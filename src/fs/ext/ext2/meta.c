@@ -1,3 +1,4 @@
+#include "include/ext2_swap.h"
 #include "include/ext2_types.h"
 #include "include/ext2_block.h"
 #include "include/ext2_inode.h"
@@ -368,7 +369,7 @@ int32_t ext2_unlink_path(struct ext2_volume *vol, const char *path)
     status = ext2_dir_find(vol, parent_ino, base, &ino, 0);
     if (status < 0)
         return status;
-    if (ino <= 11)
+    if (ino <= 11 || ext2_inode_pinned(vol, ino))
         return -9;
     uint8_t ib[256];
     if (!ext2_inode_read(vol, ino, ib))

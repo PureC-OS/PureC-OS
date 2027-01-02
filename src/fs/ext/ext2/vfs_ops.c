@@ -7,6 +7,7 @@
 #include "include/ext2_file.h"
 #include "include/ext2_inode.h"
 #include "include/ext2_meta.h"
+#include "include/ext2_swap.h"
 #include "include/ext2_types.h"
 #include "../../vfs/vfs_ops.h"
 #include "../../vfs/vfs_perm.h"
@@ -191,6 +192,16 @@ static int32_t ext2_op_set_times(void *context, const char *path,
   return ext2_meta_set_times(vol, path, atime, mtime);
 }
 
+static int32_t ext2_op_swap_activate(void *context, const char *path,
+                                     uint32_t *inode, uint32_t *device,
+                                     vfs_swap_page_fn add, void *arg) {
+  return ext2_swap_activate(context, path, inode, device, add, arg);
+}
+
+static void ext2_op_swap_deactivate(void *context, uint32_t inode) {
+  ext2_swap_deactivate(context, inode);
+}
+
 const struct vfs_fs_ops ext2_vfs_ops = {
     .name = "ext2",
     .open = ext2_op_open,
@@ -218,5 +229,7 @@ const struct vfs_fs_ops ext2_vfs_ops = {
     .ftruncate = ext2_op_ftruncate,
     .fsize = ext2_op_fsize,
     .is_ready = ext2_ready,
+    .swap_activate = ext2_op_swap_activate,
+    .swap_deactivate = ext2_op_swap_deactivate,
 };
 

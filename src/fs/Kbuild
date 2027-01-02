@@ -9,7 +9,7 @@ obj-$(CONFIG_INITRAMFS) += fs/initramfs/initramfs.c
 
 kmod-$(CONFIG_EXT2_FS) += ext2
 ext2-y := $(addprefix fs/ext/ext2/,block.c bcache.c super.c inode.c dir.c file.c \
-	format.c meta.c ext2.c debug.c vfs_ops.c ext2_module.c)
+	format.c meta.c swap.c ext2.c debug.c vfs_ops.c ext2_module.c)
 
 kmod-$(CONFIG_FAT32_FS) += fat32
 fat32-y := fs/fat/fat32/fat32.c fs/fat/fat32/fat32_mount.c

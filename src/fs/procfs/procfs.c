@@ -11,7 +11,7 @@
 #include <uapi/kernel/monitor.h>
 #include <uapi/fs/stat.h>
 #include <uapi/drivers/storage_types.h>
-#include <io/swap.h>
+#include <mm/swap.h>
 #include <kernel/diagnostics/build_stamp.h>
 #include <kernel/ns/nsproxy.h>
 #include <fs/vfs/rootfs.h>
@@ -221,6 +221,11 @@ static void generate_meminfo(struct pbuf *out, uint32_t pid) {
   emit(out, "Slab:        %8llu kB\n", (unsigned long long)kmem_pages_used() * 4);
   emit(out, "SwapIn:      %8llu pages\n", (unsigned long long)swap.pages_in);
   emit(out, "SwapOut:     %8llu pages\n", (unsigned long long)swap.pages_out);
+}
+static void generate_swaps(struct pbuf *out, uint32_t pid) {
+  (void)pid;
+  struct seq_out sink = {seq_sink, out};
+  swap_show(&sink);
 }
 static void slabinfo_row(const struct kmem_cache_stat *stat, void *context) {
   emit((struct pbuf *)context, "%-16s %8llu %8llu %8llu %6llu %6llu %4llu\n",
@@ -510,7 +515,7 @@ static void generate_oom_kills(struct pbuf *out, uint32_t pid) {
 static const struct proc_entry root_entries[] = {
     {"version", generate_version},       {"uptime", generate_uptime},
     {"cmdline", generate_cmdline},
-    {"meminfo", generate_meminfo},       {"slabinfo", generate_slabinfo},       {"cpuinfo", generate_cpuinfo},
+    {"meminfo", generate_meminfo},       {"slabinfo", generate_slabinfo}, {"swaps", generate_swaps},       {"cpuinfo", generate_cpuinfo},
     {"stat", generate_stat},             {"oom_kills", generate_oom_kills},
     {"mounts", generate_mounts},         {"interrupts", generate_interrupts},
     {"filesystems", generate_filesystems},

@@ -11,6 +11,7 @@ struct mnt_namespace;
 
 struct vfs_super {
   uint32_t refcount;
+  uint32_t swap_files;
   const struct vfs_fs_ops *ops;
   void *context;
   char *source;

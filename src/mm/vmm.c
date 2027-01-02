@@ -8,7 +8,7 @@
 #include <mm/oom.h>
 #include <mm/pmm.h>
 #include <mm/page.h>
-#include "../io/swap.h"
+#include <mm/swap.h>
 
 static spinlock_t vmm_lock = SPINLOCK_INIT;
 static uint64_t vmm_create_address_space_locked(void);
@@ -32,13 +32,15 @@ static uint64_t *user_slot_skip_locked(uint64_t address_space,
 static bool cow_resolve_slot(uint64_t *slot, uint64_t virtual_address);
 static bool swap_in_page(uint64_t address_space, uint64_t virtual_address);
 static void space_register(uint64_t address_space);
+static bool spaces_grow(void);
+static bool spaces_full_locked(void);
 static void space_unregister(uint64_t address_space);
 #define SWAP_ENTRY_KEEP (VMM_PAGE_WRITABLE | VMM_PAGE_USER | VMM_PAGE_NX | \
                          VMM_PAGE_COW | VMM_PAGE_ANON)
-#define SWAP_SLOT_OF(entry) ((uint32_t)(((entry) & PAGE_ADDRESS_MASK) >> 12))
+#define SWAP_SLOT_OF(entry) ((swap_slot_t)(((entry) & PAGE_ADDRESS_MASK) >> 12))
 #define VMM_PAGE_ACCESSED ARCH_PTE_ACCESSED
 #define VMM_PAGE_DIRTY ARCH_PTE_DIRTY
-#define VMM_SPACE_MAX 1024
+#define VMM_SPACES_MIN 64U
 #define USER_TOP ARCH_MMU_USER_TOP
 
 #define VMM_PAGE_ABSORB (VMM_PAGE_ANON | VMM_PAGE_SHARED)
@@ -300,10 +302,17 @@ bool vmm_protect_page(uint64_t address_space, uint64_t virtual_address,
 
 uint64_t vmm_create_address_space(void)
 {
-  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
-  uint64_t result = vmm_create_address_space_locked();
-  spin_unlock_irqrestore(&vmm_lock, irq_flags);
-  return result;
+  for (;;)
+  {
+    uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+    bool full = spaces_full_locked();
+    uint64_t result = full ? 0 : vmm_create_address_space_locked();
+    spin_unlock_irqrestore(&vmm_lock, irq_flags);
+    if (!full)
+      return result;
+    if (!spaces_grow())
+      return 0;
+  }
 }
 
 void vmm_destroy_address_space(uint64_t address_space)
@@ -405,6 +414,13 @@ uint64_t vmm_clone_address_space(uint64_t source)
   if (!source || source == kernel_address_space)
     return 0;
   uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  while (spaces_full_locked())
+  {
+    spin_unlock_irqrestore(&vmm_lock, irq_flags);
+    if (!spaces_grow())
+      return 0;
+    irq_flags = spin_lock_irqsave(&vmm_lock);
+  }
   uint64_t root = vmm_create_address_space_locked();
   uint64_t result = 0;
   if (root)
@@ -776,8 +792,9 @@ uint64_t vmm_page_flags(uint64_t address_space, uint64_t virtual_address)
 }
 
 
-static uint64_t vmm_spaces[VMM_SPACE_MAX];
+static uint64_t *vmm_spaces;
 static uint32_t vmm_space_count;
+static uint32_t vmm_space_capacity;
 static uint32_t swap_cursor_space;
 static uint64_t swap_cursor_address;
 static uint64_t swap_cursor_laps;
@@ -785,8 +802,33 @@ static volatile uint32_t swap_pause_count;
 
 static void space_register(uint64_t address_space)
 {
-  if (vmm_space_count < VMM_SPACE_MAX)
-    vmm_spaces[vmm_space_count++] = address_space;
+  vmm_spaces[vmm_space_count++] = address_space;
+}
+
+static bool spaces_full_locked(void)
+{
+  return vmm_space_count == vmm_space_capacity;
+}
+
+static bool spaces_grow(void)
+{
+  uint32_t seen = __atomic_load_n(&vmm_space_capacity, __ATOMIC_ACQUIRE);
+  uint32_t capacity = seen ? seen * 2 : VMM_SPACES_MIN;
+  uint64_t *fresh = kmalloc(capacity * sizeof(*fresh));
+  if (!fresh)
+    return false;
+  uint64_t *unused = fresh;
+  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  if (vmm_space_capacity == seen)
+  {
+    memcpy(fresh, vmm_spaces, vmm_space_count * sizeof(*fresh));
+    unused = vmm_spaces;
+    vmm_spaces = fresh;
+    vmm_space_capacity = capacity;
+  }
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
+  kfree(unused);
+  return true;
 }
 
 static void space_unregister(uint64_t address_space)
@@ -820,7 +862,7 @@ struct swap_victim
   uint64_t address_space;
   uint64_t address;
   uint64_t entry;
-  uint32_t id;
+  swap_slot_t id;
 };
 
 enum swap_pick
@@ -841,17 +883,20 @@ static bool space_registered(uint64_t address_space)
 /* Затаскивает страницу обратно. true значит «посмотри ещё раз»: пока читали,
  * страницу мог вернуть соседний поток или вообще отмапить.
  */
-static bool swap_in_page(uint64_t address_space, uint64_t virtual_address)
+static bool swap_in_space(uint64_t address_space, uint64_t virtual_address,
+                          bool foreign)
 {
   uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
-  uint64_t *slot = user_slot_locked(address_space, virtual_address);
+  uint64_t *slot = foreign && !space_registered(address_space)
+                       ? 0
+                       : user_slot_locked(address_space, virtual_address);
   uint64_t entry = slot ? *slot : 0;
   if (!entry_swapped(entry))
   {
     spin_unlock_irqrestore(&vmm_lock, irq_flags);
     return true;
   }
-  uint32_t id = SWAP_SLOT_OF(entry);
+  swap_slot_t id = SWAP_SLOT_OF(entry);
   bool pinned = swap_dup(id); // чтоб слот не отдали другому, пока читаем
   spin_unlock_irqrestore(&vmm_lock, irq_flags);
   if (!pinned)
@@ -869,12 +914,15 @@ static bool swap_in_page(uint64_t address_space, uint64_t virtual_address)
   {
     pmm_free_page(frame);
     swap_free(id);
-    klogf(KLOG_ERROR, "swap: read slot %u failed", id);
+    klogf(KLOG_ERROR, "swap: read of area %u page %u failed",
+          swap_slot_area(id), swap_slot_page(id));
     return false;
   }
 
   irq_flags = spin_lock_irqsave(&vmm_lock);
-  slot = user_slot_locked(address_space, virtual_address);
+  slot = foreign && !space_registered(address_space)
+             ? 0
+             : user_slot_locked(address_space, virtual_address);
   bool installed = slot && *slot == entry;
   if (installed)
     page_mark_user(frame);
@@ -887,6 +935,49 @@ static bool swap_in_page(uint64_t address_space, uint64_t virtual_address)
   else
     pmm_free_page(frame);
   swap_free(id);
+  return true;
+}
+
+static bool swap_in_page(uint64_t address_space, uint64_t virtual_address)
+{
+  return swap_in_space(address_space, virtual_address, false);
+}
+
+bool vmm_swap_unuse(uint32_t area)
+{
+  uint32_t index = 0;
+  uint64_t address = 0;
+  uint32_t budget = SWAP_SCAN_BUDGET;
+  uint64_t irq_flags = spin_lock_irqsave(&vmm_lock);
+  while (index < vmm_space_count)
+  {
+    if (!budget--)
+    {
+      spin_unlock_irqrestore(&vmm_lock, irq_flags);
+      budget = SWAP_SCAN_BUDGET;
+      irq_flags = spin_lock_irqsave(&vmm_lock);
+      continue;
+    }
+    if (address >= USER_TOP)
+    {
+      index++;
+      address = 0;
+      continue;
+    }
+    uint64_t address_space = vmm_spaces[index];
+    uint64_t here = address;
+    uint64_t next;
+    uint64_t *slot = user_slot_skip_locked(address_space, here, &next);
+    address = next;
+    if (!slot || !entry_swapped(*slot) ||
+        swap_slot_area(SWAP_SLOT_OF(*slot)) != area)
+      continue;
+    spin_unlock_irqrestore(&vmm_lock, irq_flags);
+    if (!swap_in_space(address_space, here, true))
+      return false;
+    irq_flags = spin_lock_irqsave(&vmm_lock);
+  }
+  spin_unlock_irqrestore(&vmm_lock, irq_flags);
   return true;
 }
 
@@ -928,7 +1019,7 @@ static enum swap_pick swap_pick_locked(struct swap_victim *victim)
       __atomic_fetch_and(slot, ~VMM_PAGE_ACCESSED, __ATOMIC_ACQ_REL);
       continue;
     }
-    uint32_t id = swap_alloc();
+    swap_slot_t id = swap_alloc();
     if (!id)
       return SWAP_PICK_STOP;
     if (!pmm_frame_ref(frame))
@@ -958,7 +1049,7 @@ static bool swap_commit_locked(const struct swap_victim *victim)
     return false;
   uint64_t expected = victim->entry & ~VMM_PAGE_ACCESSED;
   uint64_t entry = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
-  uint64_t swapped = VMM_PAGE_SWAPENT | ((uint64_t)victim->id << 12) |
+  uint64_t swapped = VMM_PAGE_SWAPENT | (victim->id << 12) |
                      (victim->entry & SWAP_ENTRY_KEEP);
   do
   {
@@ -1006,14 +1097,16 @@ uint32_t vmm_swap_reclaim(uint32_t want_pages)
       pmm_free_page(frame); // ссылка, которую держала таблица страниц
       done++;
     }
-    else
+    else if (written)
     {
       swap_free(victim.id);
     }
     pmm_free_page(frame); // наша
     if (!written)
     {
-      klogf(KLOG_ERROR, "swap: write slot %u failed", victim.id);
+      swap_mark_bad(victim.id);
+      klogf(KLOG_ERROR, "swap: write of area %u page %u failed, slot retired",
+            swap_slot_area(victim.id), swap_slot_page(victim.id));
       break;
     }
   }

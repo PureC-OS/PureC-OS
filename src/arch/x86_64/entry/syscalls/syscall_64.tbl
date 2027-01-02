@@ -242,3 +242,5 @@
 241	common	signalfd	sys_signalfd
 242	common	flock	sys_flock
 243	common	ioctl	sys_ioctl
+244	common	swapon	sys_swapon
+245	common	swapoff	sys_swapoff

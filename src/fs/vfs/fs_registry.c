@@ -8,6 +8,7 @@
 #include "../../lib/format.h"
 #include "../../lib/string.h"
 #include "rootfs.h"
+#include <mm/swap.h>
 #include <mm/kmalloc.h>
 
 #define FS_MODULE_PATH_PREFIX "/lib/modules/"
@@ -540,7 +541,8 @@ int32_t fs_driver_format_source(struct fs_driver *driver,
                                 const struct fs_source *source) {
   if (!driver || !driver->format || !source)
     return FS_ERROR_UNSUPPORTED;
-  if (fs_instance_overlaps(source->device, source->lba, source->sectors))
+  if (fs_instance_overlaps(source->device, source->lba, source->sectors) ||
+      swap_overlaps(source->index, source->lba, source->sectors))
     return -12;
   return driver->format(source);
 }

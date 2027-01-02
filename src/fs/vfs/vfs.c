@@ -1698,6 +1698,35 @@ int32_t vfs_append_file(const char *path, const void *buffer, uint32_t count) {
   return appended >= 0 ? (int32_t)count : appended;
 }
 
+int32_t vfs_swap_activate(const char *path, struct vfs_swap_file *out,
+                          bool (*add)(void *arg, uint32_t page, uint32_t lba),
+                          void *arg) {
+  MUTEX_SCOPE(&vfs_mutex);
+  struct vfs_resolved resolved;
+  int32_t status = resolve(path, &resolved);
+  if (status < 0)
+    return status;
+  status = check_mutation(resolved.mount, resolved.mount->ops->swap_activate);
+  if (status < 0)
+    return status;
+  status = resolved.mount->ops->swap_activate(
+      resolved.mount->context, resolved.relative, &out->inode, &out->device, add,
+      arg);
+  if (status < 0)
+    return status;
+  out->super = vfs_super_get(resolved.mount->super);
+  out->super->swap_files++;
+  return 0;
+}
+
+void vfs_swap_deactivate(struct vfs_swap_file *file) {
+  MUTEX_SCOPE(&vfs_mutex);
+  file->super->ops->swap_deactivate(file->super->context, file->inode);
+  file->super->swap_files--;
+  vfs_super_put(file->super);
+  file->super = 0;
+}
+
 int32_t vfs_create_directory(const char *path) {
   MUTEX_SCOPE(&vfs_mutex);
   struct vfs_resolved resolved;
@@ -2217,7 +2246,8 @@ int32_t vfs_umount_syscall(const char *target, uint32_t flags) {
   if (!mounted)
     return -KERR_INVAL;
   if (!(flags & MNT_DETACH) && mounted->super->owner &&
-      __atomic_load_n(&mounted->super->refcount, __ATOMIC_ACQUIRE) == 1 &&
+      __atomic_load_n(&mounted->super->refcount, __ATOMIC_ACQUIRE) ==
+          1 + mounted->super->swap_files &&
       fs_instance_busy(mounted->super->owner))
     return -KERR_BUSY;
   status = vfs_mount_detach(ns, path, (flags & MNT_DETACH) != 0);

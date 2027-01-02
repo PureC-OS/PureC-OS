@@ -22,6 +22,12 @@
 struct ext2_bcache;
 struct ext2_handle;
 
+struct ext2_pin
+{
+    uint32_t inode;
+    struct ext2_pin *next;
+};
+
 struct ext2_volume
 {
     struct fs_source source;
@@ -42,6 +48,7 @@ struct ext2_volume
     uint32_t handles_capacity;
     uint32_t open_count;
     struct ext2_bcache *cache;
+    struct ext2_pin *pins;
 };
 
 struct ext2_handle

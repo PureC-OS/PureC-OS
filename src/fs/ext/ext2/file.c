@@ -1,3 +1,4 @@
+#include "include/ext2_swap.h"
 #include "include/ext2_types.h"
 #include "include/ext2_time.h"
 #include <uapi/fs/fs_types.h>
@@ -132,6 +133,8 @@ int64_t ext2_file_seek(struct ext2_volume *vol, int32_t descriptor, int64_t offs
 
 static int32_t ext2_write_data(struct ext2_volume *vol, uint32_t ino, const uint8_t *data, uint32_t size)
 {
+    if (ext2_inode_pinned(vol, ino))
+        return -9;
     uint32_t bsz = vol->block_size;
     uint32_t per = bsz / 4;
     uint8_t ib[256];
@@ -607,6 +610,8 @@ static bool ext2_set_block_ptr(struct ext2_volume *vol, uint8_t *ib, uint32_t lo
 static int32_t ext2_append_data(struct ext2_volume *vol, uint32_t ino, uint8_t *ib, const uint8_t *data,
                                 uint32_t count)
 {
+    if (ext2_inode_pinned(vol, ino))
+        return -9;
     uint32_t bsz = vol->block_size;
     uint32_t old = ext2_read_u32(ib + 4);
     if (count > UINT32_MAX - old)
@@ -682,9 +687,10 @@ int32_t ext2_file_append(struct ext2_volume *vol, const char *path, const void *
     if ((ext2_read_u16(ib) & 0xF000) == 0x4000)
         return -6;
     if (ext2_read_u32(ib + 4) == 0)
-        return ext2_write_data(vol, ino, (const uint8_t *)buffer, count) < 0
-                   ? -1
-                   : (int32_t)count;
+    {
+        int32_t written = ext2_write_data(vol, ino, (const uint8_t *)buffer, count);
+        return written < 0 ? written : (int32_t)count;
+    }
     return ext2_append_data(vol, ino, ib, (const uint8_t *)buffer, count);
 }
 
@@ -741,6 +747,8 @@ int32_t ext2_file_pwrite(struct ext2_volume *vol, int32_t descriptor, uint64_t o
         return -3;
     if (!count)
         return 0;
+    if (ext2_inode_pinned(vol, h->inode))
+        return -9;
     if (offset + count > 0xFFFFFFFFULL)
         return -4;
     uint32_t bsz = vol->block_size;
@@ -822,6 +830,8 @@ int32_t ext2_file_truncate(struct ext2_volume *vol, int32_t descriptor, uint64_t
     struct ext2_handle *h = handle_of(vol, descriptor);
     if (!h)
         return -3;
+    if (ext2_inode_pinned(vol, h->inode))
+        return -9;
     if (length > 0xFFFFFFFFULL)
         return -4;
     uint8_t ib[256];

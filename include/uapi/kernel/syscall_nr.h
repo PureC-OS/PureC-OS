@@ -251,6 +251,8 @@
 #define SYS_SIGNALFD 241
 #define SYS_FLOCK 242
 #define SYS_IOCTL 243
+#define SYS_SWAPON 244
+#define SYS_SWAPOFF 245
 
-#define SYS_NR 244
-#define SYS_MAX 243
+#define SYS_NR 246
+#define SYS_MAX 245

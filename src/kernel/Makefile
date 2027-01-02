@@ -78,6 +78,7 @@ C_SOURCES := $(ARCH_C_SOURCES) \
 	kernel/syscall/sys/signal/signal.c \
 	kernel/syscall/sys/thread/thread.c \
 	kernel/syscall/sys/mm/mm.c \
+	kernel/syscall/sys/mm/swap.c \
 	kernel/syscall/sys/event/event.c \
 	kernel/syscall/sys/net/net.c \
 	kernel/syscall/sys/wifi/wifi.c \

@@ -9,6 +9,8 @@ struct vfs_perm_meta;
 
 struct ns_common;
 
+typedef bool (*vfs_swap_page_fn)(void *arg, uint32_t page, uint32_t lba);
+
 struct vfs_fs_ops {
   const char *name;
   int32_t (*map)(void *context, const char *path, const void **data,
@@ -55,4 +57,7 @@ struct vfs_fs_ops {
   int32_t (*fsize)(void *context, int32_t descriptor, uint64_t *size);
   bool (*is_ready)(void *context);
   struct ns_common *(*ns_get)(void *context, int32_t descriptor);
+  int32_t (*swap_activate)(void *context, const char *path, uint32_t *inode,
+                           uint32_t *device, vfs_swap_page_fn add, void *arg);
+  void (*swap_deactivate)(void *context, uint32_t inode);
 };

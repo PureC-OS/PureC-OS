@@ -13,7 +13,7 @@
 #include <arch/x86_64/boot/install_source.h>
 #include "../../fs/vfs/vfs_path.h"
 #include "../../io/storage/block_device.h"
-#include "../../io/swap.h"
+#include <mm/swap.h>
 #include <kernel/klog.h>
 #include "../../lib/string.h"
 #include <stddef.h>

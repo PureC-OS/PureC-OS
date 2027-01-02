@@ -3,7 +3,7 @@
 #include <mm/slab.h>
 #include <mm/vmm.h>
 #include "../drivers/interrupts/timer.h"
-#include "../io/swap.h"
+#include <mm/swap.h>
 #include <kernel/klog.h>
 #include "../kernel/process/process.h"
 #include "../kernel/sync/spinlock.h"

@@ -56,6 +56,7 @@ bool vmm_map_device_range(uint64_t address_space, uint64_t virtual_address,
                           uint64_t physical_address, uint64_t page_count,
                           uint64_t flags);
 uint32_t vmm_swap_reclaim(uint32_t want_pages);
+bool vmm_swap_unuse(uint32_t area);
 void vmm_swap_pause(void);
 void vmm_swap_resume(void);
 // Виртуально непрерывный буфер ядра из разбросанных страниц (нули внутри).

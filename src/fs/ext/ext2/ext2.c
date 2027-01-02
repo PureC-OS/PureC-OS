@@ -68,7 +68,7 @@ bool ext2_volume_sync(struct ext2_volume *vol)
 
 bool ext2_volume_busy(struct ext2_volume *vol)
 {
-    return vol->open_count != 0;
+    return vol->open_count != 0 || vol->pins != 0;
 }
 
 int32_t ext2_list(struct ext2_volume *vol, const char *path, struct fs_directory_entry *entries, uint32_t capacity)

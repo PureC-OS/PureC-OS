@@ -3,7 +3,7 @@
 #include "../../fs/vfs/rootfs.h"
 #include <acpi/acpi.h>
 #include "../../drivers/net/iwx/iwx.h"
-#include "../../io/swap.h"
+#include <mm/swap.h>
 #include "init.h"
 #include "../../drivers/input/i2c_hid_touchpad/i2c_hid_touchpad.h"
 #include "../../drivers/serial/serial.h"

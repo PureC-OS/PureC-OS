@@ -23,6 +23,19 @@ bool vfs_root_on_disk(void);
 typedef void (*vfs_mounts_fn)(const char *source, const char *path,
                             const char *type, bool read_only, void *arg);
 
+struct vfs_super;
+
+struct vfs_swap_file {
+  struct vfs_super *super;
+  uint32_t inode;
+  uint32_t device;
+};
+
+int32_t vfs_swap_activate(const char *path, struct vfs_swap_file *out,
+                          bool (*add)(void *arg, uint32_t page, uint32_t lba),
+                          void *arg);
+void vfs_swap_deactivate(struct vfs_swap_file *file);
+
 void vfs_selftest(void);
 int32_t vfs_mounts_visit(uint32_t pid, vfs_mounts_fn emit, void *arg);
 void vfs_mounts_sync(void);

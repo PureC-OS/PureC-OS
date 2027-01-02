@@ -220,4 +220,6 @@ const sys_call_ptr_t sys_call_table[SYS_NR] = {
     [SYS_SIGNALFD] = sys_signalfd,
     [SYS_FLOCK] = sys_flock,
     [SYS_IOCTL] = sys_ioctl,
+    [SYS_SWAPON] = sys_swapon,
+    [SYS_SWAPOFF] = sys_swapoff,
 };
