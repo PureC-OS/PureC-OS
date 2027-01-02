@@ -107,7 +107,7 @@ static bool waiters_present(struct sock *sk) {
   uint64_t flags = spin_lock_irqsave(&sk->wq.lock);
   bool busy = sk->wq.head != 0;
   spin_unlock_irqrestore(&sk->wq.lock, flags);
-  return busy;
+  return busy || wait_queue_referenced(&sk->wq);
 }
 
 void sock_put(struct sock *sk) {

@@ -11,6 +11,7 @@ void wait_queue_init(struct wait_queue *queue)
   queue->lock = (spinlock_t)SPINLOCK_INIT;
   queue->head = 0;
   queue->tail = 0;
+  queue->homes = 0;
   __atomic_add_fetch(&queue->wakes, 1, __ATOMIC_RELEASE);
 }
 
@@ -47,11 +48,28 @@ static void unlink_locked(struct wait_queue *queue, struct wait_entry *entry)
   entry->queue = 0;
 }
 
+static void set_home(struct wait_entry *entry, struct wait_queue *queue)
+{
+  struct wait_queue *old = entry->home;
+  if (old == queue)
+    return;
+  if (queue)
+    __atomic_add_fetch(&queue->homes, 1, __ATOMIC_ACQ_REL);
+  entry->home = queue;
+  if (old)
+    __atomic_sub_fetch(&old->homes, 1, __ATOMIC_ACQ_REL);
+}
+
+bool wait_queue_referenced(struct wait_queue *queue)
+{
+  return __atomic_load_n(&queue->homes, __ATOMIC_ACQUIRE) != 0;
+}
+
 void wait_queue_add_locked(struct wait_queue *queue, struct wait_entry *entry)
 {
   if (entry->queue == queue)
     return;
-  entry->home = queue;
+  set_home(entry, queue);
   entry->queue = queue;
   entry->next = 0;
   entry->prev = queue->tail;
@@ -67,7 +85,7 @@ void wait_queue_add_head_locked(struct wait_queue *queue,
 {
   if (entry->queue == queue)
     return;
-  entry->home = queue;
+  set_home(entry, queue);
   entry->queue = queue;
   entry->prev = 0;
   entry->next = queue->head;
@@ -99,6 +117,8 @@ void wait_queue_remove(struct wait_queue *queue, struct wait_entry *entry)
   uint64_t flags = spin_lock_irqsave(&queue->lock);
   wait_queue_remove_locked(queue, entry);
   spin_unlock_irqrestore(&queue->lock, flags);
+  if (entry->home == queue)
+    set_home(entry, 0);
 }
 
 bool wait_entry_woken(const struct wait_entry *entry)

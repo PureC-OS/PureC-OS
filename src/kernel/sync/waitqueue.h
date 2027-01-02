@@ -23,9 +23,10 @@ struct wait_queue {
   struct wait_entry *head;
   struct wait_entry *tail;
   uint64_t wakes;
+  uint32_t homes;
 };
 
-#define WAIT_QUEUE_INIT {SPINLOCK_INIT, 0, 0, 0}
+#define WAIT_QUEUE_INIT {SPINLOCK_INIT, 0, 0, 0, 0}
 
 struct wait_set {
   struct wait_entry owner;
@@ -44,6 +45,7 @@ void wait_queue_add_locked(struct wait_queue *queue, struct wait_entry *entry);
 void wait_queue_add_head_locked(struct wait_queue *queue, struct wait_entry *entry);
 void wait_queue_remove(struct wait_queue *queue, struct wait_entry *entry);
 void wait_queue_remove_locked(struct wait_queue *queue, struct wait_entry *entry);
+bool wait_queue_referenced(struct wait_queue *queue);
 bool wait_entry_woken(const struct wait_entry *entry);
 bool wait_entry_block(struct wait_entry *entry, uint64_t deadline);
 uint32_t wait_queue_wake_one(struct wait_queue *queue);
