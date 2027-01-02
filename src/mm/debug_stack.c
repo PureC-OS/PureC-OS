@@ -93,11 +93,10 @@ __attribute__((noinline)) struct stack_record *debug_stack_save(void) {
     return record;
   uint64_t flags = spin_lock_irqsave(&lock);
   record = find(frames, depth, hash);
-  if (!record)
+  bool fresh = !record;
+  if (fresh)
     record = record_new_locked(depth);
-  else
-    depth = 0;
-  if (record && depth) {
+  if (fresh && record) {
     struct stack_record **bucket = &buckets[hash >> (32 - STACK_HASH_BITS)];
     record->hash = hash;
     record->depth = depth;
