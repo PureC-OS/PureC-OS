@@ -4,7 +4,10 @@
  */
 #include "slab.h"
 #include <kernel/klog.h>
+#include <arch/arch.h>
 #include <mm/debug_memory.h>
+#include "../kernel/smp/cpu.h"
+#include "../kernel/smp/percpu.h"
 #include "../kernel/sync/spinlock.h"
 #include "../lib/string.h"
 #include "pmm.h"
@@ -13,12 +16,13 @@
 #define KMEM_MIN_ALIGN 8ULL
 #define KMEM_MAX_SLAB_PAGES 32ULL
 #define KMEM_KEEP_EMPTY 1U
-#define KMEM_FREE_COOKIE 0x46524545434F4F4BULL
+#define KMEM_MAGAZINE 64U
+#define KMEM_BATCH (KMEM_MAGAZINE / 2)
 
 enum slab_list { SLAB_PARTIAL, SLAB_FULL, SLAB_EMPTY, SLAB_LISTS };
 
 struct kmem_object {
-  struct kmem_object *next;
+  uint64_t next;
   uint64_t cookie;
 };
 
@@ -31,10 +35,21 @@ struct kmem_slab {
   uint32_t inuse;
   uint32_t total;
   uint32_t list;
+  bool isolated;
 };
+
+struct kmem_magazine {
+  spinlock_t lock;
+  uint32_t count;
+  struct kmem_object *links[KMEM_MAGAZINE];
+} __attribute__((aligned(64)));
 
 struct kmem_cache {
   spinlock_t lock;
+  uint64_t secret;
+  struct kmem_magazine *magazines;
+  uint32_t magazine_size;
+  uint32_t magazine_cpus;
   const char *name;
   uint64_t slot;
   uint64_t align;
@@ -156,6 +171,38 @@ static void compute_layout(struct kmem_cache *cache) {
   cache->per_slab = bytes > header ? (uint32_t)((bytes - header) / cache->slot) : 0;
 }
 
+static uint64_t secret_new(void) {
+  static uint64_t state;
+  uint64_t hardware = 0;
+  if (arch_hw_random_available())
+    for (uint32_t attempt = 0; attempt < 10; attempt++)
+      if (arch_hw_random_u64(&hardware))
+        break;
+  uint64_t value = __atomic_add_fetch(
+      &state, arch_read_timestamp() * 2 + 0x9E3779B97F4A7C15ULL,
+      __ATOMIC_RELAXED);
+  value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  value = (value ^ (value >> 27)) * 0x94D049BB133111EBULL;
+  return value ^ (value >> 31) ^ hardware;
+}
+
+static void magazines_setup(struct kmem_cache *cache) {
+  if (debug_alloc_enabled())
+    return;
+  uint32_t cpus = cpu_registered_count();
+  uint64_t pages = (cpus * sizeof(struct kmem_magazine) + PMM_PAGE_SIZE - 1) /
+                   PMM_PAGE_SIZE;
+  uint64_t physical = pmm_allocate_contiguous(pages);
+  if (!physical)
+    return;
+  cache->magazine_cpus = cpus;
+  cache->magazine_size = cache->slot <= 256    ? KMEM_MAGAZINE
+                         : cache->slot <= 1024 ? KMEM_MAGAZINE / 2
+                         : cache->slot <= 4096 ? KMEM_MAGAZINE / 4
+                                               : KMEM_MAGAZINE / 8;
+  cache->magazines = pmm_physical_to_virtual(physical);
+}
+
 static void cache_setup(struct kmem_cache *cache, const char *name,
                         uint64_t size, uint64_t align, uint32_t flags) {
   spinlock_t lock = SPINLOCK_INIT;
@@ -174,6 +221,7 @@ static void cache_setup(struct kmem_cache *cache, const char *name,
   }
   if (size < KMEM_MIN_OBJECT)
     size = KMEM_MIN_OBJECT;
+  cache->secret = secret_new();
   cache->align = align;
   cache->slot = debug_alloc_layout(&cache->layout, size, align);
   cache->flags = flags;
@@ -202,10 +250,37 @@ static void *link_base(const struct kmem_cache *cache,
   return (uint8_t *)link - cache->layout.link;
 }
 
+static uint64_t link_cookie(const struct kmem_cache *cache,
+                            const struct kmem_object *link) {
+  return ~cache->secret ^ ((uint64_t)(uintptr_t)link * 0x9E3779B97F4A7C15ULL);
+}
+
+static uint64_t link_code(const struct kmem_cache *cache,
+                          const struct kmem_object *link, uint64_t value) {
+  return value ^ cache->secret ^ __builtin_bswap64((uint64_t)(uintptr_t)link);
+}
+
+static struct kmem_object *link_next(const struct kmem_cache *cache,
+                                     const struct kmem_object *link) {
+  return (struct kmem_object *)(uintptr_t)link_code(cache, link, link->next);
+}
+
 static void link_push(struct kmem_slab *slab, struct kmem_object *link) {
-  link->next = slab->freelist;
-  link->cookie = KMEM_FREE_COOKIE ^ (uint64_t)(uintptr_t)link;
+  link->next =
+      link_code(slab->cache, link, (uint64_t)(uintptr_t)slab->freelist);
+  link->cookie = link_cookie(slab->cache, link);
   slab->freelist = link;
+}
+
+static bool link_valid(const struct kmem_slab *slab,
+                       const struct kmem_object *link) {
+  const struct kmem_cache *cache = slab->cache;
+  uint64_t first =
+      (uint64_t)(uintptr_t)slab + cache->first_offset + cache->layout.link;
+  uint64_t address = (uint64_t)(uintptr_t)link;
+  return address >= first && (address - first) % cache->slot == 0 &&
+         (address - first) / cache->slot < slab->total &&
+         link->cookie == link_cookie(cache, link);
 }
 
 static struct kmem_slab *slab_create(struct kmem_cache *cache) {
@@ -223,6 +298,7 @@ static struct kmem_slab *slab_create(struct kmem_cache *cache) {
   slab->total = cache->per_slab;
   slab->list = SLAB_EMPTY;
   slab->freelist = NULL;
+  slab->isolated = false;
   for (uint32_t index = cache->per_slab; index > 0; index--) {
     void *base = slab_object(cache, slab, index - 1);
     debug_alloc_prepare(&cache->layout, base);
@@ -261,6 +337,7 @@ struct kmem_cache *kmem_cache_create(const char *name, uint64_t size,
     kmem_cache_free(&cache_cache, cache);
     return NULL;
   }
+  magazines_setup(cache);
   cache_register(cache);
   return cache;
 }
@@ -287,9 +364,65 @@ static void release_slabs(struct kmem_slab *chain) {
   }
 }
 
+static struct kmem_slab *link_return_locked(struct kmem_cache *cache,
+                                            struct kmem_slab *slab,
+                                            struct kmem_object *link) {
+  if (slab->isolated)
+    return NULL;
+  link_push(slab, link);
+  slab->inuse--;
+  cache->active--;
+  if (slab->inuse == 0) {
+    list_move(cache, slab, SLAB_EMPTY);
+    if (cache->slabs_empty > KMEM_KEEP_EMPTY) {
+      list_remove(cache, slab);
+      cache->slabs_empty--;
+      cache->slabs--;
+      return slab;
+    }
+  } else if (slab->list == SLAB_FULL) {
+    list_move(cache, slab, SLAB_PARTIAL);
+  }
+  return NULL;
+}
+
+static void links_return(struct kmem_cache *cache, struct kmem_object **links,
+                         uint32_t count) {
+  struct kmem_slab *chain = NULL;
+  uint64_t flags = spin_lock_irqsave(&cache->lock);
+  for (uint32_t index = 0; index < count; index++) {
+    struct kmem_slab *slab = (struct kmem_slab *)kmem_head_of(links[index]);
+    struct kmem_slab *empty = link_return_locked(cache, slab, links[index]);
+    if (empty) {
+      empty->next = chain;
+      chain = empty;
+    }
+  }
+  spin_unlock_irqrestore(&cache->lock, flags);
+  release_slabs(chain);
+}
+
+static void magazines_drain(struct kmem_cache *cache) {
+  for (uint32_t cpu = 0; cpu < cache->magazine_cpus; cpu++) {
+    struct kmem_magazine *magazine = &cache->magazines[cpu];
+    uint32_t count;
+    do {
+      struct kmem_object *links[KMEM_BATCH];
+      count = 0;
+      uint64_t flags = spin_lock_irqsave(&magazine->lock);
+      while (magazine->count && count < KMEM_BATCH)
+        links[count++] = magazine->links[--magazine->count];
+      spin_unlock_irqrestore(&magazine->lock, flags);
+      if (count)
+        links_return(cache, links, count);
+    } while (count);
+  }
+}
+
 uint64_t kmem_cache_shrink(struct kmem_cache *cache) {
   if (!cache)
     return 0;
+  magazines_drain(cache);
   struct kmem_slab *chain = NULL;
   uint64_t flags = spin_lock_irqsave(&cache->lock);
   uint64_t pages = detach_empty(cache, &chain);
@@ -323,6 +456,7 @@ void kmem_cache_destroy(struct kmem_cache *cache) {
   }
   *link = cache->next;
   spin_unlock_irqrestore(&cache_list_lock, flags);
+  magazines_drain(cache);
   struct kmem_slab *chain = NULL;
   uint64_t cflags = spin_lock_irqsave(&cache->lock);
   if (cache->active)
@@ -340,6 +474,11 @@ void kmem_cache_destroy(struct kmem_cache *cache) {
   }
   spin_unlock_irqrestore(&cache->lock, cflags);
   release_slabs(chain);
+  if (cache->magazines)
+    pmm_free_contiguous(
+        pmm_virtual_to_physical((uint64_t)(uintptr_t)cache->magazines),
+        (cache->magazine_cpus * sizeof(struct kmem_magazine) + PMM_PAGE_SIZE -
+         1) / PMM_PAGE_SIZE);
   kmem_cache_free(&cache_cache, cache);
 }
 
@@ -347,49 +486,173 @@ static void *object_pointer(const struct kmem_cache *cache, void *base) {
   return (uint8_t *)base + cache->layout.left;
 }
 
-static void *cache_take(struct kmem_cache *cache, uint64_t requested,
-                        struct stack_record *stack) {
-  for (;;) {
-    uint64_t flags = spin_lock_irqsave(&cache->lock);
+static struct kmem_slab *slab_isolate_locked(struct kmem_cache *cache,
+                                             struct kmem_slab *slab) {
+  cache->active += slab->total - slab->inuse;
+  slab->inuse = slab->total;
+  slab->isolated = true;
+  slab->freelist = NULL;
+  list_move(cache, slab, SLAB_FULL);
+  return slab;
+}
+
+static uint32_t links_take_locked(struct kmem_cache *cache,
+                                  struct kmem_object **links, uint32_t want,
+                                  struct kmem_slab **broken) {
+  uint32_t count = 0;
+  while (count < want && !*broken) {
     struct kmem_slab *slab = cache->lists[SLAB_PARTIAL];
     if (!slab)
       slab = cache->lists[SLAB_EMPTY];
-    if (slab) {
+    if (!slab)
+      break;
+    while (count < want && slab->freelist) {
       struct kmem_object *link = slab->freelist;
-      slab->freelist = link->next;
-      link->cookie = 0;
+      if (!link_valid(slab, link)) {
+        *broken = slab_isolate_locked(cache, slab);
+        break;
+      }
+      slab->freelist = link_next(cache, link);
       slab->inuse++;
       cache->active++;
-      if (slab->inuse == slab->total)
-        list_move(cache, slab, SLAB_FULL);
-      else if (slab->list == SLAB_EMPTY)
-        list_move(cache, slab, SLAB_PARTIAL);
-      void *base = link_base(cache, link);
-      struct alloc_fault fault;
-      bool clean =
-          debug_alloc_take(&cache->layout, base, requested, stack, &fault);
-      spin_unlock_irqrestore(&cache->lock, flags);
-      if (!clean)
-        debug_alloc_report(cache->name, object_pointer(cache, base),
-                           cache->layout.size, &fault);
-      return object_pointer(cache, base);
+      links[count++] = link;
+    }
+    if (*broken)
+      break;
+    if (slab->inuse == slab->total)
+      list_move(cache, slab, SLAB_FULL);
+    else if (slab->list == SLAB_EMPTY)
+      list_move(cache, slab, SLAB_PARTIAL);
+  }
+  return count;
+}
+
+static bool cache_grow(struct kmem_cache *cache) {
+  struct kmem_slab *fresh = slab_create(cache);
+  if (!fresh)
+    return false;
+  uint64_t flags = spin_lock_irqsave(&cache->lock);
+  list_add(cache, fresh, SLAB_EMPTY);
+  cache->slabs++;
+  cache->slabs_empty++;
+  spin_unlock_irqrestore(&cache->lock, flags);
+  return true;
+}
+
+static void *debug_take(struct kmem_cache *cache, uint64_t requested) {
+  struct stack_record *stack = debug_alloc_stack();
+  for (;;) {
+    struct kmem_object *link;
+    struct kmem_slab *broken = NULL;
+    struct alloc_fault fault;
+    bool clean = true;
+    uint64_t flags = spin_lock_irqsave(&cache->lock);
+    uint32_t count = links_take_locked(cache, &link, 1, &broken);
+    if (count) {
+      link->cookie = 0;
+      clean = debug_alloc_take(&cache->layout, link_base(cache, link),
+                               requested, stack, &fault);
     }
     spin_unlock_irqrestore(&cache->lock, flags);
-    struct kmem_slab *fresh = slab_create(cache);
-    if (!fresh)
+    if (broken)
+      report("broken free list, slab isolated", cache->name, broken);
+    if (count) {
+      void *pointer = object_pointer(cache, link_base(cache, link));
+      if (!clean)
+        debug_alloc_report(cache->name, pointer, cache->layout.size, &fault);
+      return pointer;
+    }
+    if (!broken && !cache_grow(cache))
       return NULL;
-    flags = spin_lock_irqsave(&cache->lock);
-    list_add(cache, fresh, SLAB_EMPTY);
-    cache->slabs++;
-    cache->slabs_empty++;
+  }
+}
+
+static struct kmem_magazine *magazine_lock(struct kmem_cache *cache,
+                                           uint64_t *flags) {
+  if (!cache->magazines || !spin_owner_tracking)
+    return NULL;
+  *flags = irq_save();
+  uint32_t cpu = percpu_cpu_id();
+  if (cpu >= cache->magazine_cpus) {
+    irq_restore(*flags);
+    return NULL;
+  }
+  struct kmem_magazine *magazine = &cache->magazines[cpu];
+  spin_lock(&magazine->lock);
+  return magazine;
+}
+
+static struct kmem_object *magazine_pop(struct kmem_cache *cache) {
+  uint64_t flags;
+  struct kmem_magazine *magazine = magazine_lock(cache, &flags);
+  if (!magazine)
+    return NULL;
+  struct kmem_object *link =
+      magazine->count ? magazine->links[--magazine->count] : NULL;
+  spin_unlock_irqrestore(&magazine->lock, flags);
+  return link;
+}
+
+static void magazine_push(struct kmem_cache *cache, struct kmem_object **links,
+                          uint32_t count) {
+  struct kmem_object *spill[KMEM_BATCH];
+  uint32_t spilled = 0;
+  uint64_t flags;
+  struct kmem_magazine *magazine = magazine_lock(cache, &flags);
+  if (magazine) {
+    if (magazine->count + count > cache->magazine_size)
+      while (magazine->count && spilled < cache->magazine_size / 2)
+        spill[spilled++] = magazine->links[--magazine->count];
+    while (count && magazine->count < cache->magazine_size)
+      magazine->links[magazine->count++] = links[--count];
+    spin_unlock_irqrestore(&magazine->lock, flags);
+  }
+  if (spilled)
+    links_return(cache, spill, spilled);
+  if (count)
+    links_return(cache, links, count);
+}
+
+static struct kmem_object *links_refill(struct kmem_cache *cache) {
+  uint32_t want = cache->magazines ? cache->magazine_size / 2 : 1;
+  for (;;) {
+    struct kmem_object *links[KMEM_BATCH];
+    struct kmem_slab *broken = NULL;
+    uint64_t flags = spin_lock_irqsave(&cache->lock);
+    uint32_t count = links_take_locked(cache, links, want, &broken);
     spin_unlock_irqrestore(&cache->lock, flags);
+    if (broken)
+      report("broken free list, slab isolated", cache->name, broken);
+    if (count > 1)
+      magazine_push(cache, links + 1, count - 1);
+    if (count)
+      return links[0];
+    if (!broken && !cache_grow(cache))
+      return NULL;
   }
 }
 
 void *kmem_cache_alloc_sized(struct kmem_cache *cache, uint64_t size) {
   if (!cache)
     return NULL;
-  return cache_take(cache, size, debug_alloc_stack());
+  if (debug_alloc_enabled())
+    return debug_take(cache, size);
+  for (;;) {
+    struct kmem_object *link = magazine_pop(cache);
+    if (!link)
+      link = links_refill(cache);
+    if (!link)
+      return NULL;
+    bool intact = link->cookie == link_cookie(cache, link);
+    void *pointer = object_pointer(cache, link_base(cache, link));
+    if (!intact) {
+      report("write after free, object dropped", cache->name, pointer);
+      continue;
+    }
+    link->next = 0;
+    link->cookie = 0;
+    return pointer;
+  }
 }
 
 void *kmem_cache_alloc(struct kmem_cache *cache) {
@@ -423,42 +686,30 @@ void kmem_slab_free(struct kmem_head *head, void *pointer) {
     return;
   }
   struct kmem_object *link = object_link(cache, base);
+  if (!debug_alloc_enabled()) {
+    uint64_t cookie = link_cookie(cache, link);
+    if (__atomic_exchange_n(&link->cookie, cookie, __ATOMIC_ACQ_REL) == cookie)
+      report("double free", cache->name, pointer);
+    else
+      magazine_push(cache, &link, 1);
+    return;
+  }
   struct stack_record *stack = debug_alloc_stack();
   struct alloc_fault fault = {.kind = ALLOC_OK};
   uint64_t flags = spin_lock_irqsave(&cache->lock);
-  bool twice = !debug_alloc_enabled() &&
-               link->cookie == (KMEM_FREE_COOKIE ^ (uint64_t)(uintptr_t)link);
-  if (twice || (!debug_alloc_give(&cache->layout, base, stack, &fault) &&
-                fault.kind == ALLOC_DOUBLE_FREE)) {
-    spin_unlock_irqrestore(&cache->lock, flags);
-    if (twice)
-      report("double free", cache->name, pointer);
-    else
-      debug_alloc_report(cache->name, pointer, cache->layout.size, &fault);
-    return;
-  }
-  link_push(slab, link);
-  slab->inuse--;
-  cache->active--;
-  struct kmem_slab *chain = NULL;
-  if (slab->inuse == 0) {
-    list_move(cache, slab, SLAB_EMPTY);
-    if (cache->slabs_empty > KMEM_KEEP_EMPTY) {
-      list_remove(cache, slab);
-      cache->slabs_empty--;
-      cache->slabs--;
-      slab->next = NULL;
-      chain = slab;
-    }
-  } else if (slab->list == SLAB_FULL) {
-    list_move(cache, slab, SLAB_PARTIAL);
-  }
+  bool taken = debug_alloc_give(&cache->layout, base, stack, &fault) ||
+               fault.kind != ALLOC_DOUBLE_FREE;
+  struct kmem_slab *empty =
+      taken ? link_return_locked(cache, slab, link) : NULL;
   const char *name = cache->name;
   uint64_t size = cache->layout.size;
   spin_unlock_irqrestore(&cache->lock, flags);
   if (fault.kind != ALLOC_OK)
     debug_alloc_report(name, pointer, size, &fault);
-  release_slabs(chain);
+  if (empty) {
+    empty->next = NULL;
+    release_slabs(empty);
+  }
 }
 
 void kmem_cache_free(struct kmem_cache *cache, void *object) {
@@ -493,11 +744,12 @@ static uint64_t slab_check(struct kmem_cache *cache, struct kmem_slab *slab,
     debug_memory_error("broken slab header", (uint64_t)(uintptr_t)slab);
     return 1;
   }
+  if (slab->isolated)
+    return 0;
   uint32_t free = 0;
-  for (struct kmem_object *link = slab->freelist; link; link = link->next) {
-    void *pointer = object_pointer(cache, link_base(cache, link));
-    if (free >= slab->total || !object_base(slab, pointer) ||
-        link->cookie != (KMEM_FREE_COOKIE ^ (uint64_t)(uintptr_t)link)) {
+  for (struct kmem_object *link = slab->freelist; link;
+       link = link_next(cache, link)) {
+    if (free >= slab->total || !link_valid(slab, link)) {
       klogf(KLOG_ERROR, "kmem: broken free list in %s at 0x%llx", cache->name,
             (unsigned long long)(uintptr_t)link);
       debug_memory_error("broken free list", (uint64_t)(uintptr_t)link);
@@ -520,6 +772,7 @@ static uint64_t slab_check(struct kmem_cache *cache, struct kmem_slab *slab,
     errors++;
     debug_alloc_report(cache->name, object_pointer(cache, base),
                        cache->layout.size, &fault);
+    debug_alloc_repair(&cache->layout, base);
   }
   return errors;
 }
@@ -563,8 +816,7 @@ bool kmem_describe(const void *pointer) {
   else
     klogf(KLOG_INFO, "  %s",
           object_link(cache, base)->cookie ==
-                  (KMEM_FREE_COOKIE ^
-                   (uint64_t)(uintptr_t)object_link(cache, base))
+                  link_cookie(cache, object_link(cache, base))
               ? "free"
               : "in use");
   return true;
@@ -580,7 +832,10 @@ void kmem_cache_foreach(void (*callback)(const struct kmem_cache_stat *stat,
     stat.name = cache->name;
     stat.object_size = cache->layout.size;
     stat.objects_total = cache->slabs * cache->per_slab;
-    stat.objects_active = cache->active;
+    uint64_t cached = 0;
+    for (uint32_t cpu = 0; cpu < cache->magazine_cpus; cpu++)
+      cached += __atomic_load_n(&cache->magazines[cpu].count, __ATOMIC_RELAXED);
+    stat.objects_active = cache->active > cached ? cache->active - cached : 0;
     stat.slabs = cache->slabs;
     stat.slabs_empty = cache->slabs_empty;
     stat.pages_per_slab = cache->slab_pages;

@@ -54,15 +54,24 @@ bool kmalloc_init(void) {
   return true;
 }
 
+static uint32_t class_index(size_t size) {
+  if (size <= 16)
+    return 0;
+  uint32_t order = 64 - (uint32_t)__builtin_clzll((uint64_t)size - 1);
+  if (order <= 6)
+    return order - 4;
+  if (order == 7)
+    return size <= 96 ? 3 : 4;
+  if (order == 8)
+    return size <= 192 ? 5 : 6;
+  return order - 2;
+}
+
 void *kmalloc(size_t size) {
   if (!ready)
     return NULL;
-  if (size <= KMALLOC_MAX_SMALL) {
-    for (int index = 0; index < KMALLOC_CLASSES; index++) {
-      if (size <= class_sizes[index])
-        return kmem_cache_alloc_sized(class_caches[index], size);
-    }
-  }
+  if (size <= KMALLOC_MAX_SMALL)
+    return kmem_cache_alloc_sized(class_caches[class_index(size)], size);
   if (size > KMALLOC_MAX_LARGE)
     return NULL;
   uint64_t pages =

@@ -200,6 +200,20 @@ void debug_alloc_forget(const struct alloc_layout *layout, void *base) {
     count_drop(track, track->requested);
 }
 
+void debug_alloc_repair(const struct alloc_layout *layout, void *base) {
+  if (!enabled)
+    return;
+  const struct alloc_track *track = track_of(layout, base);
+  uint8_t *object = (uint8_t *)base + layout->left;
+  if (track->state == STATE_FREE) {
+    fill_freed(layout, base);
+  } else if (track->state == STATE_USED && track->requested <= layout->size) {
+    memset(base, ZONE_BYTE, layout->left);
+    memset(object + track->requested, ZONE_BYTE,
+           layout->track - layout->left - track->requested);
+  }
+}
+
 uint64_t debug_alloc_requested(const struct alloc_layout *layout,
                                const void *base) {
   return enabled ? track_of(layout, base)->requested : layout->size;

@@ -58,6 +58,7 @@ bool debug_alloc_take(const struct alloc_layout *layout, void *base,
 bool debug_alloc_give(const struct alloc_layout *layout, void *base,
                       struct stack_record *stack, struct alloc_fault *fault);
 void debug_alloc_forget(const struct alloc_layout *layout, void *base);
+void debug_alloc_repair(const struct alloc_layout *layout, void *base);
 uint64_t debug_alloc_requested(const struct alloc_layout *layout,
                                const void *base);
 uint64_t debug_alloc_large_tail(void);
@@ -116,6 +117,11 @@ static inline bool debug_alloc_give(const struct alloc_layout *layout,
   return true;
 }
 static inline void debug_alloc_forget(const struct alloc_layout *layout,
+                                      void *base) {
+  (void)layout;
+  (void)base;
+}
+static inline void debug_alloc_repair(const struct alloc_layout *layout,
                                       void *base) {
   (void)layout;
   (void)base;
