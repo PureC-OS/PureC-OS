@@ -10,6 +10,7 @@ static uint64_t caller(void) {
 }
 void mutex_lock(mutex_t *mutex) {
   uint64_t owner = caller();
+  bool retry = false;
   for (;;) {
     struct wait_entry entry;
     bool block = wait_can_block();
@@ -22,14 +23,18 @@ void mutex_lock(mutex_t *mutex) {
       spin_unlock_irqrestore(&mutex->waiters.lock, flags);
       return;
     }
-    if (block)
+    if (block && retry) {
+      wait_queue_add_head_locked(&mutex->waiters, &entry);
+      mutex->handoff = true;
+    } else if (block) {
       wait_queue_add_locked(&mutex->waiters, &entry);
+    }
     spin_unlock_irqrestore(&mutex->waiters.lock, flags);
     if (!block) {
       arch_cpu_relax();
       continue;
     }
-    (void)wait_entry_block(&entry, WAIT_FOREVER);
+    retry = wait_entry_block(&entry, WAIT_FOREVER) || retry;
     wait_queue_remove(&mutex->waiters, &entry);
   }
 }
@@ -49,7 +54,9 @@ void mutex_unlock(mutex_t *mutex) {
   if (mutex->owner != caller() || !mutex->depth)
     BUGCHECK_EX(BUGCHECK_SYNC_MUTEX_BAD_OWNER, (uintptr_t)mutex, mutex->owner, caller(), mutex->depth, "mutex released by a non-owner");
   if (--mutex->depth == 0) {
-    mutex->owner = 0;
+    struct wait_entry *next = mutex->handoff ? mutex->waiters.head : 0;
+    mutex->owner = next ? (uint64_t)next->owner->tid : 0;
+    mutex->handoff = false;
     wait_queue_wake_one_locked(&mutex->waiters);
   }
   spin_unlock_irqrestore(&mutex->waiters.lock, flags);

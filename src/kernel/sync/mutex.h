@@ -5,6 +5,7 @@ typedef struct {
   struct wait_queue waiters;
   uint64_t owner;
   unsigned depth;
+  bool handoff;
 } mutex_t;
 void mutex_lock(mutex_t *mutex);
 bool mutex_trylock(mutex_t *mutex);

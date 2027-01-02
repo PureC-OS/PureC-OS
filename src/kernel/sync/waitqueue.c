@@ -62,6 +62,22 @@ void wait_queue_add_locked(struct wait_queue *queue, struct wait_entry *entry)
   queue->tail = entry;
 }
 
+void wait_queue_add_head_locked(struct wait_queue *queue,
+                                struct wait_entry *entry)
+{
+  if (entry->queue == queue)
+    return;
+  entry->home = queue;
+  entry->queue = queue;
+  entry->prev = 0;
+  entry->next = queue->head;
+  if (queue->head)
+    queue->head->prev = entry;
+  else
+    queue->tail = entry;
+  queue->head = entry;
+}
+
 void wait_queue_add(struct wait_queue *queue, struct wait_entry *entry)
 {
   uint64_t flags = spin_lock_irqsave(&queue->lock);
