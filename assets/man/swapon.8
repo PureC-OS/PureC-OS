@@ -27,5 +27,10 @@ OPTIONS
            swapon: turn on every swap line of /etc/fstab, except noauto
            swapoff: turn off everything
 
+FILES
+       /etc/fstab
+           swap lines: a path or PARTUUID=..., then "none swap sw 0 0".
+           Options: pri=N, noauto
+
 SEE ALSO
        mkswap(8), free(1)
