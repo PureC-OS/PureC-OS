@@ -278,6 +278,8 @@ int32_t ip_route_output(uint32_t destination, uint32_t source, int32_t oif,
     if (type == RTN_LOCAL || ipv4_is_loopback(destination))
       return fill_local(destination, source, result);
   }
+  if (source && ipv4_is_loopback(source))
+    return -KERR_INVAL;
   uint64_t irq = spin_lock_irqsave(&fib_lock);
   const struct fib_route *r = lookup_locked(RT_TABLE_MAIN, destination, oif);
   struct fib_route chosen;

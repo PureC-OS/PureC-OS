@@ -3,7 +3,6 @@
  * Copyright (C) 2026 pablaofficeal, PureC OS
  */
 #include <lib/string.h>
-#include <net/arp.h>
 #include <net/checksum.h>
 #include <net/debug.h>
 #include <net/ethernet.h>
@@ -101,9 +100,6 @@ static void ip_rcv(struct net_buffer *buffer, struct net_device *device,
     return;
   }
   cb->route_type = (uint8_t)route_type;
-  if (route_type == RTN_LOCAL && !netif_is_loopback(device) &&
-      buffer->pkt_type == PACKET_HOST && inet_dev_has_address(device))
-    arp_confirm(device, cb->source);
   uint16_t fragment = net_read_be16(header + 6);
   if (fragment & (IP_MF | IP_OFFSET)) {
     NET_INC(ip_statistics, ReasmReqds);
